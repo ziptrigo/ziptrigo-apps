@@ -192,6 +192,14 @@ class ExtractedReceipt(BaseModel):
     def _cap_255(cls, value: str | None) -> str | None:
         return value[:255] if value else value
 
+    @field_validator('document_number', mode='after')
+    @classmethod
+    def _no_hash(cls, value: str | None) -> str | None:
+        # "#3544551": the hash only marks a number. Runs before the cap (validators run in order).
+        if not value:
+            return value
+        return value.lstrip('#').strip() or None
+
     @field_validator('document_number', 'payment_method', mode='after')
     @classmethod
     def _cap_100(cls, value: str | None) -> str | None:
@@ -251,7 +259,11 @@ RESPONSE_SCHEMA: dict[str, Any] = {
             'type': ['string', 'null'],
             'enum': ['receipt', 'invoice', None],
         },
-        'document_number': _nullable('string', description='Receipt or invoice number.'),
+        'document_number': _nullable(
+            'string',
+            description='Receipt or invoice number; for an order confirmation with neither, the '
+            'order number. Without a leading "#".',
+        ),
         'payment_method': _nullable(
             'string',
             description='How it was paid, e.g. "Visa ••4242". At most the last 4 digits of a '
@@ -274,8 +286,13 @@ Rules:
 - If the document holds more than one separate receipt or invoice, set receipt_count to the number
   and still fill in what you can for the first. If it is not a receipt or an invoice at all (a
   statement, a newsletter, a letter), set is_receipt to false.
-- vendor is the merchant or company that issued it. amount is the total paid or due, as a plain
+- vendor is the merchant or company that issued it. An order placed on Etsy (sent by an etsy.com
+  address, or saying it was bought on Etsy) has the vendor "Etsy", not the shop that sold the item.
+  amount is the total paid or due, as a plain
   number. receipt_date is the date on the document (not today's date), as YYYY-MM-DD.
+- document_number is the receipt or invoice number. An order confirmation from an online store
+  often has neither: then use its order number ("Your order number is: #3544551" gives 3544551).
+  Leave out a leading "#".
 - Use null for anything you cannot read or that is not there. Never guess.
 - payment_method: the kind of payment and at most the last 4 digits ("Visa ••4242"). Never output
   a full card or account number.

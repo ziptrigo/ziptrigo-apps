@@ -9,12 +9,14 @@ import pytest
 
 from ..services import ai
 from ..services.ai import (
+    RESPONSE_SCHEMA,
     ExtractedReceipt,
     ExtractionRequest,
     ImagePart,
     InvalidAIResponseError,
     PermanentAIError,
     TransientAIError,
+    build_messages,
     mask_payment_method,
     parse_response,
 )
@@ -152,6 +154,20 @@ class TestExtractedReceipt:
         assert len(extracted.vendor or '') == 255
         assert len(extracted.document_number or '') == 100
         assert len(extracted.payment_method or '') == 100
+
+    @pytest.mark.parametrize(
+        ('raw', 'expected'),
+        [('#3544551', '3544551'), (' # 3544551 ', '3544551'), ('INV-9', 'INV-9'), ('#', None)],
+    )
+    def test_a_leading_hash_is_dropped_from_the_number(self, raw, expected):
+        assert ExtractedReceipt.model_validate({'document_number': raw}).document_number == expected
+
+    def test_the_prompt_asks_for_the_order_number_and_etsy_as_the_vendor(self):
+        prompt = build_messages(ExtractionRequest(categories=[]))[0]['content']
+        schema = RESPONSE_SCHEMA['properties']['document_number']['description']
+
+        assert 'order number' in prompt and 'order number' in schema
+        assert '"Etsy"' in prompt
 
     def test_unknown_keys_are_ignored(self):
         assert ExtractedReceipt.model_validate({'vendor': 'A', 'surprise': 1}).vendor == 'A'

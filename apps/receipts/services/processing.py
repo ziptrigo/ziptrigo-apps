@@ -27,7 +27,9 @@ backends don't retry, so everything here is written to be re-run safely:
    touched. A failed outcome stores the raw result in `ai_result` but fills no fields.
    The vendor is matched to one of the user's own (`services.vendors.match_vendor`; an unvetted
    vendor is created when nothing matches): `vendor_extracted` keeps what the AI read, `vendor_ref`
-   the match and `vendor` its name. A new vendor does not change the outcome above.
+   the match and `vendor` its name. A new vendor does not change the outcome above. An order from
+   a marketplace (`services.marketplaces`: an Etsy order, told by the email's sender or a
+   forwarded `From:` line) is filed under the marketplace whatever shop the AI read.
 5. **Transient AI errors** (timeouts, 5xx, 429, a malformed reply) put the receipt back to `received`
    with `next_attempt_at` set from a backoff; `retry_due` re-enqueues it. After
    `ReceiptsSettings.max_ai_attempts` it fails as `extraction_error`. Neither `django.tasks`'s
@@ -70,6 +72,7 @@ from . import ai, documents
 from .accounts import add_stored_bytes, get_account
 from .duplicates import refresh_duplicate
 from .emails import lock_inbound_email, queue_attention_email_if_settled
+from .marketplaces import detect as detect_marketplace
 from .storage import get_storage
 from .vendors import clean_name, drop_if_orphan, match_vendor
 
@@ -269,7 +272,17 @@ def _run(receipt: Receipt) -> None:
         _transient_failure(receipt.pk, attempt_id, str(exc))
         return
 
-    _apply_result(receipt.pk, attempt_id, extracted)
+    _apply_result(
+        receipt.pk, attempt_id, extracted, marketplace=_marketplace(receipt, prepared.text)
+    )
+
+
+def _marketplace(receipt: Receipt, text: str) -> str | None:
+    """The marketplace whose name is the vendor (`services.marketplaces`), from the email the
+    receipt came in (its sender) or a forwarded `From:` line in the document's text."""
+    email = receipt.inbound_email
+    senders = [email.from_address, email.envelope_sender] if email is not None else []
+    return detect_marketplace(senders, text)
 
 
 def _store_preview(receipt: Receipt, jpeg: bytes) -> None:
@@ -311,7 +324,13 @@ def _lock_current(receipt_id: object, attempt_id: UUID) -> Receipt | None:
     return receipt
 
 
-def _apply_result(receipt_id: object, attempt_id: UUID, extracted: ai.ExtractedReceipt) -> None:
+def _apply_result(
+    receipt_id: object,
+    attempt_id: UUID,
+    extracted: ai.ExtractedReceipt,
+    *,
+    marketplace: str | None = None,
+) -> None:
     now = timezone.now()
     with transaction.atomic():
         receipt = _lock_current(receipt_id, attempt_id)
@@ -331,7 +350,7 @@ def _apply_result(receipt_id: object, attempt_id: UUID, extracted: ai.ExtractedR
             receipt.status = ReceiptStatus.FAILED
             receipt.failure_reason = FailureReason.NOT_A_RECEIPT
         else:
-            left_vendor_id = _fill_fields(receipt, extracted)
+            left_vendor_id = _fill_fields(receipt, extracted, marketplace=marketplace)
             edited = set(receipt.user_edited_fields or [])
             confident = extracted.confidence >= LOW_CONFIDENCE_THRESHOLD or all(
                 name in edited for name in REQUIRED_FIELDS
@@ -352,10 +371,13 @@ def _apply_result(receipt_id: object, attempt_id: UUID, extracted: ai.ExtractedR
         queue_attention_email_if_settled(receipt)
 
 
-def _fill_fields(receipt: Receipt, extracted: ai.ExtractedReceipt) -> int | None:
+def _fill_fields(
+    receipt: Receipt, extracted: ai.ExtractedReceipt, *, marketplace: str | None = None
+) -> int | None:
     """Copy the extracted values onto `receipt`, except the fields the user edited. The vendor is
     matched to the user's own (unless they set it by hand); `vendor_extracted` always keeps what the
-    AI read. Returns the id of the vendor a re-run moved the receipt away from, if any: the caller
+    AI read, or the `marketplace` the order came from (an Etsy order is filed under "Etsy", not the
+    shop the AI may have read; the AI's own reading stays in `ai_result`). Returns the id of the vendor a re-run moved the receipt away from, if any: the caller
     deletes it once the receipt is saved, should nothing else use it."""
     edited = set(receipt.user_edited_fields or [])
     account = get_account(receipt.user)
@@ -376,11 +398,12 @@ def _fill_fields(receipt: Receipt, extracted: ai.ExtractedReceipt) -> int | None
         if name not in edited:
             setattr(receipt, name, value)
 
-    receipt.vendor_extracted = clean_name(extracted.vendor)[:MAX_VENDOR_NAME_LENGTH]
+    vendor_read = marketplace or extracted.vendor
+    receipt.vendor_extracted = clean_name(vendor_read)[:MAX_VENDOR_NAME_LENGTH]
     if 'vendor' in edited:
         return None
     left_vendor_id = receipt.vendor_ref_id
-    vendor = match_vendor(receipt.user, extracted.vendor)
+    vendor = match_vendor(receipt.user, vendor_read)
     receipt.vendor_ref = vendor
     receipt.vendor = vendor.name if vendor is not None else ''
     return left_vendor_id if left_vendor_id != receipt.vendor_ref_id else None

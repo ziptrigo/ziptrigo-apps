@@ -1437,12 +1437,56 @@ shell step or the receipt's form, one receipt in **EUR** (every fake-read receip
 | 4 | `GET ...?group=color`, `?date_range=next_week`, `?date_from=yesterday`, `?date_range=this_year&date_from=2026-01-01`, `?date_from=2026-03-01&date_to=2026-01-01`. | Each is **400** with a `detail` naming the problem. |
 | 5 | Call it with no token, and with another user's token. | **401**; the other user's report shows only their own receipts. |
 
+### RCPT-77 An Etsy order is filed under "Etsy" -- shell step
+
+**Purpose:** an order from Etsy gets the vendor "Etsy", not the shop that sold the item, whether the
+email comes straight from Etsy or was forwarded by hand (told by its `From:` line).
+**Preconditions:** `F`'s inbox address `<ADDR_F>`; two files in a scratch folder:
+
+`rcpt-etsy.eml`:
+
+```text
+From: Etsy Transactions <transaction@account.etsy.com>
+To: receipts+code@ziptrigo.com
+Subject: Your Etsy Purchase from LainesLondon (3544551)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Your order number is #3544551. Sold by LainesLondon. Order total: 24.00 USD, paid 2026-11-29.
+```
+
+`rcpt-etsy-fwd.eml`:
+
+```text
+From: Frank <frank@example.com>
+To: receipts+code@ziptrigo.com
+Subject: Fwd: Your Etsy Purchase
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+---------- Forwarded message ---------
+From: Etsy Transactions <transaction@account.etsy.com>
+Subject: Your Etsy Purchase from LainesLondon
+
+Sold by LainesLondon. Order total: 24.00 USD, paid 2026-11-29.
+```
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | (Shell step) `python tests_e2e/ai/manage.py receipts_ingest_eml <folder>/rcpt-etsy.eml --to <ADDR_F>`. | `: accepted, 1 receipt(s)`. |
+| 2 | Open the new receipt. | Heading "Etsy · ..."; the Vendor field reads **Etsy** (a "New vendor" chip if `F` had no Etsy vendor), and "Read on the receipt as" is not another name. The fake model read "Staples": the sender decided. |
+| 3 | (Shell step) the same with `rcpt-etsy-fwd.eml`. | `: accepted, 1 receipt(s)`; the receipt's vendor is **Etsy** too, though the email came from frank@example.com. |
+| 4 | `/receipts/vendors/`. | One **Etsy** vendor with 2 receipts. |
+
 ## Out of scope
 
 - **Watching a receipt being read.** Processing runs inline during the upload's `complete`, so the
   "Received"/"Processing" states, the dashboard's 3-second refresh while one is in flight, the
   detail page's "Reading your receipt…" panel that updates itself, and "Trying again shortly"
   (a scheduled retry after an AI outage) are not reachable here; they are unit-tested.
+- **Reading the order number** of an order confirmation into **Number** (`#3544551` becomes
+  `3544551`): only a real model reads it; the prompt asks for it and the hash is dropped in
+  unit tests.
 - **Failure reasons only the AI produces** (`multiple_receipts`, `not_a_receipt`,
   `extraction_error`) and **Needs review** straight from extraction, with the attention email's
   "Review" text line for it: the fake model always reads one confident Staples receipt.
