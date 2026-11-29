@@ -239,6 +239,13 @@ class TestReorder:
 
         assert changed == 3 and names(user) == ['C', 'A', 'B']
 
+    def test_a_partial_list_keeps_the_others_where_they_are(self, user):
+        a, b, c, d = (save_filter(user, n, FilterParams()) for n in 'ABCD')
+
+        assert reorder_filters(user, [c.pk, b.pk, a.pk]) == 3
+
+        assert names(user) == ['C', 'B', 'A', 'D']
+
     def test_other_users_filters_and_unknown_ids_are_ignored(self, user, other_user):
         mine = save_filter(user, 'Mine', FilterParams())
         theirs = save_filter(other_user, 'Theirs', FilterParams())
@@ -724,6 +731,16 @@ class TestSidebar:
             assert f'id="side-count-{saved.pk}"' in html
             assert f'hx-get="{reverse("todo:filter-counts")}"' in html
             assert 'scope=all' not in html
+
+    def test_the_sidebar_filters_have_drag_handles(self, web, funded_user):
+        saved = save_filter(funded_user, 'Urgent', FilterParams(priorities=(1,)))
+
+        sidebar = text(web.get(reverse('todo:today'))).split('id="sidebar-filters"')[1]
+        sidebar = sidebar.split('</nav>')[0]
+
+        assert f'data-task-id="{saved.pk}"' in sidebar
+        assert f'data-reorder-url="{reverse("todo:filter-reorder")}"' in sidebar
+        assert 'aria-label="Reorder Urgent' in sidebar
 
     def test_rendering_a_page_runs_no_count_query(self, web, funded_user):
         for n in range(3):
