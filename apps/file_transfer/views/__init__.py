@@ -20,10 +20,12 @@ from .download import (
     unlock,
     zip_status,
 )
+from .message_preview import anon_message_preview, message_preview
 from .send import send_page, send_submit, sent_page
 from .uploads import add_file, complete_file, part_urls, remove_file, rename_file, resume_file
 
 __all__ = [
+    'anon_message_preview',
     'add_file',
     'add_recipients',
     'complete_file',
@@ -37,6 +39,7 @@ __all__ = [
     'preview_full',
     'preview_page',
     'preview_status',
+    'message_preview',
     'part_urls',
     'reenable',
     'remove_file',

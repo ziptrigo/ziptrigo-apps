@@ -11,8 +11,16 @@ from ninja import Schema
 from pydantic import BeforeValidator, Field
 
 from ..services.expiry_choices import NO_EXPIRATION_CHOICE, end_of_day
+from ..services.limits import MAX_MESSAGE_LENGTH
 
 _DATE_ONLY = re.compile(r'\d{4}-\d{2}-\d{2}')
+
+#: What the OpenAPI document says of every message field (issue #356).
+MESSAGE_DOC = (
+    f'Markdown (tables, code blocks, lists, links; raw HTML is shown as text), up to '
+    f'{MAX_MESSAGE_LENGTH:,} characters. The page the link opens shows it formatted; plain-text '
+    f'emails carry it as typed.'
+)
 
 
 def _date_only_to_end_of_day(value: Any) -> Any:
@@ -69,7 +77,7 @@ class TransferSchema(Schema):
     status: str
     title: str
     display_name: str
-    message: str
+    message: str = Field(description=MESSAGE_DOC)
     recipients: list[RecipientSchema]
     files: list[TransferFileSchema]
     expires_at: datetime | None
@@ -121,7 +129,7 @@ class FinalizeTransferSchema(Schema):
 
     recipients: list[str] = []
     title: str = ''
-    message: str = ''
+    message: str = Field('', description=MESSAGE_DOC)
     expiry_choice: str = NO_EXPIRATION_CHOICE
     expiry_date: ExpiryDate = None
     max_downloads: int | None = None

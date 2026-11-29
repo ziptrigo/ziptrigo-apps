@@ -178,11 +178,8 @@
                     <input type="text" name="title" maxlength="100" value="{{ transfer.title }}"
                            class="mt-1 block w-full text-sm rounded-lg border-gray-300 dark:bg-gray-700 dark:border-gray-600">
                 </label>
-                <label class="block text-xs text-gray-500 dark:text-gray-400">
-                    Message
-                    <textarea name="message" rows="3"
-                              class="mt-1 block w-full text-sm rounded-lg border-gray-300 dark:bg-gray-700 dark:border-gray-600">{{ transfer.message }}</textarea>
-                </label>
+                <label for="message-{{ transfer.id }}" class="block text-xs text-gray-500 dark:text-gray-400">Message</label>
+                {% url 'file_transfer:message-preview' as preview_url %}{% include 'file_transfer/partials/message_field.html' with raw_value=transfer.message uid=transfer.id %}
                 <fieldset class="text-xs text-gray-500 dark:text-gray-400" @change="if ($event.target.name === 'upload_audience') audience = $event.target.value">
                     <legend>Who can upload</legend>
                     {% audience_choices as audience_options %}{% for value, label in audience_options %}

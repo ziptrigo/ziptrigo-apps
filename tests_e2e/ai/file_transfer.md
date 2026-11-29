@@ -25,6 +25,8 @@ The `apps/file_transfer` web UI, against the real local S3 (Floci) and real emai
 - sending **without recipients** (issue #310: FT-06 and FT-66);
 - **pasting an image** from the clipboard into the send, anonymous send and request upload pages (issue #313: FT-70);
 - the **optional title** of a send and of a request (issue #318: FT-02, FT-54 and FT-71);
+- the **Markdown message** of a send and of a request, with a Write / Preview switch on the sender's forms and the
+  formatted text on the recipient's pages (issue #356: FT-73);
 - the daily jobs' visible effects (metering, suspension and its in-app notification, re-enabling
   on a top-up, the suspension grace period, the expiry reminder, natural expiry, the deferred file
   deletion after the last allowed download), triggered with shell steps because the scheduler does
@@ -266,7 +268,7 @@ read: check it on a real click, where the browser saves the file under that name
 | 1 | On `/transfer/`, click **New transfer**. | `/transfer/send/` opens. Title "Send files - ZipTrigo", heading **Send files**. |
 | 2 | Read the line under the heading. | "Your balance: 100 credits. Sending needs at least 1." -- no "Buy credits" link (the balance is enough). |
 | 3 | Look at the **Files** card. | A dashed drop zone with a cloud icon, "Drag & drop files or folders here, or", and two buttons **Choose files** and **Add folder**. The file list below it is empty. |
-| 4 | Look at the options form. | Fields in order: **Title (optional)** (a text box, help text "Optional. Shown on the download page and in your dashboard.", `maxlength` 100, not `required`), **Recipients** (textarea, help text "One email address per line (or separated by commas)."), **Message** (textarea), **Expiry** (select), **Max downloads** (number), **Password (optional)** (password input with an eye button), and a checkbox "Email me when a file is downloaded" that is **checked**. |
+| 4 | Look at the options form. | Fields in order: **Title (optional)** (a text box, help text "Optional. Shown on the download page and in your dashboard.", `maxlength` 100, not `required`), **Recipients** (textarea, help text "One email address per line (or separated by commas)."), **Message** (a textarea with a **Write / Preview** switch above it and the line "Markdown: **bold**, *italic*, [links](https://...), - lists, `code` and > quotes." below it), **Expiry** (select), **Max downloads** (number), **Password (optional)** (password input with an eye button), and a checkbox "Email me when a file is downloaded" that is **checked**. |
 | 5 | Open the **Expiry** select. | Options: "1 day", "5 days", "15 days", "30 days", "Set a date", "No expiration"; "No expiration" is selected. No date picker is visible. |
 | 6 | Choose "Set a date". | A date button reading "Select a date" with a calendar icon appears under the select. Click it: a calendar for the current month opens with "Previous month"/"Next month" arrows, weekday headers, days before today greyed out and disabled, and **Clear** / **Today** at the bottom. Press Escape to close it, then set Expiry back to "No expiration" (the date button hides). |
 | 7 | Type `abc` in the password field, click the eye button, then click it again. | The password becomes readable (`abc`, eye-slash icon, button label "Hide password"), then hidden again ("Show password"). Clear the field. |
@@ -1386,9 +1388,32 @@ Some **bold** text, a [link](https://example.com) and <script>document.title='PW
 | 6 | Add a recipient and **Send**; open the link in the Visitor window. | The file is listed and downloads as `Diagram.webp`; the recipient's email names `Diagram.webp`. |
 | 7 | Do steps 1 to 3 on the anonymous send page (`/transfer/send/anon/`, if enabled). | The same. A file request's upload page (FT-54) has **no** pencil. |
 
+### FT-73 Markdown message: preview and formatted page
+
+**Purpose:** the message of a send or a request is Markdown; the sender previews it, the recipient sees it formatted (never as raw text) and nothing in it can run (issue #356).
+**Preconditions:** signed in as `qa.user@example.com` with credits; a Visitor window with no session.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | `/transfer/send/`, upload any small file (FT-03). Look at **Message**. | Above the box a **Write / Preview** switch (Write pressed); below it "Markdown: ..." help. |
+| 2 | Type `# Hello`, a blank line, `Some **bold** and *italic* text, a [link](https://example.com), and `code`.`, a blank line, `- one` and `- two` on two lines, a blank line, a table (`\| a \| b \|` / `\|---\|---\|` / `\| 1 \| 2 \|`) and a fenced block of three backticks + `python` with `x = 1`. Click **Preview**. | The box is replaced by a rendered block: a heading **Hello** (an `<h3>`, never an `<h1>`: check in the page inspector that the page still has one `<h1>`), bold and italic words, a link followed by its host in small muted text (`(example.com)`), inline code, a bulleted list, a table with borders and the code block with colours. **Write** is no longer pressed. |
+| 3 | Click **Write**. | The textarea is back with the text as typed and has the focus. |
+| 4 | Add `<script>alert(1)</script>`, `<img src=x onerror=alert(2)>` and `[x](javascript:alert(3))` on new lines, then **Preview**. | The three show as literal text (the script and image tags are visible as text, no alert, the last is not a link). |
+| 5 | Fill the **Password** field with `secret`, then **Preview** again. | Still renders; the browser's network log shows the preview request (`POST /transfer/message/preview/`) carrying only `message` and the CSRF token, not the password or recipients. |
+| 6 | Clear the box and **Preview**. | "Nothing to preview yet." The box stops accepting text at 2,000 characters (`maxlength`); the same holds for the Message box of `/transfer/request/new/` and of a request's Settings on the dashboard. |
+| 6b | Type `[Upload files](https://evil.example/x)`, `[write](mailto:a@b.example)` and the bare address `https://plain.example/` on separate lines, **Preview**. | The first reads `Upload files (evil.example)`, the second `write (a@b.example)`; the bare URL shows no second copy of the host. |
+| 6c | In another tab sign out, then back in the first tab click **Preview**. | The pane says "Your session has ended. Sign in again to preview."; the page is not navigated away and the typed text is still there under **Write**. |
+| 7 | Put the formatted text of step 2 back (without the script lines), add a recipient `qa.mail.md.<r>@example.com`, **Send**, open the download link in the Visitor window. | The message under the heading is formatted exactly as the preview: heading, bold, list, table, coloured code, working link (opens in a new tab) followed by its host, e.g. `(example.com)`. There is **no** "Raw", "Plain text" or other switch. Dark mode (account Appearance) keeps it readable. |
+| 8 | `/__e2e__/mail/?to=qa.mail.md.<r>@example.com`. | The recipient's email carries the message **as typed** (the Markdown source) in its text body; its subject has nothing of the message. |
+| 9 | Sign out. `/transfer/send/anon/` (if enabled in FT-31): upload a file, type `**hi**`, **Preview**. | Renders bold **hi** with no account (the anonymous preview). With anonymous sending off the preview URL `/transfer/send/anon/message/preview/` is a 404. |
+| 10 | `/transfer/request/new/`: Message `Please send the **signed** contract.`, **Preview**, then create the request (anyone). Open its link in the Visitor window. | The preview and the upload page both show "signed" in bold, no raw asterisks. |
+| 11 | Dashboard > Requests tab > the request > **Manage** > Settings: the **Message** box has the same Write / Preview switch; change it to `*updated*`, **Preview**, **Save**. | The preview shows *updated* in italics; after saving, the upload page in the Visitor window shows it in italics. |
+| 12 | Open the invite email of a request for "Only these people" with Message `**Bold** & <b>x</b>` (MAIL-27). | Neither part is formatted: the HTML part shows `**Bold** & <b>x</b>` as escaped text (no `<strong>`, `&lt;b&gt;`), the text part is the source as typed. |
+| 13 | Request Message `# Big` and `[Upload files](https://evil.example)`; open the upload page in the Visitor window. | "Big" is a smaller heading than the page title and is not an `<h1>`; the link reads `Upload files (evil.example)`. |
+
 ## Out of scope
 
-- **Rate limits** (`FT_UPLOAD_USER`, `FT_DOWNLOAD_IP`, `FT_PREVIEW_IP`, `FT_UNLOCK_*`, `FT_REPORT_*`,
+- **Rate limits** (`FT_UPLOAD_USER`, `FT_DOWNLOAD_IP`, `FT_PREVIEW_IP`, `FT_PREVIEW_USER`, `FT_PREVIEW_ANON_IP`, `FT_UNLOCK_*`, `FT_REPORT_*`,
   `FT_RECIPIENT_EMAIL_USER`, the anonymous ones): switched off on this server. Unit tests cover
   them.
 - **Admin moderation** (takedown, the block list and its "Sending isn't available" page, the

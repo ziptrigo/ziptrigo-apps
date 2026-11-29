@@ -19,7 +19,7 @@ from ..services.expiry_choices import (
     NO_EXPIRATION_CHOICE,
     end_of_day,
 )
-from ..services.limits import TITLE_MAX_LENGTH
+from ..services.limits import MAX_MESSAGE_LENGTH, TITLE_MAX_LENGTH
 from ._emails import parse_email_list
 from ._service_errors import add_service_errors
 from ._styling import StyledFormMixin
@@ -35,7 +35,8 @@ class _RequestFieldsForm(StyledFormMixin, forms.Form):
     message = forms.CharField(
         label='Message',
         required=False,
-        widget=forms.Textarea(attrs={'rows': 4}),
+        # No `max_length`: the service judges it (its wording); the attribute is only a hint.
+        widget=forms.Textarea(attrs={'rows': 4, 'maxlength': str(MAX_MESSAGE_LENGTH)}),
         help_text='Shown to the people you ask, on the upload page.',
     )
     upload_audience = forms.ChoiceField(
