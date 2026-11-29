@@ -3832,7 +3832,15 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
   `json_schema`, and `qwen/qwen3.6-plus` replies `[{...}]` -- and logs the start of a reply that
   still fails, card-like digits masked), `payment_method` is masked to its last 4 digits (a run of 5+ digits
   joined by single spaces/hyphens, or 12+ digits joined by any whitespace, dots, hyphens or slashes;
-  also for hand-typed values and the copy kept in `ai_result`), a `category` is matched case-insensitively against the user's own list.
+  also for hand-typed values and the copy kept in `ai_result`), a `category` is matched case-insensitively against the user's own list. `document_number` is the receipt or invoice number, else an order
+  confirmation's order number (the prompt asks for it), with a leading `#` dropped. **An Etsy order is
+  filed under the vendor "Etsy"**, not the shop that sold it (`services.marketplaces`, a table of
+  marketplaces and their email domains, Etsy's `etsy.com` only): the prompt says so, and `detect`
+  makes it certain for mail -- the inbound email's From or envelope sender on a marketplace domain
+  (a subdomain counts), or a forwarded `From:` line in the document's text with such an address (a
+  forward by hand). Only the domain counts, never the display name. `vendor_extracted` is then the
+  marketplace (the AI's reading stays in `ai_result`); a vendor the user set is kept. Tests:
+  `tests/test_marketplaces.py`, `test_processing.py::TestMarketplaces`, AI case RCPT-77.
   Outcomes: more than one receipt -> `failed/multiple_receipts`; not a receipt ->
   `failed/not_a_receipt` (neither fills any field); a required field missing or confidence below
   0.5 (unless the user supplied all three) -> `needs_review`; else `processed`. `user_edited_fields`

@@ -348,6 +348,60 @@ class TestOutcomes:
         assert '4111' not in str(receipt.ai_result)
 
 
+class TestMarketplaces:
+    def test_an_email_from_etsy_is_filed_under_etsy(self, funded_user, fake_storage, fake_ai):
+        fake_ai.default = sample_extraction(vendor='LainesLondon')
+        email = create_inbound_email(
+            funded_user, from_address='transaction@account.etsy.com', subject='Your Etsy purchase'
+        )
+        receipt = create_receipt(funded_user, fake_storage, inbound_email=email, source='email')
+
+        receipt = run(receipt)
+
+        assert receipt.vendor == 'Etsy'
+        assert receipt.vendor_extracted == 'Etsy'
+        assert receipt.vendor_ref is not None and receipt.vendor_ref.name == 'Etsy'
+        assert receipt.ai_result is not None and receipt.ai_result['vendor'] == 'LainesLondon'
+
+    def test_a_forward_by_hand_is_told_by_its_from_line(self, make_receipt, fake_ai):
+        fake_ai.default = sample_extraction(vendor='LainesLondon')
+        body = (
+            b'---------- Forwarded message ---------\n'
+            b'From: Etsy Transactions <transaction@account.etsy.com>\n'
+            b'Subject: Your Etsy purchase\n\nSold by LainesLondon, total $24.00, thanks!\n'
+        )
+        receipt = make_receipt(data=body, content_type='text/plain', original_filename='')
+
+        receipt = run(receipt)
+
+        assert fake_ai.calls[-1].text  # the text reached the AI, and the check
+        assert receipt.vendor == 'Etsy'
+
+    def test_another_store_keeps_the_vendor_the_ai_read(self, funded_user, fake_storage, fake_ai):
+        fake_ai.default = sample_extraction(vendor='Wolf & Badger')
+        email = create_inbound_email(funded_user, from_address='no-reply@wolfandbadger.com')
+        receipt = create_receipt(funded_user, fake_storage, inbound_email=email, source='email')
+
+        receipt = run(receipt)
+
+        assert receipt.vendor == 'Wolf & Badger'
+
+    def test_a_vendor_the_user_set_is_kept(self, funded_user, fake_storage, fake_ai):
+        email = create_inbound_email(funded_user, from_address='transaction@account.etsy.com')
+        receipt = create_receipt(
+            funded_user,
+            fake_storage,
+            inbound_email=email,
+            source='email',
+            vendor='My shop',
+            user_edited_fields=['vendor'],
+        )
+
+        receipt = run(receipt)
+
+        assert receipt.vendor == 'My shop'
+
+
 class TestUserEditsAreKept:
     def test_user_edited_fields_are_never_overwritten(self, make_receipt, fake_ai):
         receipt = make_receipt(
