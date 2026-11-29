@@ -9,6 +9,8 @@ from django.core.exceptions import ValidationError
 from django.db.models import QuerySet
 from django.utils import timezone
 
+from apps.vendors.services import editing, matching
+
 from ..models import Receipt, ReceiptStatus, Vendor, VendorAlias, VendorAliasSource
 from ..services import vendors
 from ..services.vendors import (
@@ -255,28 +257,28 @@ class TestMatchVendor:
         self, funded_user, monkeypatch
     ):
         winner = create_vendor(funded_user, 'Staples')
-        real_find = vendors._find
+        real_find = matching.find_vendor
         calls = []
 
         def stale_find(user, name, key, source):
             calls.append(name)
             return None if len(calls) == 1 else real_find(user, name, key, source)
 
-        monkeypatch.setattr(vendors, '_find', stale_find)
+        monkeypatch.setattr(matching, 'find_vendor', stale_find)
 
         assert match_vendor(funded_user, 'Staples') == winner
         assert Vendor.objects.count() == 1 and VendorAlias.objects.count() == 1
 
     def test_losing_a_race_on_a_key_alone_uses_the_winners(self, funded_user, monkeypatch):
         winner = create_vendor(funded_user, 'Staples, Inc')
-        real_find = vendors._find
+        real_find = matching.find_vendor
         calls = []
 
         def stale_find(user, name, key, source):
             calls.append(name)
             return None if len(calls) == 1 else real_find(user, name, key, source)
 
-        monkeypatch.setattr(vendors, '_find', stale_find)
+        monkeypatch.setattr(matching, 'find_vendor', stale_find)
 
         # A different name (so the unique name constraint passes), the same key.
         assert match_vendor(funded_user, 'Staples Inc') == winner
@@ -778,14 +780,14 @@ class TestMergeVendors:
         keep = create_vendor(funded_user, 'ACME')
         other = create_vendor(funded_user, 'Acme Supplies')
         late = make_receipt(vendor='Acme Supplies')
-        real = vendors._ensure_alias
+        real = editing.ensure_alias
 
         # Between moving the receipts and deleting the vendor, another one gets filed under it.
         def file_late(*args, **kwargs):
             Receipt.objects.filter(pk=late.pk).update(vendor_ref=other)
             return real(*args, **kwargs)
 
-        monkeypatch.setattr(vendors, '_ensure_alias', file_late)
+        monkeypatch.setattr(editing, 'ensure_alias', file_late)
 
         with pytest.raises(ValidationError, match='Try again'):
             merge_vendors(keep, [other])

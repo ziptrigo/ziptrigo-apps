@@ -518,7 +518,7 @@ transfer and tells the sender only what it should.
 | 1 | Session B: open `/receipts/upload/`, upload the small JPEG/PNG/PDF, wait until it is processed. | The receipt reads vendor Staples, 42.10 (the fake AI). |
 | 2 | Session A: go to `/admin/receipts/receipt/`. | The receipt is listed: User SENDER, Vendor "Staples", Vendor extracted "Staples", Amount 42.10, Currency USD, Receipt date "Oct. 9, 2026", Status "Processed", Source "Upload". Filters status, failure reason, source, created at. No "Add" button and no "Delete selected" action. |
 | 3 | Search SENDER's email; open the receipt. | Read-only view of all its fields; no Save/Delete. `/admin/receipts/receipt/add/` answers 403. |
-| 4 | Go to `/admin/receipts/vendor/`, search SENDER's email. | Vendor "Staples", user SENDER, Vetted shown as an icon (not vetted), Receipts 1. Open it: read-only, with a "Vendor aliases" inline (name, key, source). |
+| 4 | Go to `/admin/vendors/vendor/`, search SENDER's email. | Vendor "Staples", user SENDER, Vetted shown as an icon (not vetted), In use "receipts: 1". Open it: read-only, with a "Vendor aliases" inline (name, key, source). |
 | 5 | Go to `/admin/receipts/receiptsaccount/`, search SENDER's email. | SENDER's account with Stored bytes > 0 and Frozen at empty. Open it: read-only, with an "Inbox codes" inline showing one active 8-character code. |
 | 6 | Go to `/admin/receipts/inboundemail/`. | Loads (probably empty: no inbound email on this server); no "Add" button. |
 | 7 | Go to `/admin/receipts/inboundmessage/`. | Loads with filters status (Pending / Done / Failed) and created at; no "Add" button. Probably empty here (no inbound email yet); ADM-46 fills it and runs the "retry" action. |

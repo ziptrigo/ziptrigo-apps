@@ -84,6 +84,8 @@ INSTALLED_APPS = [
     'apps.accounts',
     'apps.billing',
     'apps.feedback',
+    # Not a product: the vendors Receipts (and later W-9 Tracker) share.
+    'apps.vendors',
     # Products
     'apps.qr_code',
     'apps.file_transfer',

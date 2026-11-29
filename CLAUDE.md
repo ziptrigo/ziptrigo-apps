@@ -47,6 +47,10 @@ apps/billing/         CreditAccount (balance) + CreditTransaction (ledger), cred
                       credits"), the Costs page listing every app's prices (see "Costs page").
 apps/feedback/        Footer "Feedback" page: saves a user's message, emails a receipt and a notice
                       to superusers; admin triage by status.
+apps/vendors/         Vendors shared by the apps that use them (issue #360, phase 1: Receipts; W-9 Tracker
+                      later). **Not a product** (no `ProductApp`, nothing in the menu): the `Vendor` and
+                      `VendorAlias` models, matching, aliases, rename / vet / merge / delete, and the
+                      registry the using apps plug into (see "Vendors").
 apps/qr_code/         QR codes: dashboard/editor pages, API, `/go/<code>` short links, share links with the
                       public `/q/<code>` pages, emailing a link, reports and takedown, and the share-link JWT endpoints
                       and `inv qrcode` commands (issue #5, see "QR code specifics" > "Sharing").
@@ -255,7 +259,7 @@ inv pip compile --clean           # delete uv.lock and re-lock from scratch
 
 ```
 qr_code | file_transfer | receipts | short_url | todo | notes | world_time   products; may not import each other
-billing | feedback        may not import each other either
+billing | feedback | vendors   shared, not products; may not import each other either
 accounts
 core
 ```
@@ -2308,7 +2312,7 @@ history:** `CreditAccount`/`CreditTransaction` cascade from the user and Django 
 row's admin `has_delete_permission`, so `UserAdmin.get_deleted_objects` (`apps/accounts/admin.py`,
 `CASCADE_WITH_USER_APP_LABELS`) drops a billing model from `perms_needed` when the caller holds its
 `delete_<model>` permission (what the default check asked before): superusers pass, staff still
-need it granted. `receipts`, `short_url`, `todo`, `notes` and `world_time` are in that list too, so their rows go with the
+need it granted. `receipts`, `vendors`, `short_url`, `todo`, `notes` and `world_time` are in that list too, so their rows go with the
 user (Receipts' files go through its own `pre_delete(User)` receiver; a user who had opened Receipts
 used to be undeletable, E2E run #152). The file_transfer read-only admins still refuse delete, so a
 user with transfers can't be deleted from the admin.
@@ -3675,6 +3679,69 @@ superusers) and `core` can't import `accounts`; it sits in the same layer as `bi
   set `updated_at` explicitly (`QuerySet.update` skips `auto_now`); the actions require the
   `change` permission (`permissions=['change']`), since an action ignores `has_change_permission`.
 
+### Vendors
+
+`apps.vendors` (issue #360, phase 1 of the W-9 Tracker plan; app label `vendors`) holds the user's vendor list
+that Receipts built (issue #123, see "Receipts" > "Vendors") so that more than one app can use it: W-9 Tracker
+is the next. Products may not import each other, so the models and rules left Receipts for a non-product app
+in the shared layer (`billing | feedback | vendors`). **It is not a product**: `VendorsConfig` registers no
+`ProductApp`, so it is not in the menu, on the home page or in Settings > Apps, and can't be switched off.
+Phase 1 is a refactor with no visible change; the shared `/vendors/` page is a later phase.
+
+- **Models** (`models/vendor.py`): `Vendor`, `VendorAlias`, `VendorAliasSource` and `MAX_VENDOR_NAME_LENGTH`,
+  unchanged fields. **The tables and constraints keep their `receipts_` names** (`db_table = 'receipts_vendor'` /
+  `'receipts_vendoralias'`, `receipts_vendor_user_name_ci`, `receipts_vendor_alias_user_key`,
+  `receipts_ve_user_id_2e4a71_idx`); renaming them is a later cleanup. `Vendor.user`'s `related_name` is still
+  `receipt_vendors`. `apps.receipts.models` re-exports the four names so Receipts' code and tests import them
+  as before. `Receipt.vendor_ref` is a foreign key to `vendors.Vendor` (`related_name='receipts'`, `RESTRICT`).
+- **Migrations: the models moved in state only.** `vendors.0001_initial` creates the two models inside
+  `SeparateDatabaseAndState` (no database operations; it depends on `receipts.0006_exports`, whose chain
+  created the tables), `receipts.0007_vendors_moved` (depends on it) alters `Receipt.vendor_ref` to point at
+  `vendors.Vendor` and deletes the two models from Receipts' state, again with no database operations, and
+  `vendors.0002_move_content_types` renames the `ContentType` rows (`receipts` -> `vendors`, models `vendor` and
+  `vendoralias`) in place, so permissions, groups and admin history keep their ids (reversible; nothing to do
+  on a fresh database; when both rows exist the missing permissions move and the old row goes). No SQL runs, so
+  the previous release's container keeps working while a deploy migrates, and **existing vendors, aliases and
+  their receipts are untouched**. Receipts' earlier migrations (`0003`, `0004`) keep working: they use the
+  state of their time. `apps/vendors/tests/test_migration.py` checks the table and constraint names, that rows
+  written by plain SQL on the old tables read through the new models, the content type move, and (with the
+  autodetector) that migrations and models agree.
+- **Services** (`services/`: `names.py` (`clean_name`, `normalize_key`, `check_name`), `aliases.py`,
+  `matching.py` (`find_vendor`, `create_with_alias`, `match_vendor`, `vet_vendor`), `editing.py`
+  (`rename_vendor`, `set_vetted`, `merge_vendors`, `delete_vendor`, `drop_if_orphan`, `lock_vendor`),
+  `listing.py` (`list_vendors`, `vendor_counts`, `suggest_vendors`, `with_alias_names`), `errors.py`
+  (`VendorNameTaken`), all re-exported from `__init__.py`, whose docstring is the long version). The rules, messages and lock order are
+  exactly those described under "Receipts" > "Vendors". What used to touch `Receipt` goes through the
+  registry; the receipt statistics (`receipt_count`, `trashed_count`, `last_receipt_date`) stay Receipts':
+  `list_vendors` and `suggest_vendors` take an `annotate` function (and `suggest_vendors` a `popularity`
+  annotation to break ties by), which `apps.receipts.services.vendors.list_vendors` / `suggest_vendors` pass.
+- **The registry** (`registry.py`): each app that uses vendors registers one frozen `VendorUse` from its
+  `AppConfig.ready()` (`registry.register(use)`; the label is the key, registering it again replaces it;
+  `registry.registered(*uses)` is the context manager tests use and `apps/vendors/tests/conftest.py` restores
+  the registry around every test). The hooks, all with a harmless default so an app implements what it needs:
+  `count(user_id, vendor_ids) -> {vendor id: rows}` (every row of the app, **whatever its state**: Receipts
+  counts the ones in the Trash too; `user_id`, not a user, so the orphan check inside a receipt's transaction
+  costs no extra query), `reassign(keep, others) -> list` (merge: re-point the app's rows; runs inside the merge
+  transaction after the vendor locks; what it returns is handed back to the same app's `merged`),
+  `renamed(vendor, old_name)` (Receipts rewrites `Receipt.vendor`) and `merged(keep, moved)` (Receipts
+  re-checks duplicates). `noun` / `singular` name its rows in the messages ("ACME still has receipts. Merge
+  it into another vendor instead of deleting it."). **Rename, merge and delete hooks are not caught**: an
+  exception rolls the whole change back. Delete is refused while any app counts a row and `drop_if_orphan`
+  only drops an unvetted vendor no app uses. **Lock order, for every hook**: vendor rows first
+  (`FOR NO KEY UPDATE`, in id order), then the app's own rows; `drop_if_orphan` keeps its `SKIP LOCKED`
+  because it is called with an app's row lock held. The plan adds `activity`, `column` and `section` hooks
+  with the shared Vendors page; they go on the dataclass with defaults.
+- **Admin** (`admin.py`): the read-only `VendorAdmin` (list column "In use" asks the registry, one `count` per
+  app and row), registered on `custom_admin_site`; `vendors` is in `CASCADE_WITH_USER_APP_LABELS`, so deleting
+  a user with vendors still works. The admin URLs are `vendors_vendor_*` now.
+- **Unchanged**: the JWT API (`/api/receipts/vendors...` calls the same services; `docs/openapi.yml` is
+  untouched), the Receipts web pages and CLI.
+- **Tests**: `apps/vendors/tests/test_registry.py` (a fake second app: merge re-points its rows and hears what
+  moved, delete is refused while it has rows, `renamed` gets the old name, a failing hook rolls the merge or
+  rename back), `test_migration.py` (above, plus `lint-imports`); Receipts' vendor tests, whose patch targets
+  for `find_vendor` and `ensure_alias` are `apps.vendors.services.matching` / `editing`, and whose backfill
+  test redirects the migration's `get_model('receipts', 'Vendor')` to `vendors` (same tables).
+
 ### Receipts
 
 `apps.receipts` (issue #98; app label `receipts`) takes receipts and invoices the user *receives*
@@ -3858,8 +3925,15 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
   back); dismissing sets `duplicate_dismissed`. Tasks are queued with
   `enqueue_after_commit` (`apps.core.services.queue`; on commit, a failure logged and swallowed -- `retry_due`
   re-queues receipts nobody picked up).
-- **Vendors** (issue #123; `models/vendor.py`, `services/vendors.py`, migrations `0003_vendors`,
-  `0004_backfill_vendors` and `0005_unlinked_vendor_index`). A `Vendor` is one of a *user's* vendors (per user, like categories;
+- **Vendors** (issue #123; since issue #360 the models, matching, aliases and the vendor-list rules live in
+  **`apps.vendors`**, see "Vendors" below; Receipts keeps `services/vendors.py` as a module that re-exports
+  them and holds what is about receipts: `assign_vendor`, `clear_vendor`, `lock_vendor_for_assignment`,
+  `link_unlinked_receipts`, the receipt statistics and `VENDOR_USE`, its registry entry. The text below
+  describes the behaviour, which did not change; `_find`, `_create`, `_vet` and the other private helpers
+  it names are now `find_vendor`, `create_with_alias`, `vet_vendor`, ... in `apps/vendors/services/`.
+  Migrations here: `0003_vendors`,
+  `0004_backfill_vendors` (still using `apps.get_model('receipts', 'Vendor')`, as the migration state was
+  then), `0005_unlinked_vendor_index` and `0007_vendors_moved`). A `Vendor` is one of a *user's* vendors (per user, like categories;
   `UniqueConstraint(Lower('name'), 'user')`); `vetted_at` null means only the AI read it. A
   `VendorAlias` is a name it is known by, stored under a normalized `key` (`normalize_key`: NFKC,
   casefold, Latin accents stripped, `&` -> "and", dots and apostrophes removed, other punctuation a

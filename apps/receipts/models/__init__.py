@@ -1,3 +1,12 @@
+# Vendors live in `apps.vendors` (shared with the other apps that use them); re-exported here so
+# Receipts' own code and tests keep importing them from `..models`.
+from apps.vendors.models import (  # noqa: E402
+    MAX_VENDOR_NAME_LENGTH,
+    Vendor,
+    VendorAlias,
+    VendorAliasSource,
+)
+
 from .account import ReceiptsAccount
 from .category import (
     DEFAULT_CATEGORIES,
@@ -31,7 +40,6 @@ from .receipt import (
     ReceiptStatus,
 )
 from .settings import DEFAULT_ALLOWED_TYPES, ReceiptsSettings
-from .vendor import MAX_VENDOR_NAME_LENGTH, Vendor, VendorAlias, VendorAliasSource
 
 __all__ = [
     'CODE_ALPHABET',
