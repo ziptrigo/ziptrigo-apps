@@ -4,6 +4,8 @@
 {% block title %}{{ transfer.display_name }} - ZipTrigo{% endblock %}
 
 {% block extra_css %}<link rel="stylesheet" href="{% static 'file_transfer/css/message.css' %}">{% endblock %}
+{% block site_header %}{% endblock %}
+{% block before_footer %}{% include 'file_transfer/partials/powered_by.html' %}{% endblock %}
 
 {% block content %}
 {% if previews %}<script src="{% static 'file_transfer/js/preview.js' %}"></script>{% endif %}

@@ -4,6 +4,8 @@
 {% block title %}{% if transfer.title %}{{ transfer.title }}{% else %}Upload files{% endif %} - ZipTrigo{% endblock %}
 
 {% block extra_css %}<link rel="stylesheet" href="{% static 'file_transfer/css/message.css' %}">{% endblock %}
+{% block site_header %}{% endblock %}
+{% block before_footer %}{% include 'file_transfer/partials/powered_by.html' %}{% endblock %}
 
 {% block content %}
 <div class="container mx-auto px-4 py-8 max-w-3xl" x-data="{ reportOpen: false }">
