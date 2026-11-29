@@ -19,7 +19,7 @@ CLEANUP = (
     '.delete()\n'
 )
 
-MESSAGE = 'Please send **signed** copies:\n\n- the contract\n- the receipt\n\n<script>window.pwned = 1</script>'
+MESSAGE = '# Big\n\nPlease send **signed** copies via [our form](https://evil.example/x):\n\n- the contract\n- the receipt\n\n<script>window.pwned = 1</script>'
 
 
 def test_preview_then_formatted_on_the_public_page(
@@ -57,6 +57,9 @@ def test_preview_then_formatted_on_the_public_page(
         message = visitor.locator('[data-transfer-message]')
         expect(message.locator('strong')).to_have_text('signed')
         expect(message.locator('li')).to_have_count(2)
+        expect(message.locator('h3')).to_have_text('Big')
+        expect(message.locator('h1')).to_have_count(0)
+        expect(message.locator('.ft-link-host')).to_have_text('(evil.example)')
         expect(message).to_contain_text('<script>window.pwned = 1</script>')
         assert visitor.evaluate('window.pwned') is None
         expect(visitor.get_by_text('Raw', exact=True)).to_have_count(0)

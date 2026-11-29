@@ -1,10 +1,11 @@
-{% comment %}The Markdown message box with a Write / Preview switch (issue #356). Needs `preview_url` (where the text is
+{% load ft_ui %}{% comment %}The Markdown message box with a Write / Preview switch (issue #356). Needs `preview_url` (where the text is
    posted to be rendered: `file_transfer:message-preview`, or `anon-message-preview` for the anonymous send page) and
    either `field` (a bound form field, rendered with its own widget) or `raw_value` + `uid` (a plain textarea named
    `message`, for a form the page builds by hand). `hint` is an optional extra line. The component is `ftMessageField`
    in file_transfer/js/message_field.js (which the page must load as a classic script); `hx-params` keeps every other
    field of the form out of the preview request. Without JavaScript the switch stays hidden and the textarea works.{% endcomment %}
 <div x-data="ftMessageField" data-preview-url="{{ preview_url }}" @htmx:after-request="afterRequest($event)"
+     @htmx:before-on-load="beforeOnLoad($event)" @htmx:after-settle.window="settled($event)"
      hx-params="message,csrfmiddlewaretoken" hx-disabled-elt="unset" hx-sync="this:replace">
     <div class="mb-1 flex justify-end" style="display: none" x-show="true">
         <div role="group" aria-label="Message view" class="segmented inline-flex rounded-lg bg-gray-100 dark:bg-gray-800 p-0.5">
@@ -15,7 +16,7 @@
         </div>
     </div>
     <div x-show="tab === 'write'">
-        {% if field %}{{ field }}{% else %}<textarea name="message" id="message-{{ uid }}" rows="3"
+        {% if field %}{{ field }}{% else %}<textarea name="message" id="message-{{ uid }}" rows="3" maxlength="{% message_max_length %}"
                   class="mt-1 block w-full text-sm rounded-lg border-gray-300 dark:bg-gray-700 dark:border-gray-600">{{ raw_value }}</textarea>{% endif %}
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
             Markdown: <code>**bold**</code>, <code>*italic*</code>, <code>[links](https://...)</code>, <code>- lists</code>, <code>`code`</code> and <code>&gt; quotes</code>.{% if hint %} {{ hint }}{% endif %}

@@ -3041,7 +3041,15 @@ and `message_preview.html`, `static/file_transfer/js/message_field.js` and `css/
 message of a send and of a request (still at most `MAX_MESSAGE_LENGTH`, 2,000 characters, so far under the Markdown guard) is rendered by
 **one filter**, `{{ text|render_message }}` (`ft_ui`): `apps.core.markdown.render(profile='extended')` with no resolver and no
 `task_url_path` (tables, coloured code, links, checklists; raw HTML is escaped, images never render, nh3-sanitised), falling back to the
-escaped text with its line breaks on a `ValueError` (a damaged row over the guard) so a page never 500s. **Recipient side:** `download.html`
+escaped text with its line breaks on a `ValueError` (a damaged row over the guard) so a page never 500s. The filter also post-processes the
+sanitised HTML: **headings are demoted two levels** (`#` is an `<h3>`, capped at `<h6>`) so a message never repeats the page's `<h1>`, and
+**every link to another site is followed by where it goes**, ` <span class="ft-link-host">(evil.example)</span>` (the host of an `http(s)`
+link, the ones core opens with `target="_blank"`, taken from `netloc` without userinfo and shown as stored, so an IDN is its punycode; the
+address of a `mailto:`; nothing for a link on this site or one whose text already is the URL, the host or the address), so a sender can't
+dress `[Upload files](https://evil.example)` up as something else without the host showing. **Accepted risk:** the host is shown next to a
+sender's wording, not instead of it, so a recipient who ignores it can still be misled by a link whose text names another site, and
+the sender's free text is on a page under the site's own domain; the sender is signed in or confirmed (anonymous sends need a
+confirmed address), reports and takedown exist, and the message stays plain text in emails. **Recipient side:** `download.html`
 (a send, and a request once Done) and `request_upload.html` show it formatted in a `.ft-message` block (`data-transfer-message`), with **no
 raw/text switch**; `message.css` is a short copy of Notes' `.note-body` (products can't share a stylesheet; scheme variables only, the code
 colours are core's `highlight.css`), loaded through `extra_css` by every page that shows or edits a message. **Sender side:** the logged-in
@@ -3052,15 +3060,19 @@ once with `htmx.ajax` (not while typing: the textarea is hidden while the previe
 wrapper keeps the rest of the form -- the transfer's password, the recipients -- out of the request) to `POST /transfer/message/preview/`
 (`file_transfer:message-preview`, `@login_required`, **`FT_PREVIEW_USER`** 120/min per user) or, on the anonymous send page,
 `POST /transfer/send/anon/message/preview/` (`anon-message-preview`, a 404 while anonymous sending is off, **`FT_PREVIEW_ANON_IP`** 60/min
-per IP). Both answer `partials/message_preview.html` (`no-store`; a text over 2,000 characters answers the form's error line, an empty one
-"Nothing to preview yet."), CSRF-protected, and **204 over the limit**, which the script turns into "The preview is busy..." in the pane
-rather than keep a preview of older text (unlike Notes' live preview, which keeps the last). Distinct from `FT_PREVIEW_IP` (file previews,
-#311). **Emails:** the file request invite's HTML part renders the message through the same filter (autoescaped wrapper, no subject text);
-its text part and the recipient email of a send (text only, so SES escapes it) carry the **source as typed**. **API:** the message fields
+per IP). Both answer `partials/message_preview.html` (`no-store`; the text is read stripped, as stored; a text over 2,000 characters answers the
+service's `validate_message` wording, "Message must be at most 2000 characters."; an empty one "Nothing to preview yet."), CSRF-protected,
+and **204 over the limit**, which the script turns into "The preview is busy. Switch back and try again in a moment." in the pane rather
+than keep a preview of older text (unlike Notes' live preview, which keeps the last). A session that ended (the `HX-Redirect` answer, caught in
+`htmx:beforeOnLoad`) shows "Your session has ended. Sign in again to preview." in the pane instead of leaving the page, and a refused save
+that marks the textarea `aria-invalid` while Preview shows switches the field back to Write. Every message box (the Request files page and a
+request's Settings included) has `maxlength` 2,000. Distinct from `FT_PREVIEW_IP` (file previews,
+#311). **Emails:** none renders the Markdown (a mail client can't be trusted to
+show where a link goes): the file request invite's HTML part shows the message as escaped plain text with line breaks, as before, its text part
+and the recipient email of a send (text only, so SES escapes it) carry the **source as typed**. **API:** the message fields
 are still plain strings; only their OpenAPI description now says Markdown (`MESSAGE_DOC`, 2.21.1). Existing plain messages render the same
 except where they contained Markdown characters (`*`, `#`, `-` at a line start, ...) and a single newline is still a line break. Privacy
-Policy: nothing new is collected, `TERMS_VERSION` not bumped. Tests: `apps/file_transfer/tests/test_markdown_message.py`; AI case FT-73 (and
-MAIL-27).
+Policy: nothing new is collected, `TERMS_VERSION` not bumped. Tests: `apps/file_transfer/tests/test_markdown_message.py`; AI case FT-73.
 
 **Abuse reports, takedown and the block list** (issue #59, deferred from #55's phase 3 spec
 section 16): the download page has a "Report this transfer" link (an htmx-collapsed

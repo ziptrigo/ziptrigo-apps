@@ -1,6 +1,8 @@
 """The message of a transfer or request is Markdown (issue #356): the live preview endpoints, the
 formatted message on the recipient's pages, the invite email, the sender's forms."""
 
+import re
+
 import pytest
 from django.test import Client
 from django.urls import reverse
@@ -26,7 +28,8 @@ def _active(transfer, **fields):
 class TestRenderMessage:
     def test_formats_markdown(self):
         html = render_message(MESSAGE)
-        assert '<h1>Hello</h1>' in html
+        assert '<h3>Hello</h3>' in html
+        assert '<h1' not in html
         assert '<strong>bold</strong>' in html
         assert '<li>one</li>' in html
         assert 'href="https://example.com"' in html
@@ -47,9 +50,72 @@ class TestRenderMessage:
         assert '&lt;b&gt;x&lt;/b&gt;' in html
         assert '<b>' not in html
 
+    def test_headings_are_demoted_two_levels_capped_at_h6(self):
+        html = render_message('# a\n\n## b\n\n### c\n\n#### d\n\n##### e\n\n###### f')
+        for old, new in (('a', 3), ('b', 4), ('c', 5), ('d', 6), ('e', 6), ('f', 6)):
+            assert f'<h{new}>{old}</h{new}>' in html
+        assert '<h1' not in html
+        assert '<h2' not in html
+
     def test_none_and_empty(self):
         assert render_message('') == ''
         assert render_message(None) == ''
+
+
+class TestLinkHosts:
+    HOST = '<span class="ft-link-host">'
+
+    def test_an_external_link_shows_where_it_goes(self):
+        html = render_message('[Upload files](https://evil.example/x?a=1&b=2)')
+        assert f'Upload files</a> {self.HOST}(evil.example)</span>' in html
+
+    def test_a_disguised_link_shows_the_real_host(self):
+        html = render_message('[https://bank.example/login](https://evil.example/)')
+        assert f'{self.HOST}(evil.example)</span>' in html
+
+    def test_userinfo_does_not_hide_the_host(self):
+        html = render_message('[go](https://bank.example@evil.example/)')
+        assert f'{self.HOST}(evil.example)</span>' in html
+
+    def test_the_port_is_shown(self):
+        assert '(evil.example:8443)' in render_message('[go](https://evil.example:8443/)')
+
+    def test_an_idn_host_is_shown_as_stored(self):
+        html = render_message('[go](https://xn--bcher-kva.example/)')
+        assert f'{self.HOST}(xn--bcher-kva.example)</span>' in html
+
+    def test_a_mailto_link_shows_its_address(self):
+        html = render_message('[write to us](mailto:evil@example.org?subject=x)')
+        assert f'{self.HOST}(evil@example.org)</span>' in html
+
+    def test_a_link_whose_text_is_the_address_adds_nothing(self):
+        assert self.HOST not in render_message('[a@b.example](mailto:a@b.example)')
+
+    def test_bare_urls_add_nothing(self):
+        html = render_message('see https://a.example/p and www.b.example')
+        assert self.HOST not in html
+
+    def test_a_text_equal_to_the_host_adds_nothing(self):
+        assert self.HOST not in render_message('[a.example](https://a.example/page)')
+
+    def test_formatted_link_text_is_still_judged_by_its_text(self):
+        html = render_message('[**safe.example**](https://evil.example/)')
+        assert f'{self.HOST}(evil.example)</span>' in html
+
+    def test_a_link_on_this_site_is_unchanged(self):
+        html = render_message('[mine](/t/abc/)')
+        assert self.HOST not in html
+        assert '<a href="/t/abc/">mine</a>' in html
+
+    def test_hostile_text_stays_inert(self):
+        html = render_message(HOSTILE + '\n\n[<b>x</b>](https://evil.example/"onmouseover="y)')
+        assert '<script' not in html
+        assert '<b>' not in html
+        assert 'onmouseover="' not in html.replace('&quot;', '')
+
+    def test_every_link_in_a_message_is_marked(self):
+        html = render_message('[a](https://one.example) and [b](https://two.example)')
+        assert html.count(self.HOST) == 2
 
 
 class TestUserPreview:
@@ -80,6 +146,19 @@ class TestUserPreview:
         response = client.post(self.url(), {'message': 'x' * 2001})
         assert response.status_code == 200
         assert '2000' in response.content.decode()
+
+    def test_too_long_message_uses_the_services_wording(self, client, funded_user):
+        client.force_login(funded_user)
+        html = client.post(self.url(), {'message': 'x' * 2001}).content.decode()
+        assert 'Message must be at most 2000 characters.' in html
+
+    def test_the_text_is_stripped_like_the_stored_message(self, client, funded_user):
+        """An indented first line would be a code block if the preview kept the leading spaces
+        the form strips before saving."""
+        client.force_login(funded_user)
+        html = client.post(self.url(), {'message': '    **bold**'}).content.decode()
+        assert '<strong>bold</strong>' in html
+        assert '<pre' not in html
 
     def test_a_huge_message_does_not_500(self, client, funded_user):
         client.force_login(funded_user)
@@ -216,6 +295,21 @@ class TestSenderForms:
         assert 'ftMessageField' in html
         assert 'file_transfer/js/message_field.js' in html
 
+    def test_the_request_page_and_settings_limit_the_message_box(
+        self, client, funded_user, make_request
+    ):
+        make_request(message='hi')
+        client.force_login(funded_user)
+        page = client.get(reverse('file_transfer:request-new')).content.decode()
+        assert re.search(
+            r'<textarea[^>]*id="id_message"[^>]*maxlength="2000"|<textarea[^>]*maxlength="2000"[^>]*id="id_message"',
+            page,
+        )
+        dashboard = client.get(
+            reverse('file_transfer:dashboard') + '?kind=request'
+        ).content.decode()
+        assert re.search(r'<textarea[^>]*name="message"[^>]*maxlength="2000"', dashboard)
+
     def test_the_preview_request_sends_only_the_message(self, client, funded_user):
         """`hx-params` keeps the rest of the form (the transfer's password) out of the preview."""
         client.force_login(funded_user)
@@ -224,29 +318,23 @@ class TestSenderForms:
 
 
 class TestInviteEmail:
-    def test_html_part_is_formatted_and_text_part_is_raw(self, make_request, sent_emails):
+    def test_the_message_stays_escaped_plain_text_in_both_parts(self, make_request, sent_emails):
         from ..services.emails import send_request_invite
 
         transfer = make_request(
-            upload_audience='selected', emails=['ann@example.com'], message=MESSAGE
+            upload_audience='selected',
+            emails=['ann@example.com'],
+            message='Hi **bold** <b>x</b> [l](https://evil.example)\nsecond line',
         )
         send_request_invite.call(str(transfer.id), 'ann@example.com')
         email = sent_emails[0]
-        assert '<strong>bold</strong>' in email['html_body']
-        assert '<li>one</li>' in email['html_body']
-        assert MESSAGE in email['text_body']
+        html = email['html_body']
+        assert '**bold** &lt;b&gt;x&lt;/b&gt;' in html
+        assert '<strong>' not in html
+        assert '<a href="https://evil.example' not in html
+        assert 'second line' in html
+        assert 'Hi **bold**' in email['text_body']
         assert 'Hello' not in email['subject']
-
-    def test_hostile_markup_is_inert_in_the_html_part(self, make_request, sent_emails):
-        from ..services.emails import send_request_invite
-
-        transfer = make_request(
-            upload_audience='selected', emails=['ann@example.com'], message=HOSTILE
-        )
-        send_request_invite.call(str(transfer.id), 'ann@example.com')
-        html = sent_emails[0]['html_body']
-        assert '<script' not in html
-        assert 'javascript:' not in html
 
     def test_the_recipient_email_carries_the_message_as_typed(
         self, funded_user, draft_transfer, uploaded_file, sent_emails
