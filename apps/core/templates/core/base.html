@@ -189,6 +189,7 @@
 </head>
 <body class="min-h-screen flex flex-col antialiased bg-page text-gray-900 dark:bg-gray-900 dark:text-gray-100">
     <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-white focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:shadow-lg dark:focus:bg-gray-800">Skip to content</a>
+    {% block site_header %}
     <header class="relative bg-page dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800">
         {% comment %}Below `md` the product links show only their icons (the name stays as the
         accessible name and tooltip; with four products the names only fit from 768 px), the
@@ -244,6 +245,7 @@
             </div>
         </nav>
     </header>
+    {% endblock %}
 
     <main id="main" tabindex="-1" class="flex-grow flex flex-col">
         {% if messages %}
@@ -267,6 +269,7 @@
         {% block content %}{% endblock %}
     </main>
 
+    {% block before_footer %}{% endblock %}
     <footer class="bg-gray-100 dark:bg-gray-800 mt-auto py-6">
         <div class="container mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-8">
             <div class="flex justify-center space-x-8 flex-1">

@@ -165,3 +165,14 @@ def test_the_rendered_code_is_cached_per_link(client, draft_transfer, uploaded_f
         download_views.download_qr_data_uri(draft_transfer)
     )
     assert len(calls) == 1
+
+
+def test_recipient_pages_have_no_site_menu_but_say_powered_by_ziptrigo(
+    client, draft_transfer, uploaded_file
+):
+    _active(draft_transfer)
+    unknown = client.get(reverse('t:download', args=['does-not-exist']))
+    for response in (_page(client, draft_transfer), unknown):
+        body = response.content.decode()
+        assert '<header' not in body and 'id="product-nav"' not in body
+        assert 'Powered by <a href="/"' in body
