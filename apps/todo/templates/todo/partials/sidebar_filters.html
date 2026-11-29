@@ -1,7 +1,7 @@
 {% comment %} The "Filters" section of the sidebar: the first 20 saved filters, then "and N more". Needs `sidebar_filters`
    (`SavedFilter`s), `sidebar_more` and `current_filter_id`. The counts of open tasks are not rendered: one hidden request
    fetches them after the page loads (`todo:filter-counts`, which answers out of band into #side-count-<id>); on the
-   filters page the list of that page asks for them instead, for the sidebar too. {% endcomment %}
+   filters page the list of that page asks for them instead, for the sidebar too. On a wide screen each filter has a drag handle (hover or focus) that posts the new order to `todo:filter-reorder`, like the projects. {% endcomment %}
 <nav id="sidebar-filters"{% if oob %} hx-swap-oob="true"{% endif %} aria-label="Saved filters" class="mt-4">
     {% if sidebar_filters and nav != 'filters' or load_counts %}<div hidden hx-get="{% url 'todo:filter-counts' %}" hx-trigger="load" hx-swap="none"></div>{% endif %}
     {% comment %} Not a heading: the nav is named by its aria-label, and this block comes before the page's <h1> in the document. {% endcomment %}
@@ -9,9 +9,13 @@
         <a href="{% url 'todo:filters' %}"{% if nav == 'filters' %} aria-current="page"{% endif %}
            class="rounded-md hover:underline">Filters</a>
     </p>
-    <ul data-scroll-hint class="relative flex gap-1 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:flex-col md:overflow-visible md:pb-0">
+    <ul data-scroll-hint class="relative flex gap-1 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:flex-col md:overflow-visible md:pb-0"
+        data-sortable data-reorder-url="{% url 'todo:filter-reorder' %}">
         {% for saved in sidebar_filters %}
-        <li class="flex-shrink-0">
+        <li class="group relative flex-shrink-0" data-task-id="{{ saved.pk }}" data-filter-id="{{ saved.pk }}">
+            <span class="drag-handle absolute left-0 top-1/2 z-10 hidden h-6 w-3 -translate-y-1/2 cursor-grab items-center justify-center text-[10px] text-gray-400 opacity-0 hover:text-gray-600 dark:hover:text-gray-300 focus:opacity-100 group-hover:opacity-100 md:flex"
+                  role="button" tabindex="0" data-name="{{ saved.name }}"
+                  aria-label="Reorder {{ saved.name }}: use the up and down arrow keys" title="Drag to reorder, or use the up and down arrow keys"><i class="fas fa-grip-vertical" aria-hidden="true"></i></span>
             <a href="{% url 'todo:filter' saved.pk %}"{% if current_filter_id == saved.pk %} aria-current="page"{% endif %}
                class="btn flex items-center gap-2 rounded-lg px-3 py-2 text-sm whitespace-nowrap transition-colors {% if current_filter_id == saved.pk %}bg-sage-100 dark:bg-gray-700 font-semibold text-gray-900 dark:text-gray-100{% else %}text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800{% endif %}">
                 <i class="fas fa-filter w-4 text-center text-sage-400" aria-hidden="true"></i>

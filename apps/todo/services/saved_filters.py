@@ -140,20 +140,39 @@ def delete_filter(saved: SavedFilter) -> None:
 
 
 def reorder_filters(user: User, ids: Sequence[UUID]) -> int:
-    """Write `position = index` for the given ids (the user's own; others are ignored). At most
-    `MAX_SAVED_FILTERS` ids: more than a user can have is refused."""
+    """Put the user's filters with these ids in the order given (others are ignored). At most
+    `MAX_SAVED_FILTERS` ids: more than a user can have is refused.
+
+    The listed filters swap the places they already hold, so a partial list (the sidebar shows only
+    the first 20) never moves one onto a place a filter outside the request holds. If the listed
+    filters share a position, every filter of the user is numbered first."""
     if len(ids) > MAX_SAVED_FILTERS:
         raise _error('ids', 'Could not read the new order.')
-    own = {saved.pk: saved for saved in SavedFilter.objects.filter(user=user, pk__in=ids)}
-    changed = []
-    for index, pk in enumerate(ids):
-        saved = own.get(pk)
-        if saved is not None:
-            saved.position = index
-            changed.append(saved)
+    wanted = list(dict.fromkeys(ids))
     with transaction.atomic():
+
+        def load() -> list[SavedFilter]:
+            own = {s.pk: s for s in SavedFilter.objects.filter(user=user, pk__in=wanted)}
+            return [own[pk] for pk in wanted if pk in own]
+
+        ordered = load()
+        places = sorted(saved.position for saved in ordered)
+        if len(set(places)) != len(places):
+            everyone = list(
+                SavedFilter.objects.filter(user=user).order_by('position', 'created_at')
+            )
+            for index, saved in enumerate(everyone):
+                saved.position = index
+            SavedFilter.objects.bulk_update(everyone, ['position'])
+            ordered = load()
+            places = sorted(saved.position for saved in ordered)
+        changed = []
+        for saved, place in zip(ordered, places, strict=True):
+            if saved.position != place:
+                saved.position = place
+                changed.append(saved)
         SavedFilter.objects.bulk_update(changed, ['position'])
-    return len(changed)
+    return len(ordered)
 
 
 # -- Counts and summaries ------------------------------------------------------------------------
