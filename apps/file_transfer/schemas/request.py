@@ -6,9 +6,10 @@ from datetime import datetime
 from uuid import UUID
 
 from ninja import Schema
+from pydantic import Field
 
 from ..services.expiry_choices import NO_EXPIRATION_CHOICE
-from .transfer import ExpiryDate
+from .transfer import MESSAGE_DOC, ExpiryDate
 
 
 class FileRequestFileSchema(Schema):
@@ -40,7 +41,7 @@ class FileRequestSchema(Schema):
     id: UUID
     status: str
     title: str
-    message: str
+    message: str = Field(description=MESSAGE_DOC)
     upload_audience: str
     max_files: int | None
     max_total_size_bytes: int | None
@@ -112,7 +113,7 @@ class FileRequestCreateSchema(Schema):
     100 characters, blank for none."""
 
     title: str = ''
-    message: str = ''
+    message: str = Field('', description=MESSAGE_DOC)
     upload_audience: str = 'anyone'
     emails: list[str] = []
     max_files: int | None = None
@@ -130,7 +131,7 @@ class FileRequestUpdateSchema(Schema):
     addresses are emailed). A blank `password` is a no-op; `remove_password: true` clears it."""
 
     title: str | None = None
-    message: str | None = None
+    message: str | None = Field(None, description=MESSAGE_DOC)
     upload_audience: str | None = None
     emails: list[str] | None = None
     max_files: int | None = None

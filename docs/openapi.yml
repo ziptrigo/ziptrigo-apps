@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: ZipTrigo API
-  version: 2.21.0
+  version: 2.21.1
   description: API for every ZipTrigo app. Authenticate with a JWT from `/api/auth/login`.
 paths:
   /api/account:
@@ -8210,6 +8210,7 @@ components:
           title: Title
           type: string
         message:
+          description: Markdown (tables, code blocks, lists, links; raw HTML is shown as text), up to 2,000 characters. The page the link opens shows it formatted; plain-text emails carry it as typed.
           title: Message
           type: string
         upload_audience:
@@ -8329,6 +8330,7 @@ components:
           type: string
         message:
           default: ''
+          description: Markdown (tables, code blocks, lists, links; raw HTML is shown as text), up to 2,000 characters. The page the link opens shows it formatted; plain-text emails carry it as typed.
           title: Message
           type: string
         upload_audience:
@@ -8412,6 +8414,7 @@ components:
           anyOf:
           - type: string
           - type: 'null'
+          description: Markdown (tables, code blocks, lists, links; raw HTML is shown as text), up to 2,000 characters. The page the link opens shows it formatted; plain-text emails carry it as typed.
           title: Message
         upload_audience:
           anyOf:
@@ -8551,6 +8554,7 @@ components:
           title: Display Name
           type: string
         message:
+          description: Markdown (tables, code blocks, lists, links; raw HTML is shown as text), up to 2,000 characters. The page the link opens shows it formatted; plain-text emails carry it as typed.
           title: Message
           type: string
         recipients:
@@ -8725,6 +8729,7 @@ components:
           type: string
         message:
           default: ''
+          description: Markdown (tables, code blocks, lists, links; raw HTML is shown as text), up to 2,000 characters. The page the link opens shows it formatted; plain-text emails carry it as typed.
           title: Message
           type: string
         expiry_choice:

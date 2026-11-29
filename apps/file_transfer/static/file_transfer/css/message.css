@@ -1,0 +1,67 @@
+/* The Markdown message of a transfer or request (issue #356): `.ft-message` is the rendered text on
+   the recipient's pages and in the sender's preview. The same look as Notes' `.note-body`, in
+   short (products can't share a stylesheet by import); the code colours are core/css/highlight.css.
+   Colours come from the scheme variables, never a hex. */
+
+.dark input.task-list-item-checkbox { color-scheme: dark; }
+
+.ft-message {
+    font-size: 0.9375rem;
+    line-height: 1.6;
+    color: rgb(var(--c-gray-700));
+    overflow-wrap: anywhere;
+}
+.dark .ft-message { color: rgb(var(--c-gray-300)); }
+.ft-message > :last-child { margin-bottom: 0; }
+.ft-message p { margin-bottom: 0.75rem; }
+.ft-message h1, .ft-message h2, .ft-message h3, .ft-message h4, .ft-message h5, .ft-message h6 {
+    font-weight: 600;
+    margin: 1rem 0 0.5rem;
+    color: rgb(var(--c-gray-900));
+}
+.dark .ft-message h1, .dark .ft-message h2, .dark .ft-message h3,
+.dark .ft-message h4, .dark .ft-message h5, .dark .ft-message h6 { color: rgb(var(--c-gray-100)); }
+.ft-message > :first-child { margin-top: 0; }
+.ft-message h1 { font-size: 1.375rem; }
+.ft-message h2 { font-size: 1.1875rem; }
+.ft-message h3 { font-size: 1.0625rem; }
+.ft-message ul { list-style: disc; padding-left: 1.5rem; margin-bottom: 0.75rem; }
+.ft-message ol { list-style: decimal; padding-left: 1.5rem; margin-bottom: 0.75rem; }
+.ft-message li > ul, .ft-message li > ol { margin-bottom: 0; }
+.ft-message li.task-list-item { list-style: none; margin-left: -1.5rem; }
+.ft-message li.task-list-item > input { margin-right: 0.5rem; }
+.ft-message pre {
+    overflow-x: auto;
+    border-radius: 0.5rem;
+    padding: 0.75rem;
+    margin-bottom: 0.75rem;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+}
+.ft-message pre:not(.hl) { background: rgb(var(--c-gray-100)); }
+.dark .ft-message pre:not(.hl) { background: rgb(var(--c-gray-900)); }
+.ft-message code { font-family: 'IBM Plex Mono', ui-monospace, monospace; }
+.ft-message :not(pre) > code {
+    border-radius: 0.25rem;
+    padding: 0.05rem 0.3rem;
+    background: rgb(var(--c-gray-100));
+}
+.dark .ft-message :not(pre) > code { background: rgb(var(--c-gray-900)); }
+.ft-message blockquote {
+    border-left: 4px solid rgb(var(--c-brand-200));
+    padding-left: 0.75rem;
+    margin-bottom: 0.75rem;
+    color: rgb(var(--c-gray-600));
+}
+.dark .ft-message blockquote { color: rgb(var(--c-gray-400)); }
+.ft-message a { color: rgb(var(--c-brand-600)); text-decoration: underline; }
+.dark .ft-message a { color: rgb(var(--c-brand-300)); }
+.ft-message hr { margin: 1rem 0; border-color: rgb(var(--c-gray-200)); }
+.dark .ft-message hr { border-color: rgb(var(--c-gray-700)); }
+.ft-message .md-table { margin-bottom: 0.75rem; }
+.ft-message table { border-collapse: collapse; }
+.ft-message th { font-weight: 600; background: rgb(var(--c-gray-50)); }
+.dark .ft-message th { background: rgb(var(--c-gray-800)); }
+.ft-message .text-left { text-align: left; }
+.ft-message .text-center { text-align: center; }
+.ft-message .text-right { text-align: right; }

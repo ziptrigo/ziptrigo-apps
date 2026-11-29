@@ -635,6 +635,11 @@ RATELIMIT_RULES: dict[str, tuple[int, int]] = {
     # signature, and nothing is counted as a download. A person looking through a transfer of a
     # hundred photos stays well inside it; a script does not.
     'FT_PREVIEW_IP': (240, 60),
+    # The Markdown message's live preview (issue #356): a request every pause in typing while the
+    # preview shows. Per user for the signed-in pages, per IP for the anonymous send page; over
+    # either the preview answers 204 and the last one stays.
+    'FT_PREVIEW_USER': (120, 60),
+    'FT_PREVIEW_ANON_IP': (60, 60),
     # Password attempts (issue #53 code review, same split as login): `FT_UNLOCK_IP` stays a
     # strict, every-attempt-counts per-IP limit; `FT_UNLOCK_TRANSFER` becomes a looser per-transfer
     # ceiling that counts only *wrong* passwords, so a third party who merely knows (or guesses) a

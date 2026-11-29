@@ -3036,6 +3036,32 @@ the title (free text; MAIL-12), and the recipient's email starts with `Title: <t
 Not done: editing the title of a *sent* transfer from the dashboard or `PATCH /transfers/{id}` (a request's title is editable).
 Tests: `apps/file_transfer/tests/test_titles.py`, `admin/tests/test_filetransfer.py` and `test_filetransfer_requests.py`; AI cases FT-02, FT-54, FT-71 and MAIL-12, MAIL-27. OpenAPI 2.10.1.
 
+**The message is Markdown** (issue #356; `forms/preview.py`, `views/message_preview.py`, `templatetags/ft_ui.py`, `partials/message_field.html`
+and `message_preview.html`, `static/file_transfer/js/message_field.js` and `css/message.css`; no migration, no model change). The optional
+message of a send and of a request (still at most `MAX_MESSAGE_LENGTH`, 2,000 characters, so far under the Markdown guard) is rendered by
+**one filter**, `{{ text|render_message }}` (`ft_ui`): `apps.core.markdown.render(profile='extended')` with no resolver and no
+`task_url_path` (tables, coloured code, links, checklists; raw HTML is escaped, images never render, nh3-sanitised), falling back to the
+escaped text with its line breaks on a `ValueError` (a damaged row over the guard) so a page never 500s. **Recipient side:** `download.html`
+(a send, and a request once Done) and `request_upload.html` show it formatted in a `.ft-message` block (`data-transfer-message`), with **no
+raw/text switch**; `message.css` is a short copy of Notes' `.note-body` (products can't share a stylesheet; scheme variables only, the code
+colours are core's `highlight.css`), loaded through `extra_css` by every page that shows or edits a message. **Sender side:** the logged-in
+send page, the anonymous send page, the Request files page and a request's Settings on the dashboard put the textarea through
+`partials/message_field.html`, the Alpine `ftMessageField` (a classic script loaded before Alpine, so `alpine:init` finds it): a **Write /
+Preview** switch (hidden without JavaScript, where the plain textarea works) and a "Markdown: ..." help line. Choosing Preview posts the text
+once with `htmx.ajax` (not while typing: the textarea is hidden while the preview shows; `hx-params="message,csrfmiddlewaretoken"` on the
+wrapper keeps the rest of the form -- the transfer's password, the recipients -- out of the request) to `POST /transfer/message/preview/`
+(`file_transfer:message-preview`, `@login_required`, **`FT_PREVIEW_USER`** 120/min per user) or, on the anonymous send page,
+`POST /transfer/send/anon/message/preview/` (`anon-message-preview`, a 404 while anonymous sending is off, **`FT_PREVIEW_ANON_IP`** 60/min
+per IP). Both answer `partials/message_preview.html` (`no-store`; a text over 2,000 characters answers the form's error line, an empty one
+"Nothing to preview yet."), CSRF-protected, and **204 over the limit**, which the script turns into "The preview is busy..." in the pane
+rather than keep a preview of older text (unlike Notes' live preview, which keeps the last). Distinct from `FT_PREVIEW_IP` (file previews,
+#311). **Emails:** the file request invite's HTML part renders the message through the same filter (autoescaped wrapper, no subject text);
+its text part and the recipient email of a send (text only, so SES escapes it) carry the **source as typed**. **API:** the message fields
+are still plain strings; only their OpenAPI description now says Markdown (`MESSAGE_DOC`, 2.21.1). Existing plain messages render the same
+except where they contained Markdown characters (`*`, `#`, `-` at a line start, ...) and a single newline is still a line break. Privacy
+Policy: nothing new is collected, `TERMS_VERSION` not bumped. Tests: `apps/file_transfer/tests/test_markdown_message.py`; AI case FT-73 (and
+MAIL-27).
+
 **Abuse reports, takedown and the block list** (issue #59, deferred from #55's phase 3 spec
 section 16): the download page has a "Report this transfer" link (an htmx-collapsed
 `AbuseReportForm`, `views.download.report_transfer`, `POST /t/<slug>/report/`) -- reason, optional

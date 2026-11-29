@@ -38,6 +38,8 @@ urlpatterns = [
         views.resume_file,
         name='send-resume-file',
     ),
+    # The Markdown message's live preview (issue #356).
+    path('message/preview/', views.message_preview, name='message-preview'),
     path('send/<uuid:draft_id>/submit/', views.send_submit, name='send-submit'),
     path('sent/<uuid:transfer_id>/', views.sent_page, name='sent'),
     # Dashboard actions.
@@ -83,6 +85,7 @@ urlpatterns = [
     # views/anonymous.py. One page (anon-send) renders whichever step the session's current
     # anonymous transfer is in.
     path('send/anon/', anon_views.send_page, name='anon-send'),
+    path('send/anon/message/preview/', views.anon_message_preview, name='anon-message-preview'),
     path('send/anon/<uuid:draft_id>/files/', anon_views.add_file, name='anon-send-add-file'),
     path(
         'send/anon/<uuid:draft_id>/files/<uuid:file_id>/parts/',

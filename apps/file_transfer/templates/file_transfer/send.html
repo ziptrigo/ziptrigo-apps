@@ -4,6 +4,8 @@
 
 {% block title %}Send files - ZipTrigo{% endblock %}
 
+{% block extra_css %}<link rel="stylesheet" href="{% static 'file_transfer/css/message.css' %}">{% endblock %}
+
 {% block content %}
 <div class="container mx-auto px-4 py-8 max-w-3xl">
     <h1 class="text-3xl font-semibold tracking-tight mb-2 text-gray-900 dark:text-gray-100">Send files</h1>
@@ -55,7 +57,7 @@
         </div>
         <div>
             <label for="{{ form.message.id_for_label }}" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Message</label>
-            {{ form.message }}
+            {% url 'file_transfer:message-preview' as preview_url %}{% include 'file_transfer/partials/message_field.html' with field=form.message %}
         </div>
         <div class="grid grid-cols-2 gap-4">
             <div x-data="{ choice: '{{ form.expiry_choice.value }}' }"
@@ -92,6 +94,7 @@
 </div>
 
 {{ existing_files|json_script:"existing-files-data" }}
+<script src="{% static 'file_transfer/js/message_field.js' %}"></script>
 <script src="{% static 'core/js/drop_zone.js' %}"></script>
 <script src="{% static 'core/js/clipboard_paste.js' %}"></script>
 <script src="{% static 'file_transfer/js/resumable_upload.js' %}"></script>
