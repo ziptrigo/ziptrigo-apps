@@ -65,7 +65,7 @@ from .accounts import is_frozen
 from .errors import AccountFrozenError, StorageNotConfiguredError
 from .storage import is_configured
 from .text import clean_message
-from .tin import contains_full_tin
+from .tin import contains_full_tin, redact_full_tin
 
 logger = logging.getLogger(__name__)
 
@@ -171,12 +171,12 @@ def live_forms_of(share: W9Share) -> QuerySet:
 
 def form_label(form: W9Form) -> str:
     """`Vendor (Legal name)`, or just one when they are the same or only one exists. Never a
-    taxpayer ID."""
-    vendor = form.vendor.name if form.vendor_id is not None and form.vendor else ''
+    taxpayer ID: anything shaped like one (in a vendor's name or a file's name) is masked."""
+    vendor = form.safe_vendor_name
     legal = form.legal_name
     if vendor and legal and vendor.lower() != legal.lower():
-        return f'{vendor} ({legal})'
-    return vendor or legal or form.display_name
+        return redact_full_tin(f'{vendor} ({legal})')
+    return redact_full_tin(vendor or legal or form.display_name)
 
 
 def owner_name(owner: User) -> str:

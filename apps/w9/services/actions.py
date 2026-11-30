@@ -59,7 +59,13 @@ from ..models import (
 )
 from . import ai
 from .accounts import is_frozen
-from .errors import AccountFrozenError, StorageNotConfiguredError
+from .errors import (
+    AccountFrozenError,
+    BeingReadError,
+    ChangedElsewhereError,
+    ReadingCostChangedError,
+    StorageNotConfiguredError,
+)
 from .storage import is_configured as storage_is_configured
 from .tin import contains_full_tin  # noqa: F401 (the one definition, re-exported)
 
@@ -86,7 +92,7 @@ TIN_TOO_LONG = 'Only the last 4 digits are kept.'
 TIN_MALFORMED = 'Enter the last 4 digits of the number.'
 TIN_IN_TEXT = 'Only the last 4 digits are kept. Remove the full number.'
 VENDOR_GONE = 'That vendor no longer exists. Reload the page and try again.'
-CHANGED_ELSEWHERE = 'This W-9 was changed in another tab. Reload the page and try again.'
+CHANGED_ELSEWHERE = ChangedElsewhereError.MESSAGE
 BEING_READ = 'This W-9 is being read. Wait a moment, then edit it.'
 NOT_READY = 'Finish the W-9 (vendor and legal name) before marking it as sent.'
 
@@ -248,6 +254,34 @@ def may_take_over(form: W9Form) -> bool:
     )
 
 
+def check_update_w9(form: W9Form, data: Mapping[str, Any]) -> bool:
+    """The refusals of `update_w9` that need no lock and no write (the fields, the vendor, a
+    W-9 in the Trash, one that is being read), for a caller that charges a rate limit in between
+    so that a refused request spends nothing. `update_w9` decides again under its locks.
+
+    Returns whether the save would **create a vendor**: the typed name matches none of the user's
+    (an `update_w9` with a name no vendor has makes a new, vetted one).
+
+    Raises:
+        ValidationError: as `update_w9`.
+    """
+    cleaned = clean_fields(data)
+    if form.deleted_at is not None:
+        raise ValidationError(_TRASH_MESSAGE)
+    if not form.uploaded:
+        raise ValidationError('This W-9 has not finished uploading.')
+    if form.status in IN_PROGRESS_STATUSES and set(cleaned) - {'notes'} and not may_take_over(form):
+        raise BeingReadError(BEING_READ)
+    if 'vendor' not in data or not clean_name(data.get('vendor')):
+        return False
+    try:
+        return resolve_vendor(form.user, data.get('vendor'), data.get('vendor_id')) is None
+    except ValidationError as exc:
+        if hasattr(exc, 'error_dict') and 'vendor_id' in exc.error_dict:
+            raise
+        raise ValidationError({'vendor': exc.messages}) from None
+
+
 def update_w9(form: W9Form, data: Mapping[str, Any]) -> W9Form:
     """Save the fields in `data` (only the keys present; see `FIELDS`, plus `vendor`, the typed
     name, and `vendor_id`, the picked vendor) on `form` and file it under that vendor.
@@ -300,14 +334,14 @@ def update_w9(form: W9Form, data: Mapping[str, Any]) -> W9Form:
         if not locked.uploaded:
             raise ValidationError('This W-9 has not finished uploading.')
         if not has_vendor_key and locked.vendor_id != expected_vendor_id:
-            raise ValidationError(CHANGED_ELSEWHERE)  # merged between the read and the lock
+            raise ChangedElsewhereError()  # merged between the read and the lock
         if locked.status in IN_PROGRESS_STATUSES and set(cleaned) - {'notes'}:
             # The reading owns the fields until it settles: an edit now could be overwritten by
             # (or race) the result being applied. The notes and the vendor are the user's alone.
             # Unless nothing is reading it (see `may_take_over`): then the user's edit takes
             # it out of the queue, and a charge for a reading that never came is returned.
             if not may_take_over(locked):
-                raise ValidationError(BEING_READ)
+                raise BeingReadError(BEING_READ)
             from .processing import release_locked  # processing imports this module
 
             release_locked(locked)
@@ -535,11 +569,14 @@ ALREADY_BEING_READ = 'This W-9 is already being read.'
 READING_OFF = 'Reading W-9s is switched off on this site. Fill in the details yourself.'
 
 
-def check_reprocess(form: W9Form) -> int:
+def check_reprocess(form: W9Form, expected_cost: int | None = None) -> int:
     """Every refusal `reprocess` can make that needs no write or lock (the view runs this *before*
     it charges its rate limit, so a refused request spends none of it). Returns the price.
+    `expected_cost` is what the caller confirmed (the API's query parameter; `None` accepts
+    whatever it costs).
 
     Raises:
+        ReadingCostChangedError: the price is not `expected_cost` (nothing was changed or charged).
         StorageNotConfiguredError: W-9 storage is not set up on this site.
         AccountFrozenError: storage is unpaid.
         InsufficientCreditsError: the balance can't cover the price (so a user gets an immediate
@@ -551,7 +588,7 @@ def check_reprocess(form: W9Form) -> int:
     if form.deleted_at is not None:
         raise ValidationError('Restore this W-9 from the Trash first.')
     if form.status in IN_PROGRESS_STATUSES:
-        raise ValidationError(ALREADY_BEING_READ)
+        raise BeingReadError(ALREADY_BEING_READ)
     if form.failure_reason in NOT_REPROCESSABLE or not form.uploaded or not form.file_key:
         raise ValidationError('This file cannot be read again.')
     if not ai.reading_enabled():
@@ -561,16 +598,18 @@ def check_reprocess(form: W9Form) -> int:
     if is_frozen(form.user):
         raise AccountFrozenError()
     price = W9Settings.load().price_per_file
+    if expected_cost is not None and expected_cost != price:
+        raise ReadingCostChangedError(price)
     if price > 0 and get_balance(form.user) < price:
         raise InsufficientCreditsError('Insufficient credits')
     return price
 
 
-def reprocess(form: W9Form) -> W9Form:
+def reprocess(form: W9Form, expected_cost: int | None = None) -> W9Form:
     """Read the W-9 again. Costs `price_per_file` credits again; the fields the user typed and the
     notes are kept. It goes back to `received` with a new `attempt_id` and is queued.
 
-    Raises what `check_reprocess` raises (decided again under the row lock).
+    Raises what `check_reprocess` raises (decided again under the row lock, with `expected_cost`).
     """
     from .processing import enqueue_processing  # processing imports this module
 
@@ -580,7 +619,7 @@ def reprocess(form: W9Form) -> W9Form:
             .select_related('user')
             .get(pk=form.pk, user_id=form.user_id)
         )
-        check_reprocess(locked)
+        check_reprocess(locked, expected_cost)
         locked.attempt_id = uuid.uuid4()
         locked.attempts = 0
         locked.status = W9Status.RECEIVED

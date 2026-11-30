@@ -18,6 +18,7 @@ from apps.billing.models import CreditTransaction, CreditTransactionType
 from apps.billing.services import InsufficientCreditsError, get_balance, spend_credits
 from apps.core.models import Notification
 from apps.core.services import exports as engine
+from apps.core.services.export_errors import ExportStillBuildingError
 
 from .. import jobs
 from ..models import (
@@ -1109,7 +1110,7 @@ class TestEnding:
 
     def test_a_building_export_cannot_be_deleted(self, funded_user, three):
         export = make_export(funded_user)
-        with pytest.raises(ValidationError):
+        with pytest.raises(ExportStillBuildingError, match='still being prepared'):
             svc.delete_export(export)
 
     def test_a_failed_export_can_be_deleted(self, funded_user, three):

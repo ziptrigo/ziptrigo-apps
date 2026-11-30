@@ -51,14 +51,18 @@ def without_live_form(vendors: QuerySet) -> QuerySet:
     return vendors.exclude(Exists(on_file))
 
 
-def filter_forms(user: User, tab: str = TAB_ALL, q: str = '') -> QuerySet:
-    """The W-9s of a tab (`to_send`: ready and not sent; `sent`; `all`), newest first, with the
-    vendor loaded. `q` matches the names on the form, the vendor's name and the file's name."""
-    queryset = live_forms(user).select_related('vendor')
-    if tab == TAB_TO_SEND:
-        queryset = queryset.filter(status=W9Status.READY, sent_at__isnull=True)
-    elif tab == TAB_SENT:
-        queryset = queryset.filter(sent_at__isnull=False)
+def trashed_forms(user: User) -> QuerySet:
+    """The user's W-9s in the Trash (finished uploads), the vendor loaded, last trashed first."""
+    return (
+        W9Form.objects.filter(user=user, uploaded=True, deleted_at__isnull=False)
+        .select_related('vendor')
+        .order_by('-deleted_at', '-pk')
+    )
+
+
+def search_forms(queryset: QuerySet, q: str) -> QuerySet:
+    """`queryset` narrowed to the W-9s `q` matches: the names on the form, the vendor's name and
+    the file's name (no change for an empty `q`)."""
     term = q.strip()
     if term:
         queryset = queryset.filter(
@@ -67,7 +71,18 @@ def filter_forms(user: User, tab: str = TAB_ALL, q: str = '') -> QuerySet:
             | Q(original_filename__icontains=term)
             | Q(vendor__name__icontains=term)
         )
-    return queryset.order_by('-created_at', '-pk')
+    return queryset
+
+
+def filter_forms(user: User, tab: str = TAB_ALL, q: str = '') -> QuerySet:
+    """The W-9s of a tab (`to_send`: ready and not sent; `sent`; `all`), newest first, with the
+    vendor loaded. `q` matches the names on the form, the vendor's name and the file's name."""
+    queryset = live_forms(user).select_related('vendor')
+    if tab == TAB_TO_SEND:
+        queryset = queryset.filter(status=W9Status.READY, sent_at__isnull=True)
+    elif tab == TAB_SENT:
+        queryset = queryset.filter(sent_at__isnull=False)
+    return search_forms(queryset, q).order_by('-created_at', '-pk')
 
 
 def form_counts(user: User) -> dict[str, int]:

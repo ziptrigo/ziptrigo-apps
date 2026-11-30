@@ -47,7 +47,7 @@
             {% for row in missing %}
             <tr data-missing-vendor="{{ row.vendor.pk }}">
                 <th scope="row" class="px-4 py-3 text-left font-medium">
-                    <a href="{% url 'vendors:detail' row.vendor.pk %}?from=w9" class="text-sage-600 dark:text-sage-300 hover:underline">{{ row.vendor.name }}</a>
+                    <a href="{% url 'vendors:detail' row.vendor.pk %}?from=w9" class="text-sage-600 dark:text-sage-300 hover:underline">{{ row.vendor.name|tin_safe }}</a>
                     {% if not row.vendor.vetted %}<span class="ml-1">{% vendor_chip False True %}</span>{% endif %}
                 </th>
                 <td class="px-4 py-3 text-right tabular-nums">{{ row.activity.count }}</td>

@@ -47,3 +47,31 @@ class UnknownVendorError(ValidationError):
 class DailyLimitExceededError(ValidationError):
     """The user already added the maximum number of W-9s (uploaded or emailed) in the last 24
     hours."""
+
+
+class ChangedElsewhereError(ValidationError):
+    """The W-9 changed (its vendor was merged away) between the read and the lock: the caller
+    reloads and tries again. The web shows the message; the API answers 409."""
+
+    MESSAGE = 'This W-9 was changed in another tab. Reload the page and try again.'
+
+    def __init__(self) -> None:
+        super().__init__(self.MESSAGE)
+
+
+class BeingReadError(ValidationError):
+    """The W-9 is being read automatically, so an edit of what is read from the form (or reading
+    it again) is refused until the reading settles. The web shows the message; the API answers
+    409."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+
+
+class ReadingCostChangedError(ValidationError):
+    """Reading a W-9 again costs `cost` credits, not what the caller confirmed (`expected_cost`):
+    nothing was charged or changed. The API answers 409 naming the real cost."""
+
+    def __init__(self, cost: int) -> None:
+        super().__init__(f'Reading this W-9 now costs {cost} credits.')
+        self.cost = cost

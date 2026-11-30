@@ -75,7 +75,7 @@
         {% for form in forms %}
         <li class="py-2 text-sm" data-share-form="{{ form.pk }}">
             {% if form.deleted_at %}<span class="text-gray-500 dark:text-gray-400">{{ form.display_name }} <span class="rounded bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 text-xs" data-in-trash>In the Trash: not shown to recipients</span></span>
-            {% else %}<a href="{% url 'w9:detail' form.pk %}" class="text-sage-600 dark:text-sage-300 hover:underline">{{ form.display_name }}</a>{% if form.vendor %} <span class="text-gray-500 dark:text-gray-400">&middot; {{ form.vendor.name }}</span>{% endif %}{% if form.tin_text %} <span class="text-gray-500 dark:text-gray-400">&middot; {{ form.tin_text }}</span>{% endif %}{% endif %}
+            {% else %}<a href="{% url 'w9:detail' form.pk %}" class="text-sage-600 dark:text-sage-300 hover:underline">{{ form.display_name }}</a>{% if form.vendor %} <span class="text-gray-500 dark:text-gray-400">&middot; {{ form.safe_vendor_name }}</span>{% endif %}{% if form.tin_text %} <span class="text-gray-500 dark:text-gray-400">&middot; {{ form.tin_text }}</span>{% endif %}{% endif %}
         </li>
         {% endfor %}
     </ul>
@@ -90,7 +90,7 @@
         </thead>
         <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
             {% for download in downloads %}
-            <tr><td class="py-1.5 pr-4 break-all">{{ download.email }}</td><td class="py-1.5 pr-4">{{ download.label|default:'a file' }}</td><td class="py-1.5 whitespace-nowrap">{% local_time download.created_at 'short' %}</td></tr>
+            <tr><td class="py-1.5 pr-4 break-all">{{ download.email }}</td><td class="py-1.5 pr-4">{{ download.label|tin_safe|default:'a file' }}</td><td class="py-1.5 whitespace-nowrap">{% local_time download.created_at 'short' %}</td></tr>
             {% endfor %}
         </tbody>
     </table>

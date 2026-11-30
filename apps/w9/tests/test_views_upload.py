@@ -219,6 +219,18 @@ class TestComplete:
 
         assert complete(web, theirs.pk).status_code == 404
 
+    @pytest.mark.parametrize('source', ['request', 'email'])
+    def test_a_vendors_or_an_emails_upload_is_a_404_for_the_owner(
+        self, web, make_w9, source, fake_storage
+    ):
+        """The vendor finishes their own upload (through the request, which fulfils it): the owner
+        completing it here would mark it uploaded behind the request's back."""
+        form = make_w9(uploaded=False, status=W9Status.RECEIVED, source=source)
+
+        assert complete(web, form.pk).status_code == 404
+        form.refresh_from_db()
+        assert form.uploaded is False
+
     def test_an_unknown_id_is_a_404(self, web):
         assert complete(web, '00000000-0000-0000-0000-000000000000').status_code == 404
 

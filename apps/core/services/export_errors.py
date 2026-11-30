@@ -27,6 +27,15 @@ class ExportInProgressError(ValidationError):
         super().__init__(self.MESSAGE)
 
 
+class ExportStillBuildingError(ValidationError):
+    """The export is still being prepared, so it can't be deleted yet. (The API answers 409.)"""
+
+    MESSAGE = 'This export is still being prepared.'
+
+    def __init__(self) -> None:
+        super().__init__(self.MESSAGE)
+
+
 class ExportPartMissingError(ValidationError):
     """The ready export has no such (built) zip file. (The API answers 404.)"""
 

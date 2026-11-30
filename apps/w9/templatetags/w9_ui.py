@@ -13,6 +13,7 @@ from apps.core.templatetags.core_ui import pill_html
 from apps.vendors.templatetags.vendors_ui import vendor_chip
 
 from ..models import Decision, FailureReason, W9Form, W9Status
+from ..services.tin import redact_full_tin
 
 register = template.Library()
 
@@ -70,6 +71,13 @@ FAILURE_HELP = {
         'Read it again in a moment.',
     ),
 }
+
+
+@register.filter
+def tin_safe(text: object) -> str:
+    """`text` with anything shaped like a whole taxpayer ID masked to `••` and its last 4 digits
+    (for words somebody else wrote: a file's name, an email's subject, a download's label)."""
+    return redact_full_tin(str(text or ''))
 
 
 @register.filter

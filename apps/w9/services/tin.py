@@ -26,6 +26,8 @@ Two shapes:
 
 import re
 
+from apps.core.services.filenames import split_extension
+
 #: Hyphens and dashes, and the other punctuation people put between the groups of a number.
 _DASHES = '\\-\u2010-\u2015\u2212\ufe58\ufe63\uff0d'
 _PUNCTUATION = '._,/\u00b7\u2219\u22c5\u30fb'
@@ -67,3 +69,12 @@ def mask_digit_runs(value: str) -> str:
     """Keep only the last 4 digits of any run of 5 or more digits (joined by separators):
     `Jo Doe 123-45-6789` becomes `Jo Doe ••6789`. Text with no such run is returned as it is."""
     return DIGIT_RUN.sub(lambda match: masked(match.group()), value)
+
+
+def redact_filename(name: str) -> str:
+    """`name` with anything shaped like a whole taxpayer ID masked in its stem, its extension kept:
+    `w9_EIN_12-3456789.pdf` is `w9_EIN_••6789.pdf`. What a page or the API says about a file's
+    name, since the person who named it (or the vendor or email that sent it) may have put the
+    number there; the stored name and the file itself are untouched."""
+    stem, extension = split_extension(name)
+    return redact_full_tin(stem) + extension

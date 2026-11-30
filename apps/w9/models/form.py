@@ -51,6 +51,7 @@ class FormSource(models.TextChoices):
     UPLOAD = 'upload', 'Uploaded'
     EMAIL = 'email', 'Emailed'
     REQUEST = 'request', 'Requested'
+    API = 'api', 'API'
 
 
 class FailureReason(models.TextChoices):
@@ -450,8 +451,26 @@ class W9Form(models.Model):
         if self.business_name:
             return self.business_name
         if self.vendor_id is not None and self.vendor is not None:
-            return self.vendor.name
-        return self.original_filename or 'W-9'
+            return self.safe_vendor_name
+        return self.safe_filename or 'W-9'
+
+    @property
+    def safe_filename(self) -> str:
+        """The file's name as a page or the API shows it: anything shaped like a whole taxpayer ID
+        masked (the name was typed by the owner, an email's sender or a vendor), the extension kept."""
+        from ..services.tin import redact_filename  # the services import the models
+
+        return redact_filename(self.original_filename)
+
+    @property
+    def safe_vendor_name(self) -> str:
+        """The vendor's name with anything shaped like a whole taxpayer ID masked (vendor names also
+        come from emails and the AI), or `''` for a W-9 filed under none."""
+        from ..services.tin import redact_full_tin  # the services import the models
+
+        if self.vendor_id is None or self.vendor is None:
+            return ''
+        return redact_full_tin(self.vendor.name)
 
     @property
     def is_from_email(self) -> bool:

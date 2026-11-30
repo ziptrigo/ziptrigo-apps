@@ -15,7 +15,7 @@
         <p class="truncate text-xs text-gray-500 dark:text-gray-400">
             {% if w9.classification_text %}{{ w9.classification_text }}{% elif w9.status == 'failed' %}{{ w9.failure_reason|failure_reason_text }}{% elif w9.status == 'waiting_for_credits' %}Waiting for credits to be read{% elif w9.in_progress %}Being read&hellip;{% else %}Not filled in yet{% endif %}
             {% if w9.tin_text %}&middot; {{ w9.tin_text }}{% endif %}
-            {% if w9.vendor %}&middot; vendor <a href="{% url 'vendors:detail' w9.vendor.pk %}?from=w9" class="text-sage-600 dark:text-sage-300 hover:underline">{{ w9.vendor.name }}</a>{% endif %}
+            {% if w9.vendor %}&middot; vendor <a href="{% url 'vendors:detail' w9.vendor.pk %}?from=w9" class="text-sage-600 dark:text-sage-300 hover:underline">{{ w9.safe_vendor_name }}</a>{% endif %}
         </p>
     </div>
     <span class="hidden md:block text-sm tabular-nums text-gray-700 dark:text-gray-300">{{ w9.signed_on|fdate|default:'—' }}</span>

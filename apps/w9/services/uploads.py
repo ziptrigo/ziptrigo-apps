@@ -35,7 +35,7 @@ from django.utils import timezone
 from apps.accounts.models import User
 from apps.core.services.storage import ObjectTooLargeError
 
-from ..models import Vendor, W9Form, W9Settings, W9Status
+from ..models import FormSource, Vendor, W9Form, W9Settings, W9Status
 from . import ai, sniff
 from .accounts import add_stored_bytes, get_account, intake_slots_remaining, take_intake_slot
 from .errors import AccountFrozenError, DailyLimitExceededError, StorageNotConfiguredError
@@ -46,6 +46,12 @@ logger = logging.getLogger(__name__)
 
 #: How long an upload may stay un-completed before `cleanup_uploads` removes it.
 ABANDONED_AFTER = timedelta(hours=24)
+
+#: The sources of a W-9 whose upload the **owner** finishes (the upload page, the API). A vendor's
+#: upload through a request link is finished by the vendor (`vendor_requests.complete_request_upload`,
+#: which fulfils the request and tells the owner), and an email's by the intake: the owner's
+#: `complete` must not reach those rows, or it would mark one uploaded behind the request's back.
+OWNER_UPLOAD_SOURCES = (FormSource.UPLOAD, FormSource.API)
 
 _EXTENSION_TYPES = {
     '.pdf': sniff.PDF,
@@ -163,8 +169,10 @@ def start_upload(
     checksum_sha256: str,
     *,
     vendor: Vendor | None = None,
+    source: str = FormSource.UPLOAD,
 ) -> UploadTicket:
-    """Register a new upload and presign its PUT. `vendor` (one of the user's, from the vendor page
+    """Register a new upload and presign its PUT (`source` says where it came from: the web page,
+    or `FormSource.API`). `vendor` (one of the user's, from the vendor page
     or the "Missing W-9" list) is the one the W-9 is for: it is filed under it from the start,
     though nothing confirms the vendor until the user saves the form.
 
@@ -191,6 +199,7 @@ def start_upload(
         upload_checksum_sha256=checksum_sha256,
         uploaded=False,
         status=W9Status.RECEIVED,
+        source=source,
     )
     form.file_key = file_key(user.pk, form.pk)
     with transaction.atomic():
