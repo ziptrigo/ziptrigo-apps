@@ -1116,6 +1116,61 @@ def w9_missing(
     _console().print(table)
 
 
+@app.command(name='not-needed')
+def w9_not_needed(
+    environment: EnvironmentAnnotation,
+    vendor: str = typer.Argument(..., help='The vendor (id or name).'),
+    undo: bool = typer.Option(
+        False, '--undo', help='Remove the mark: the vendor needs a W-9 after all.'
+    ),
+):
+    """
+    Mark a vendor "W-9 not needed" (a corporation, a utility, a store): it then leaves the Missing
+    W-9 list. Not per tax year: the mark stays until `--undo`. Free; saying what is already true
+    changes nothing.
+
+    Example:
+        w9 not-needed local Ross
+        w9 not-needed local 12 --undo
+    """
+    select_environment(environment)
+    get_headers(CLI)
+    body = _call(
+        'put', '/not-needed', json={'vendor_id': _vendor_id(vendor), 'not_needed': not undo}
+    )
+    if body['not_needed']:
+        _say(f'{body["vendor_name"]}: W-9 not needed.')
+    else:
+        _say(f'{body["vendor_name"]} needs a W-9 again.')
+
+
+@app.command(name='not-needed-list')
+def w9_not_needed_list(
+    environment: EnvironmentAnnotation,
+    limit: int = typer.Option(50, '--limit', help='Max vendors to show (1-100).'),
+    offset: int = typer.Option(0, '--offset', help='Number of vendors to skip.'),
+):
+    """
+    List the vendors marked "W-9 not needed".
+
+    Example:
+        w9 not-needed-list local
+    """
+    select_environment(environment)
+    body = _call('get', '/not-needed', params={'limit': limit, 'offset': offset})
+    if not body['results']:
+        _say('No vendor is marked "W-9 not needed".')
+        return
+    table = Table(title='W-9 not needed')
+    table.add_column('Vendor ID', style='cyan', no_wrap=True, justify='right')
+    table.add_column('Vendor')
+    table.add_column('Marked', no_wrap=True)
+    for row in body['results']:
+        table.add_row(str(row['vendor_id']), Text(row['vendor_name']), _day(row['marked_at']))
+    _console().print(table)
+    _show_page(body, 'vendors')
+
+
 # -- Commands: accounting contacts ---------------------------------------------------------------
 
 

@@ -1,0 +1,68 @@
+{% comment %} The "Also known as" section of a vendor's page: the other names it is known by, each with a Remove button, and a
+   box to add one by hand. Anything read under one of these names is filed under the vendor from then on. Swapped in place
+   (`#vendor-aliases`, outerHTML) by the add and remove views; a refusal comes back with status 422 and, when another
+   vendor has the name (`alias_clash`), the offer to merge into it. Needs `vendor`, `aliases` (id, name, source),
+   `alias_value`, `alias_errors`, `alias_clash`, `alias_notice`, `alias_full`, `max_aliases`, `alias_maxlength`, `from_label` and `self_url`. {% endcomment %}
+<section id="vendor-aliases" aria-labelledby="vendor-aliases-title" class="mb-6">
+    <h2 id="vendor-aliases-title" class="text-sm font-medium text-gray-900 dark:text-gray-100">Also known as</h2>
+    {% if aliases %}
+    <ul class="mt-2 flex flex-wrap gap-2" data-aliases>
+        {% for alias in aliases %}
+        <li data-alias="{{ alias.id }}" class="inline-flex items-center gap-2 rounded-full border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 py-1 pl-3 pr-1 text-sm">
+            <span>&ldquo;{{ alias.name }}&rdquo; <span class="text-xs text-gray-500 dark:text-gray-400">({{ alias.source }})</span></span>
+            <form method="post" action="{% url 'vendors:alias-remove' vendor.pk alias.id %}" hx-post="{% url 'vendors:alias-remove' vendor.pk alias.id %}"
+                  hx-target="#vendor-aliases" hx-swap="outerHTML" hx-sync="#vendor-aliases:queue last" hx-disabled-elt="find button">
+                {% csrf_token %}
+                {% if from_label %}<input type="hidden" name="from" value="{{ from_label }}">{% endif %}
+                <button type="submit" title="Remove this name" data-alias-remove="{{ alias.id }}"
+                        class="btn inline-flex h-6 w-6 items-center justify-center rounded-full text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700">
+                    <i class="fas fa-xmark" aria-hidden="true"></i><span class="sr-only">Remove the name {{ alias.name }}</span>
+                </button>
+            </form>
+        </li>
+        {% endfor %}
+    </ul>
+    {% else %}
+    <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">No other names yet. A name this vendor is read as, merged in or renamed from is listed here.</p>
+    {% endif %}
+
+    {% if alias_full %}
+    <p class="mt-3 text-sm text-gray-600 dark:text-gray-400">A vendor can have at most {{ max_aliases }} other names. Remove one to add another.</p>
+    {% else %}
+    <form method="post" action="{% url 'vendors:alias-add' vendor.pk %}" hx-post="{% url 'vendors:alias-add' vendor.pk %}"
+          hx-target="#vendor-aliases" hx-swap="outerHTML" hx-sync="this:replace" hx-disabled-elt="find button[type='submit']"
+          class="mt-3 flex flex-wrap items-start gap-2">
+        {% csrf_token %}
+        {% if from_label %}<input type="hidden" name="from" value="{{ from_label }}">{% endif %}
+        <div class="min-w-0 flex-1 basis-64">
+            <label for="vendor-alias-name" class="sr-only">Add a name this vendor is known by</label>
+            <input id="vendor-alias-name" name="alias" type="text" value="{{ alias_value }}" required autocomplete="off" maxlength="{{ alias_maxlength }}"
+                   placeholder="Add a name, such as &ldquo;Ross, Inc&rdquo;"
+                   {% if alias_errors %}aria-invalid="true" aria-describedby="vendor-alias-error"{% endif %}
+                   class="w-full rounded-lg border {% if alias_errors %}border-red-600 dark:border-red-400{% else %}border-gray-300 dark:border-gray-600{% endif %} bg-white dark:bg-gray-800 px-3 py-1.5 text-sm">
+        </div>
+        <button type="submit"
+                class="btn inline-flex items-center rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-sm hover:bg-gray-50 dark:hover:bg-gray-700">
+            <i class="fas fa-plus mr-1.5" aria-hidden="true"></i>Add name
+        </button>
+    </form>
+    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Anything read under one of these names is filed under {{ vendor.name }} from now on. What is already filed doesn't move.</p>
+    {% endif %}
+
+    <div id="vendor-alias-msg" class="mt-2 text-sm">
+        {% if alias_errors %}
+        <div id="vendor-alias-error" class="text-red-600 dark:text-red-400" role="alert">{% for line in alias_errors %}{{ line }}<br>{% endfor %}</div>
+        {% endif %}
+        {% if alias_clash %}
+        <div class="mt-2 rounded-xl border border-amber-600/40 dark:border-amber-400/40 bg-amber-50 dark:bg-gray-900 px-3 py-2 text-gray-700 dark:text-gray-300" data-alias-clash="{{ alias_clash.pk }}">
+            <p><i class="fas fa-triangle-exclamation mr-1 text-amber-600 dark:text-amber-400" aria-hidden="true"></i>If <strong>{{ alias_clash.name }}</strong> and <strong>{{ vendor.name }}</strong> are the same vendor, merge them.</p>
+            <button type="button" hx-get="{% url 'vendors:merge' %}?source={{ vendor.pk }}&amp;keep={{ alias_clash.pk }}&amp;next={{ self_url|urlencode:'' }}&amp;then=detail"
+                    hx-target="#vendor-modal" hx-swap="innerHTML" hx-disabled-elt="this" hx-sync="this:replace"
+                    class="btn mt-1 inline-flex items-center rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1 text-sm hover:bg-white dark:hover:bg-gray-800">
+                <i class="fas fa-code-merge mr-1.5" aria-hidden="true"></i>Merge {{ vendor.name }} into {{ alias_clash.name }}&hellip;
+            </button>
+        </div>
+        {% endif %}
+        {% if alias_notice %}<p class="text-green-700 dark:text-green-400" role="status">{{ alias_notice }}</p>{% endif %}
+    </div>
+</section>

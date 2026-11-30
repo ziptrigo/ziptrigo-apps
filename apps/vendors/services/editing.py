@@ -25,8 +25,8 @@ from apps.accounts.models import User
 from .. import registry
 from ..models import Vendor, VendorAlias, VendorAliasSource
 from .aliases import ensure_alias
-from .errors import VendorNameTaken
-from .names import check_name, normalize_key
+from .errors import AliasTaken, VendorNameTaken
+from .names import check_name, clean_name, normalize_key
 
 
 def lock_vendor(vendor_id: int) -> Vendor | None:
@@ -77,7 +77,15 @@ def _clash(user: User, name: str, key: str, exclude_pk: int) -> Vendor | None:
         .exclude(vendor_id=exclude_pk)
         .first()
     )
-    return alias.vendor if alias is not None else None
+    if alias is not None:
+        return alias.vendor
+    # A vendor with no alias row for its own name (an older row) still has that name's key.
+    for pk, other_name in (
+        Vendor.objects.filter(user=user).exclude(pk=exclude_pk).values_list('pk', 'name')
+    ):
+        if normalize_key(other_name) == key:
+            return Vendor.objects.get(pk=pk)
+    return None
 
 
 def rename_vendor(vendor: Vendor, name: str, *, vetted: bool = True) -> Vendor:
@@ -124,6 +132,87 @@ def rename_vendor(vendor: Vendor, name: str, *, vetted: bool = True) -> Vendor:
     vendor.name = locked.name
     vendor.vetted_at = locked.vetted_at
     return vendor
+
+
+#: The most other names (aliases besides the one for its own name) one vendor can have: what a
+#: person types by hand stays far below it, and it bounds what a page or an API answer lists.
+MAX_ALIASES_PER_VENDOR = 50
+
+OWN_NAME_MESSAGE = "A vendor's own name can't be removed. Rename the vendor to change it."
+
+
+def add_alias(vendor: Vendor, name: str) -> tuple[VendorAlias, bool]:
+    """Make `name` a name `vendor` is known by, so anything read under it (a receipt, a W-9) is
+    filed under this vendor from now on. Nothing already filed moves (only a rename or a merge
+    does that). Returns the alias and whether it was added: a name the vendor is already known by
+    (same key: case, punctuation and endings like `LLC` don't count) is not an error, it just is
+    already there.
+
+    Raises:
+        AliasTaken: another vendor has that name or one with the same key (carrying that vendor,
+            so the caller can offer to merge).
+        ValidationError: the name is empty or too long, or the vendor has too many other names.
+    """
+    if not clean_name(name):
+        raise ValidationError('Enter a name.')
+    cleaned = check_name(name, 'The name')
+    key = normalize_key(cleaned)
+    with transaction.atomic():
+        locked = lock_vendor(vendor.pk)
+        if locked is None or locked.user_id != vendor.user_id:
+            raise Vendor.DoesNotExist()
+        existing = VendorAlias.objects.filter(user_id=locked.user_id, key=key).first()
+        if existing is not None:
+            if existing.vendor_id == locked.pk:
+                return existing, False
+            raise AliasTaken(Vendor.objects.get(pk=existing.vendor_id), cleaned)
+        other = _clash(locked.user, cleaned, key, locked.pk)
+        if other is not None:
+            raise AliasTaken(other, cleaned)
+        own_key = normalize_key(locked.name)
+        others = VendorAlias.objects.filter(vendor=locked).exclude(key=own_key).count()
+        if key != own_key and others >= MAX_ALIASES_PER_VENDOR:
+            raise ValidationError(
+                f'A vendor can have at most {MAX_ALIASES_PER_VENDOR} other names. Remove one first.'
+            )
+        try:
+            with transaction.atomic():
+                alias = VendorAlias.objects.create(
+                    user_id=locked.user_id,
+                    vendor=locked,
+                    key=key,
+                    name=cleaned,
+                    source=VendorAliasSource.USER,
+                )
+        except IntegrityError:  # another vendor of the user took the key meanwhile
+            holder = VendorAlias.objects.filter(user_id=locked.user_id, key=key).first()
+            if holder is None:
+                raise
+            if holder.vendor_id == locked.pk:
+                return holder, False
+            raise AliasTaken(Vendor.objects.get(pk=holder.vendor_id), cleaned) from None
+    return alias, key != own_key
+
+
+def remove_alias(vendor: Vendor, alias_id: int) -> bool:
+    """Stop `vendor` being known by one of its other names: what is read under it later is no
+    longer matched to the vendor (what is already filed stays). Returns whether it was removed
+    (an alias that is not the vendor's, or is already gone, changes nothing).
+
+    Raises:
+        ValidationError: it is the alias of the vendor's own name, which stays.
+    """
+    with transaction.atomic():
+        locked = lock_vendor(vendor.pk)
+        if locked is None or locked.user_id != vendor.user_id:
+            raise Vendor.DoesNotExist()
+        alias = VendorAlias.objects.filter(pk=alias_id, vendor=locked).first()
+        if alias is None:
+            return False
+        if alias.key == normalize_key(locked.name):
+            raise ValidationError(OWN_NAME_MESSAGE)
+        alias.delete()
+    return True
 
 
 def set_vetted(user: User, ids: Iterable[int | str], vetted: bool) -> int:

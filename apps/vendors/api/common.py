@@ -7,11 +7,12 @@ Status codes (documented once, here):
   belongs to no field): an empty or too long name, a vendor that is still used (the message names
   the apps and says to merge it instead), nothing to merge, an unknown `status`, a `year` out of
   range.
-- **404** a vendor named in the **path** that isn't yours (never 403, so an id can't be probed),
+- **404** a vendor named in the **path** that isn't yours (or an alias that is another vendor's) (never 403, so an id can't be probed),
   also a foreign id inside `POST /merge`; a vendor deleted or merged away by another request while
   this one ran is the same 404.
-- **409** a rename that another vendor's name (or an equivalent one) already takes, with
-  `conflicting_vendor_id` in the body so a client can offer `POST /merge`.
+- **409** a rename, or a new alias (`POST /{id}/aliases`), that another vendor's name (or an
+  equivalent one) already takes, with `conflicting_vendor_id` in the body so a client can offer
+  `POST /merge`.
 - **422** django-ninja's own validation, before an endpoint runs, with a *list-valued* `detail`: a
   mistyped query parameter or body field, an unknown key in a body, a `merge` list over 100 ids.
 - **429** the site-wide rate limiter (`Retry-After`). Only `GET /lookup` and `GET /suggest` have a
@@ -92,7 +93,9 @@ def _aliases(vendors: Sequence[Vendor]) -> dict[int, list[dict]]:
     found: dict[int, list[dict]] = {pk: [] for pk in own}
     for alias in VendorAlias.objects.filter(vendor_id__in=list(own)).order_by('created_at', 'pk'):
         if alias.key != own[alias.vendor_id]:
-            found[alias.vendor_id].append({'name': alias.name, 'source': alias.source})
+            found[alias.vendor_id].append(
+                {'id': alias.pk, 'name': alias.name, 'source': alias.source}
+            )
     return found
 
 

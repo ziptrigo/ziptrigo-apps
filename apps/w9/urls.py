@@ -10,6 +10,8 @@ urlpatterns = [
     path('sent/', views.bulk_mark_sent, name='bulk-sent'),
     # 1099 decisions, posted from a W-9's page and from a vendor's page.
     path('decisions/', views.decision_set, name='decision'),
+    # "W-9 not needed" for a vendor (issue #381), posted from the Missing W-9 list and a vendor's page.
+    path('vendors/<int:vendor_id>/not-needed/', views.not_needed_set, name='not-needed'),
     # Upload: the page, then two JSON endpoints the script calls around its direct S3 PUT.
     path('upload/', views.upload_page, name='upload'),
     path('upload/start/', views.upload_start, name='upload-start'),

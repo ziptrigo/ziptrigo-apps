@@ -3,6 +3,7 @@
 from .vendor import (
     MAX_MERGE_IDS,
     VendorsActivitySchema,
+    VendorsAliasCreateSchema,
     VendorsAliasSchema,
     VendorsConflictSchema,
     VendorsCurrencyTotalSchema,
@@ -19,6 +20,7 @@ from .vendor import (
 __all__ = [
     'MAX_MERGE_IDS',
     'VendorsActivitySchema',
+    'VendorsAliasCreateSchema',
     'VendorsAliasSchema',
     'VendorsConflictSchema',
     'VendorsCurrencyTotalSchema',

@@ -13,8 +13,9 @@ rate limit rule of their own (see `common.py`; only `suggest` and `lookup` have 
 from ninja.errors import HttpError
 
 from .. import registry, services
-from ..models import Vendor
+from ..models import Vendor, VendorAlias
 from ..schemas import (
+    VendorsAliasCreateSchema,
     VendorsConflictSchema,
     VendorsListSchema,
     VendorsMergeSchema,
@@ -131,4 +132,48 @@ def delete_vendor(request, vendor_id: int):
     vendor = owned_vendor(request.auth, vendor_id)
     with mapped_errors():
         services.delete_vendor(vendor)
+    return 204, None
+
+
+@router.post(
+    '/{int:vendor_id}/aliases',
+    response={200: VendorsVendorDetailSchema, 409: VendorsConflictSchema},
+)
+def add_vendor_alias(request, vendor_id: int, payload: VendorsAliasCreateSchema):
+    """Make `name` a name the vendor is also known by (an alias), so anything read under it is
+    filed under this vendor from now on (what is already filed doesn't move: rename or merge for
+    that). Returns the vendor. Idempotent: a name the vendor already has (same key: case,
+    punctuation and `LLC`/`Inc.`-style endings don't count) changes nothing and is a 200 too.
+
+    A name that another of your vendors already has, as its name or as one of its aliases, is a
+    409 with `conflicting_vendor_id` and nothing is changed: merge the two with `POST /merge`.
+    A 400 for an empty or too long name, or when the vendor already has 50 other names. Free, with
+    no rate limit of its own (like the website)."""
+    vendor = owned_vendor(request.auth, vendor_id)
+    with mapped_errors():
+        try:
+            services.add_alias(vendor, payload.name)
+        except services.VendorNameTaken as clash:
+            return 409, {
+                'detail': clash.messages[0],
+                'conflicting_vendor_id': clash.other.pk,
+                'conflicting_vendor_name': clash.other.name,
+            }
+    return 200, detail(request.auth, vendor_id)
+
+
+@router.delete('/{int:vendor_id}/aliases/{int:alias_id}', response={204: None})
+def delete_vendor_alias(request, vendor_id: int, alias_id: int):
+    """Stop the vendor being known by one of its other names (`aliases[].id`): what is read under
+    it later is no longer filed under the vendor (what is already filed stays). Idempotent: a name
+    that is already gone is a 204. A 404 if the alias is another of your vendors', a 400 for the
+    name of the vendor itself, which stays (rename the vendor instead)."""
+    vendor = owned_vendor(request.auth, vendor_id)
+    # A name that isn't yours reads as gone, so an id can't be used to tell.
+    alias = VendorAlias.objects.filter(pk=alias_id, user=request.auth).first()
+    if alias is not None and alias.vendor_id != vendor.pk:
+        raise HttpError(404, 'Not Found')
+    if alias is not None:
+        with mapped_errors():
+            services.remove_alias(vendor, alias_id)
     return 204, None

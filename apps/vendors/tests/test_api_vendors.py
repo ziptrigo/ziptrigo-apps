@@ -81,7 +81,10 @@ class TestList:
         first = body['results'][0]
         assert set(first) == VENDOR_FIELDS  # no `deletable`: it needs a check per vendor
         assert first['vetted'] is False and first['vetted_at'] is None
-        assert first['aliases'] == [{'name': 'Alpha Industries', 'source': 'extracted'}]
+        assert [(a['name'], a['source']) for a in first['aliases']] == [
+            ('Alpha Industries', 'extracted')
+        ]
+        assert all(isinstance(a['id'], int) for a in first['aliases'])
         assert first['usage'] == [] and first['usage_text'] == ''
         assert body['results'][1]['vetted_at'] is not None
 
@@ -97,7 +100,9 @@ class TestList:
 
         [vendor] = get(client, '/', auth).json()['results']
 
-        assert vendor['aliases'] == [{'name': 'ACME Worldwide', 'source': 'merge'}]
+        assert [(a['name'], a['source']) for a in vendor['aliases']] == [
+            ('ACME Worldwide', 'merge')
+        ]
 
     def test_usage_comes_from_every_registered_app(
         self, client, auth, funded_user, filed, forms_app
@@ -281,7 +286,7 @@ class TestGet:
         assert set(body) == DETAIL_FIELDS
         assert body['deletable'] is False  # a receipt and a form are filed under it
         assert body['id'] == acme.pk and body['vetted'] is True
-        assert body['aliases'] == [{'name': 'ACME Industries', 'source': 'user'}]
+        assert [(a['name'], a['source']) for a in body['aliases']] == [('ACME Industries', 'user')]
         assert body['usage_text'] == '1 receipt and 1 form'
         assert 'receipt_count' not in body  # app-neutral: no field of any one app
 

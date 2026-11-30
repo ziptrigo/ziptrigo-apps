@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: ZipTrigo API
-  version: 2.25.1
+  version: 2.26.1
   description: API for every ZipTrigo app. Authenticate with a JWT from `/api/auth/login`.
 paths:
   /api/account:
@@ -8141,6 +8141,71 @@ paths:
       - W-9 Tracker
       security:
       - JWTAuth: []
+  /api/w9/not-needed:
+    get:
+      operationId: apps_w9_api_not_needed_list_not_needed
+      summary: List Not Needed
+      parameters:
+      - in: query
+        name: limit
+        schema:
+          default: 50
+          title: Limit
+          type: integer
+        required: false
+      - in: query
+        name: offset
+        schema:
+          default: 0
+          title: Offset
+          type: integer
+        required: false
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/W9NotNeededListSchema'
+      description: 'The vendors you marked "W-9 not needed", by name; `limit` (1-100, default 50) and `offset`
+
+        page the result and `count` is the total.'
+      tags:
+      - W-9 Tracker
+      security:
+      - JWTAuth: []
+    put:
+      operationId: apps_w9_api_not_needed_set_vendor_not_needed
+      summary: Set Vendor Not Needed
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/W9NotNeededSchema'
+      description: 'Mark a vendor "W-9 not needed" (`not_needed: true`) or undo it (`false`). Idempotent: saying
+
+        what is already true changes nothing and **spends nothing**; a change spends `W9_EDIT_USER`,
+
+        like the website, after the vendor was checked (only a race with another request can cost a
+
+        hit for nothing). 400 for a `vendor_id` that isn''t yours
+
+        (`vendor_id: Unknown vendor.`). A vendor with a W-9 on file can be marked too (the website
+
+        still shows the W-9 as on file).'
+      tags:
+      - W-9 Tracker
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/W9NotNeededSetSchema'
+        required: true
+      security:
+      - JWTAuth: []
   /api/w9/requests:
     post:
       operationId: apps_w9_api_requests_create_request
@@ -8873,6 +8938,87 @@ paths:
       description: 'Delete a vendor that no app uses (a 400 otherwise, naming what still uses it: merge it into
 
         another vendor instead).'
+      tags:
+      - Vendors
+      security:
+      - JWTAuth: []
+  /api/vendors/{vendor_id}/aliases:
+    post:
+      operationId: apps_vendors_api_vendors_add_vendor_alias
+      summary: Add Vendor Alias
+      parameters:
+      - in: path
+        name: vendor_id
+        schema:
+          title: Vendor Id
+          type: integer
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VendorsVendorDetailSchema'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VendorsConflictSchema'
+      description: 'Make `name` a name the vendor is also known by (an alias), so anything read under it is
+
+        filed under this vendor from now on (what is already filed doesn''t move: rename or merge for
+
+        that). Returns the vendor. Idempotent: a name the vendor already has (same key: case,
+
+        punctuation and `LLC`/`Inc.`-style endings don''t count) changes nothing and is a 200 too.
+
+
+        A name that another of your vendors already has, as its name or as one of its aliases, is a
+
+        409 with `conflicting_vendor_id` and nothing is changed: merge the two with `POST /merge`.
+
+        A 400 for an empty or too long name, or when the vendor already has 50 other names. Free, with
+
+        no rate limit of its own (like the website).'
+      tags:
+      - Vendors
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VendorsAliasCreateSchema'
+        required: true
+      security:
+      - JWTAuth: []
+  /api/vendors/{vendor_id}/aliases/{alias_id}:
+    delete:
+      operationId: apps_vendors_api_vendors_delete_vendor_alias
+      summary: Delete Vendor Alias
+      parameters:
+      - in: path
+        name: vendor_id
+        schema:
+          title: Vendor Id
+          type: integer
+        required: true
+      - in: path
+        name: alias_id
+        schema:
+          title: Alias Id
+          type: integer
+        required: true
+      responses:
+        '204':
+          description: No Content
+      description: 'Stop the vendor being known by one of its other names (`aliases[].id`): what is read under
+
+        it later is no longer filed under the vendor (what is already filed stays). Idempotent: a name
+
+        that is already gone is a 204. A 404 if the alias is another of your vendors'', a 400 for the
+
+        name of the vendor itself, which stays (rename the vendor instead).'
       tags:
       - Vendors
       security:
@@ -18319,6 +18465,85 @@ components:
           title: Sender Allowlist
       title: W9InboxUpdateSchema
       type: object
+    W9NotNeededItemSchema:
+      description: A vendor marked "W-9 not needed", and when.
+      properties:
+        vendor_id:
+          title: Vendor Id
+          type: integer
+        vendor_name:
+          title: Vendor Name
+          type: string
+        marked_at:
+          format: date-time
+          title: Marked At
+          type: string
+      required:
+      - vendor_id
+      - vendor_name
+      - marked_at
+      title: W9NotNeededItemSchema
+      type: object
+    W9NotNeededListSchema:
+      properties:
+        count:
+          title: Count
+          type: integer
+        limit:
+          title: Limit
+          type: integer
+        offset:
+          title: Offset
+          type: integer
+        results:
+          items:
+            $ref: '#/components/schemas/W9NotNeededItemSchema'
+          title: Results
+          type: array
+      required:
+      - count
+      - limit
+      - offset
+      - results
+      title: W9NotNeededListSchema
+      type: object
+    W9NotNeededSchema:
+      description: 'Whether a vendor is marked "W-9 not needed": it then never appears in the "Missing W-9"
+
+        list (`GET /missing`) and its W-9 cell on the website says "Not needed" while it has no W-9 on
+
+        file. Not per tax year: the mark stays until it is removed.'
+      properties:
+        vendor_id:
+          title: Vendor Id
+          type: integer
+        vendor_name:
+          title: Vendor Name
+          type: string
+        not_needed:
+          title: Not Needed
+          type: boolean
+      required:
+      - vendor_id
+      - vendor_name
+      - not_needed
+      title: W9NotNeededSchema
+      type: object
+    W9NotNeededSetSchema:
+      additionalProperties: false
+      description: 'Body for `PUT /not-needed`: `not_needed` true marks the vendor, false removes the mark.'
+      properties:
+        vendor_id:
+          title: Vendor Id
+          type: integer
+        not_needed:
+          title: Not Needed
+          type: boolean
+      required:
+      - vendor_id
+      - not_needed
+      title: W9NotNeededSetSchema
+      type: object
     W9RequestSchema:
       description: 'A W-9 asked of a vendor. `state` is `open`, `fulfilled` (the vendor uploaded: `form_id` is
 
@@ -19070,8 +19295,13 @@ components:
 
         read by the AI on a receipt, `user`: a name or a rename you set, `merge`: the name of a vendor
 
-        merged into this one, `w9`: read on a W-9).'
+        merged into this one, `w9`: read on a W-9). `id` is what `DELETE /{vendor_id}/aliases/{id}`
+
+        takes.'
       properties:
+        id:
+          title: Id
+          type: integer
         name:
           title: Name
           type: string
@@ -19084,6 +19314,7 @@ components:
           title: Source
           type: string
       required:
+      - id
       - name
       - source
       title: VendorsAliasSchema
@@ -19328,6 +19559,23 @@ components:
           - type: 'null'
           title: Vetted
       title: VendorsUpdateSchema
+      type: object
+    VendorsAliasCreateSchema:
+      additionalProperties: false
+      description: 'Body for `POST /{id}/aliases`: a name the vendor is also known by. Anything read under it
+
+        (a receipt''s vendor, a W-9''s business name) is filed under this vendor from then on; what is
+
+        already filed doesn''t move. Case, punctuation and endings like `LLC` or `Inc.` don''t count: a
+
+        name the vendor already has under that key is already there.'
+      properties:
+        name:
+          title: Name
+          type: string
+      required:
+      - name
+      title: VendorsAliasCreateSchema
       type: object
   securitySchemes:
     JWTAuth:

@@ -20,7 +20,7 @@ from ..services.vendors import (
     cell_state,
     count_by_vendor,
     exists_for_vendor,
-    no_w9_tab,
+    no_w9_tabs,
     vendor_column,
     vendor_section,
 )
@@ -310,7 +310,7 @@ class TestTab:
         make_w9(vendor=trashed, deleted_at=timezone.now())
         make_w9(vendor=unfinished, uploaded=False)
 
-        (tab,) = no_w9_tab(funded_user)
+        tab, _marked = no_w9_tabs(funded_user)
         names = set(
             tab.narrow(Vendor.objects.filter(user=funded_user)).values_list('name', flat=True)
         )

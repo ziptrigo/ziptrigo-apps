@@ -41,7 +41,7 @@ def test_every_operation_is_tagged():
 
 def test_every_route_needs_a_token(client):
     operations = w9_operations()
-    assert len(operations) == 43  # a new endpoint is a deliberate change here
+    assert len(operations) == 45  # a new endpoint is a deliberate change here
     for method, path in operations:
         url = re.sub(r'\{(?:[a-z_]+)\}', str(uuid.uuid4()), path)
         response = client.generic(method, url, data='{}', content_type='application/json')
@@ -98,6 +98,7 @@ def test_every_body_schema_forbids_unknown_keys():
         'W9ExportRequestSchema',
         'W9FormUpdateSchema',
         'W9InboxUpdateSchema',
+        'W9NotNeededSetSchema',
         'W9RequestCreateSchema',
         'W9RequestUpdateSchema',
         'W9SentSchema',

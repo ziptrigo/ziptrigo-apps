@@ -3,7 +3,7 @@
 {% comment %} W-9 Tracker's card on a vendor's page (`VendorSection`): the current W-9, the 1099 decision per tax year
    (each a three-way choice that saves on change) and the earlier W-9s. Also the answer of the decision form
    (`ctx=vendor`), which swaps this block. Needs `vendor`, `current`, `earlier`, `decisions`, `choices`, `this_year`
-   `upload_url`, `open_request` (the vendor's open request for a W-9, or none) and `request_new_url` (the dialog that asks the vendor
+   `upload_url`, `not_needed` (the vendor is marked "W-9 not needed"), `open_request` (the vendor's open request for a W-9, or none) and `request_new_url` (the dialog that asks the vendor
    for one, fetched into the page's `#vendor-modal`). {% endcomment %}
 <div id="w9-vendor-section">
     {% if current %}
@@ -13,6 +13,23 @@
     {% else %}
     <p class="text-sm text-gray-600 dark:text-gray-400">No W-9 on file for this vendor. <a href="{{ upload_url }}" class="text-sage-600 dark:text-sage-300 hover:underline">Upload one</a>.</p>
     {% endif %}
+
+    <div class="mt-3 text-sm" data-w9-not-needed="{{ not_needed|yesno:'1,0' }}">
+        <form method="post" action="{% url 'w9:not-needed' vendor.pk %}" hx-post="{% url 'w9:not-needed' vendor.pk %}"
+              hx-target="#w9-vendor-section" hx-swap="outerHTML" hx-sync="this:replace" hx-disabled-elt="find button[type='submit']"
+              class="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {% csrf_token %}
+            <input type="hidden" name="ctx" value="vendor">
+            <input type="hidden" name="not_needed" value="{% if not_needed %}0{% else %}1{% endif %}">
+            <input type="hidden" name="next" value="{% url 'vendors:detail' vendor.pk %}?from=w9">
+            {% if not_needed %}
+            <span class="text-gray-700 dark:text-gray-300"><i class="fas fa-ban mr-1 text-gray-500 dark:text-gray-400" aria-hidden="true"></i>W-9 not needed for this vendor.</span>
+            <button type="submit" class="btn inline-flex items-center rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1 text-sm hover:bg-gray-50 dark:hover:bg-gray-700">W-9 needed after all</button>
+            {% else %}
+            <button type="submit" class="btn inline-flex items-center rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1 text-sm hover:bg-gray-50 dark:hover:bg-gray-700"><i class="fas fa-ban mr-2" aria-hidden="true"></i>Mark as W-9 not needed</button>
+            {% endif %}
+        </form>
+    </div>
 
     <div class="mt-3 text-sm" data-w9-request-line>
         {% if open_request %}

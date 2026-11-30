@@ -13,6 +13,10 @@ goes with the vendor. `count` / `exists` are those guards; `annotate`
 **Wording**: what a vendor has is "W-9 records" (a W-9 or a 1099 decision, either one blocks a
 delete), so the refusals read "still has W-9 records" even for a vendor with only a decision.
 
+**"W-9 not needed"** (`W9NotNeeded`, issue #381) is a preference, not a use: it is neither counted nor
+blocks a delete, and goes with the vendor. A merge keeps the kept vendor's flag, else takes one of the
+merged vendors'.
+
 **Merge** (`reassign_w9`): the requests and then the W-9s of the merged vendors move to the one kept
 (that order is the lock order of `vendor_requests`: request, then W-9 rows; two vendors that each
 have an open request leave the kept one with both, which is allowed), and so does a remembered
@@ -44,12 +48,14 @@ from ..models import (
     Vendor,
     W9Decision,
     W9Form,
+    W9NotNeeded,
     W9Request,
     W9Status,
     W9VendorEmail,
 )
 from .decisions import current_tax_year, decision_years, decisions_for
 from .listing import live_forms, without_live_form
+from .not_needed import is_not_needed, not_needed_ids, with_not_needed, without_not_needed
 from .vendor_requests import open_filter, open_request_for_vendor
 
 
@@ -132,6 +138,15 @@ def _merge_emails(keep: Vendor, other_ids: list[int]) -> None:
         row.delete()
 
 
+def _merge_not_needed(keep: Vendor, other_ids: list[int]) -> None:
+    """The "W-9 not needed" flag: the kept vendor's stays; with none, the oldest of the merged
+    vendors' moves to it. The others go (they would cascade with their vendor)."""
+    rows = list(W9NotNeeded.objects.filter(vendor_id__in=[keep.pk, *other_ids]).order_by('pk'))
+    if not rows or any(row.vendor_id == keep.pk for row in rows):
+        return
+    W9NotNeeded.objects.filter(pk=rows[0].pk).update(vendor=keep)
+
+
 def reassign_w9(keep: Vendor, others: Sequence[Vendor]) -> list[Any]:
     """Merge (`VendorUse.reassign`): the W-9s of `others` move to `keep`, and so do their decisions
     where `keep` has none for that year (see the module docstring for a clash)."""
@@ -144,6 +159,7 @@ def reassign_w9(keep: Vendor, others: Sequence[Vendor]) -> list[Any]:
     # Requests follow the vendor (their `vendor_name` keeps the wording they were made with).
     W9Request.objects.filter(vendor_id__in=other_ids).update(vendor=keep)
     _merge_emails(keep, other_ids)
+    _merge_not_needed(keep, other_ids)
     W9Form.objects.filter(vendor_id__in=other_ids).update(vendor=keep, updated_at=now)
 
     kept = {row.tax_year: row for row in W9Decision.objects.filter(vendor=keep)}
@@ -187,10 +203,13 @@ def _current_forms(user: User, vendor_ids: Sequence[int]) -> dict[int, W9Form]:
     return current
 
 
-def cell_state(form: W9Form | None, *, has_activity: bool) -> str:
+def cell_state(form: W9Form | None, *, has_activity: bool, not_needed: bool = False) -> str:
     """What the vendor's "W-9" cell says: `sent`, `to_send`, `needs_review` (a W-9 is on file),
-    `missing` (none, but the user buys from it this year) or `none`."""
+    `not_needed` (none, and the user marked the vendor "W-9 not needed"), `missing` (none, but the
+    user buys from it this year) or `none`. A W-9 on file wins over the mark."""
     if form is None:
+        if not_needed:
+            return 'not_needed'
         return 'missing' if has_activity else 'none'
     if form.sent_at is not None:
         return 'sent'
@@ -203,12 +222,17 @@ def vendor_column(user: User, vendors: Sequence[Vendor]) -> VendorColumn:
     ids = [vendor.pk for vendor in vendors]
     current = _current_forms(user, ids)
     without = [pk for pk in ids if pk not in current]
-    active = registry.activity_of(user, current_tax_year(user), without) if without else {}
+    marked = not_needed_ids(user, without) if without else set()
+    # A vendor marked "not needed" is never "Missing": its activity is not even asked for.
+    asking = [pk for pk in without if pk not in marked]
+    active = registry.activity_of(user, current_tax_year(user), asking) if asking else {}
     cells = {}
     for vendor in vendors:
         form = current.get(vendor.pk)
         cells[vendor.pk] = {
-            'state': cell_state(form, has_activity=vendor.pk in active),
+            'state': cell_state(
+                form, has_activity=vendor.pk in active, not_needed=vendor.pk in marked
+            ),
             'form_id': form.pk if form is not None else None,
             'sent_at': form.sent_at if form is not None else None,
         }
@@ -254,6 +278,7 @@ def vendor_section(user: User, vendor: Vendor) -> VendorSection:
             'decisions': decisions,
             'choices': Decision.choices,
             'this_year': year,
+            'not_needed': is_not_needed(user, vendor.pk),
             'upload_url': upload_url,
             # Asking the vendor for a W-9 (the dialog is fetched into the page's `#vendor-modal`).
             'open_request': open_request,
@@ -269,9 +294,18 @@ def section_context(user: User, vendor: Vendor) -> dict[str, Any]:
     return vendor_section(user, vendor).context
 
 
-def no_w9_tab(user: User) -> list[VendorTab]:
-    """The "No W-9" tab of the vendors list: vendors with no W-9 on file."""
-    return [VendorTab(key='no_w9', label='No W-9', narrow=without_live_form)]
+def _no_w9(vendors: QuerySet) -> QuerySet:
+    return without_not_needed(without_live_form(vendors))
+
+
+def no_w9_tabs(user: User) -> list[VendorTab]:
+    """The tabs of the vendors list: "No W-9" (vendors with no W-9 on file that are not marked
+    "W-9 not needed": the ones still to chase) and "W-9 not needed" (the marked ones, where the
+    mark can be undone)."""
+    return [
+        VendorTab(key='no_w9', label='No W-9', narrow=_no_w9),
+        VendorTab(key='w9_not_needed', label='W-9 not needed', narrow=with_not_needed),
+    ]
 
 
 VENDOR_USE = registry.VendorUse(
@@ -284,5 +318,5 @@ VENDOR_USE = registry.VendorUse(
     reassign=reassign_w9,
     column=vendor_column,
     section=vendor_section,
-    tabs=no_w9_tab,
+    tabs=no_w9_tabs,
 )

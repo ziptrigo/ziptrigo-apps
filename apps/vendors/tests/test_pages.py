@@ -499,8 +499,9 @@ class TestDetail:
         assert response.status_code == 200
         assert '<title>ACME - Vendors - ZipTrigo</title>' in content
         assert '<h1' in content and 'Vetted' in content
-        assert '&ldquo;ACME Industries, LLC&rdquo; (set by you)' in content
-        assert '&ldquo;Acme Oakland&rdquo; (read on a receipt)' in content
+        names = content.split('id="vendor-aliases"')[1].split('</ul>')[0]
+        assert '&ldquo;ACME Industries, LLC&rdquo;' in names and '(set by you)' in names
+        assert '&ldquo;Acme Oakland&rdquo;' in names and '(read on a receipt)' in names
         assert '&ldquo;ACME&rdquo;' not in content  # its own name is not "also known as"
 
     def test_the_receipts_section_has_receipts_per_year_and_totals_by_currency(self, web, acme):
@@ -706,7 +707,9 @@ class TestDetailMarkup:
         assert 'shadow-sm' in opening and 'bg-white' in opening
         header, body = card.split('<table', 1)
         assert 'View receipts' in header and 'View receipts' not in body
-        assert f'href="{reverse("receipts:dashboard")}?vendor={used.pk}"' in header
+        assert (
+            f'href="{reverse("receipts:dashboard")}?vendor={used.pk}&amp;date_range=any"' in header
+        )
 
     def test_a_disabled_delete_gives_its_reason_to_everyone(self, web, used):
         content = web.get(reverse('vendors:detail', args=[used.pk])).content.decode()

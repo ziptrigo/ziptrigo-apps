@@ -20,6 +20,7 @@ from .exports import (
     exports_page,
 )
 from .inbox import inbox_regenerate, inbox_update
+from .not_needed import not_needed_set
 from .requests import (
     request_detail,
     request_edit,
@@ -60,6 +61,7 @@ __all__ = [
     'dashboard',
     'inbox_regenerate',
     'inbox_update',
+    'not_needed_set',
     'decision_set',
     'delete_form_forever',
     'export_csv',
