@@ -12,6 +12,7 @@ from .vendor import (
     VendorsRefSchema,
     VendorsUpdateSchema,
     VendorsUsageSchema,
+    VendorsVendorDetailSchema,
     VendorsVendorSchema,
 )
 
@@ -27,5 +28,6 @@ __all__ = [
     'VendorsRefSchema',
     'VendorsUpdateSchema',
     'VendorsUsageSchema',
+    'VendorsVendorDetailSchema',
     'VendorsVendorSchema',
 ]

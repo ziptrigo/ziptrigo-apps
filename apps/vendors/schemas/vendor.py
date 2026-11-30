@@ -8,9 +8,15 @@ from typing import Literal
 from ninja import Schema
 from pydantic import ConfigDict, Field
 
+from ..models import VendorAliasSource
+
 #: The most vendors one `POST /merge` takes besides `keep` (more is a 422). A merge is one
 #: transaction locking every vendor in it, so a client can't make it arbitrarily large.
 MAX_MERGE_IDS = 100
+
+#: The values of `VendorAlias.source`, generated from the model's choices so a new source can't
+#: drift from the spec (`test_api_wiring.py` checks every choice is in it).
+AliasSource = Literal[tuple(choice.value for choice in VendorAliasSource)]  # ty: ignore[invalid-type-form]
 
 
 class VendorsAliasSchema(Schema):
@@ -19,14 +25,16 @@ class VendorsAliasSchema(Schema):
     merged into this one, `w9`: read on a W-9)."""
 
     name: str
-    source: str
+    source: AliasSource
 
 
 class VendorsUsageSchema(Schema):
     """What one app has filed under a vendor. `app` is the app's label (`receipts`, `w9`), `noun`
     what its rows are called (plural: `receipts`, `W-9 records`) and `count` how many: the number
-    the app shows the user, which can be lower than what blocks deleting the vendor (an unfinished
-    upload does not show, a receipt in the Trash does)."""
+    the app shows its users, which can be lower than what blocks deleting the vendor. Each app
+    counts in its own way: Receipts' number includes the receipts in its Trash and leaves out an
+    unfinished upload; W-9 Tracker's leaves out W-9s in its Trash. What blocks a delete counts
+    every row, whatever its state (see `deletable` on `GET /{id}`)."""
 
     app: str
     noun: str
@@ -52,6 +60,20 @@ class VendorsVendorSchema(Schema):
     usage: list[VendorsUsageSchema]
     usage_text: str
     created_at: datetime
+
+
+class VendorsVendorDetailSchema(VendorsVendorSchema):
+    """One vendor, as `GET /{id}`, `PATCH /{id}` and `POST /merge` return it: the list's shape plus
+    `deletable`.
+
+    `deletable` says whether `DELETE /{id}` would be allowed right now: no app has any row under the
+    vendor, **whatever its state** (a receipt or W-9 in the Trash, an unfinished upload, a 1099
+    decision, an open W-9 request all count, which `usage` may leave out). It is `false` when an
+    app's check could not be made (it fails closed). Only the detail has it: the list would need a
+    check per vendor.
+    """
+
+    deletable: bool
 
 
 class VendorsListSchema(Schema):
@@ -123,8 +145,11 @@ class VendorsCurrencyTotalSchema(Schema):
 
 
 class VendorsActivitySchema(Schema):
-    """What the apps did with a vendor in a calendar year (receipts processed, and so on, added up
-    over the apps that report it). All zeros and an empty `totals` for a vendor with no activity."""
+    """What the apps did with a vendor in a calendar year, added up over the apps that report it
+    (Receipts: its processed receipts, by receipt date). `count` is the number of such items,
+    `totals` their amounts per currency (never added together; an item with no currency is the
+    last entry, with `currency` `""`) and `last_date` the latest date. All zeros and an empty
+    `totals` for a vendor with no activity."""
 
     vendor_id: int
     year: int

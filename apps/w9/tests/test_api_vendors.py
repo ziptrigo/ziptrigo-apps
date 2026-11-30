@@ -53,12 +53,28 @@ def test_a_vendor_with_only_a_decision_still_cannot_be_deleted(client, auth, fun
     set_decision(funded_user, acme, current_tax_year(funded_user), Decision.NEEDED)
 
     # The display number counts finished W-9s; the guard counts the decision too.
-    assert usage(get(client, f'/{acme.pk}', auth).json()) == {}
+    body = get(client, f'/{acme.pk}', auth).json()
+    assert usage(body) == {} and body['deletable'] is False
     response = delete(client, f'/{acme.pk}', auth)
 
     assert response.status_code == 400
     assert 'W-9 records' in response.json()['detail']
     assert Vendor.objects.filter(pk=acme.pk).exists()
+
+
+def test_a_w9_in_the_trash_is_not_shown_but_blocks_the_delete(client, auth, funded_user, make_w9):
+    from django.utils import timezone
+
+    acme = make_vendor(funded_user, 'ACME')
+    make_w9(vendor=acme, deleted_at=timezone.now())
+
+    body = get(client, f'/{acme.pk}', auth).json()
+
+    # W-9 Tracker's display number leaves its Trash out; the guard counts every row.
+    assert usage(body) == {} and body['usage_text'] == ''
+    assert body['deletable'] is False
+    assert delete(client, f'/{acme.pk}', auth).status_code == 400
+    assert get(client, f'/{make_vendor(funded_user, "Free Co").pk}', auth).json()['deletable']
 
 
 def test_delete_names_both_apps(client, auth, funded_user, make_w9, make_receipt):

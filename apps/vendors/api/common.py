@@ -14,9 +14,15 @@ Status codes (documented once, here):
   `conflicting_vendor_id` in the body so a client can offer `POST /merge`.
 - **422** django-ninja's own validation, before an endpoint runs, with a *list-valued* `detail`: a
   mistyped query parameter or body field, an unknown key in a body, a `merge` list over 100 ids.
-- **429** the site-wide rate limiter. **These endpoints have no rate limit rule of their own**
-  (like the Vendors pages and Receipts' vendor endpoints they replace): every call is one
-  indexed read or one write of the caller's own list, so the site's coarse limit is all there is.
+- **429** the site-wide rate limiter (`Retry-After`). Only `GET /lookup` and `GET /suggest` have a
+  rule of their own, `VENDORS_LOOKUP_USER` (they search a vendor's names, `lookup` with a
+  similarity pass over all of the caller's vetted names); the other endpoints are one indexed read
+  or one write of the caller's own list (like the Vendors pages and Receipts' vendor endpoints
+  they replace), so the site's coarse limit is all there is.
+
+The usage numbers on a vendor are **display** numbers and degrade: an app whose `annotate` or
+`count` hook raises is logged and left out of `usage` and `usage_text`. `deletable` is the
+**guard** and fails closed (an app whose check raises makes the vendor not deletable).
 """
 
 from collections.abc import Generator, Sequence
@@ -91,9 +97,11 @@ def _aliases(vendors: Sequence[Vendor]) -> dict[int, list[dict]]:
 
 
 def vendor_data(user: User, vendors: Sequence[Vendor]) -> list[dict]:
-    """Vendors as the response schema reads them. The vendors must have come from `annotated` /
+    """Vendors as the list response reads them. The vendors must have come from `annotated` /
     `list_vendors(..., annotate=registry.annotate_usage)`: the usage numbers are then read off
-    them and the whole page costs one query (aliases) beyond the vendors."""
+    them, so the page costs one query (aliases) beyond the vendors, plus one per app that has no
+    `annotate` hook and reads the database in `count`. The usage is a display number: an app whose
+    hook raises is logged and left out (see `registry.usage_of`), it never fails the page."""
     aliases = _aliases(vendors)
     usage = registry.usage_of(cast(UUID, user.pk), vendors)
     return [
@@ -115,8 +123,12 @@ def vendor_data(user: User, vendors: Sequence[Vendor]) -> list[dict]:
 
 
 def detail(user: User, vendor_id: int) -> dict:
-    """One vendor of the caller as the response reads it, or a 404."""
+    """One vendor of the caller as the detail response reads it (`VendorsVendorDetailSchema`: the
+    list's shape plus `deletable`), or a 404. `deletable` is the registry's guard, which fails
+    closed; it costs a query per app, so only a single vendor gets it."""
     vendor = annotated(user, pk=vendor_id).first()
     if vendor is None:
         raise HttpError(404, 'Not Found')
-    return vendor_data(user, [vendor])[0]
+    data = vendor_data(user, [vendor])[0]
+    data['deletable'] = registry.is_deletable(cast(UUID, user.pk), vendor.pk)
+    return data

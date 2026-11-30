@@ -3,7 +3,9 @@ did with a vendor in a year (`/api/vendors/suggest`, `/lookup` and `/{id}/activi
 writes: an app that wants to file something under a vendor does it through its own endpoint (with
 `vendor` or `vendor_id`), which matches, creates and vets as its rules say.
 
-No rate limit rule (see `common.py`); a search of the caller's own vendors is one indexed read.
+`suggest` and `lookup` spend `VENDORS_LOOKUP_USER` (per user), charged once the text is valid: a
+`q` too short to search answers `[]` and spends nothing, and a `name` that is empty once cleaned is
+`none` without a hit. Over it, a 429 (`Retry-After`). `activity` has no rule of its own.
 """
 
 from decimal import Decimal
@@ -11,6 +13,7 @@ from decimal import Decimal
 from ninja.errors import HttpError
 
 from apps.accounts.services.timezones import user_today
+from apps.core import ratelimit
 
 from .. import registry, services
 from ..models import MAX_VENDOR_NAME_LENGTH, VendorAlias
@@ -18,6 +21,8 @@ from ..schemas import VendorsActivitySchema, VendorsLookupSchema, VendorsRefSche
 from .common import mapped_errors, owned_vendor
 from .router import router
 
+#: The rate limit rule of `suggest` and `lookup` (`settings.RATELIMIT_RULES`).
+LOOKUP_RULE = 'VENDORS_LOOKUP_USER'
 #: How many vendors `GET /suggest` offers, and the shortest `q` it answers for.
 SUGGEST_LIMIT = 10
 MIN_QUERY_LENGTH = 2
@@ -37,6 +42,7 @@ def suggest_vendors(request, q: str = ''):
     term = services.clean_name(q)[:MAX_VENDOR_NAME_LENGTH]
     if len(term) < MIN_QUERY_LENGTH:
         return []
+    ratelimit.enforce(ratelimit.hit_user(request.auth, LOOKUP_RULE))
     popular = any(use.annotate is not None for use in registry.uses())
     found = services.suggest_vendors(
         request.auth,
@@ -67,6 +73,8 @@ def lookup_vendor(request, name: str):
     spelling of a vetted vendor's name, then an unvetted one by name or alias). `vendor` is `null`
     and `match` `none` when nothing matches or the name is empty. For a client that wants to offer
     a vendor before it files something under it."""
+    if services.clean_name(name):
+        ratelimit.enforce(ratelimit.hit_user(request.auth, LOOKUP_RULE))
     found = services.lookup_vendor(request.auth, name)
     if found is None:
         return {'vendor': None, 'match': 'none'}
@@ -76,9 +84,10 @@ def lookup_vendor(request, name: str):
 @router.get('/{int:vendor_id}/activity', response=VendorsActivitySchema)
 def vendor_activity(request, vendor_id: int, year: int | None = None):
     """What the apps that report it did with a vendor in a calendar `year` (default: this year
-    where you are): how many items (receipts processed that year), their totals **per currency**
-    (never added together; `currency` is `""` for none) and the latest date. All zeros for a
-    vendor with no activity; a `year` before 2000 or after next year is a 400."""
+    where you are): how many items they report (Receipts: its processed receipts, by receipt date),
+    their totals **per currency** (never added together; items with no currency are the last entry,
+    with `currency` `""`) and the latest date. All zeros for a vendor with no activity; a `year`
+    before 2000 or after next year is a 400."""
     with mapped_errors():
         vendor = owned_vendor(request.auth, vendor_id)
         this_year = user_today(request.auth).year
@@ -86,7 +95,8 @@ def vendor_activity(request, vendor_id: int, year: int | None = None):
         if not FIRST_YEAR <= chosen <= this_year + 1:
             raise HttpError(400, f'year: Choose a year from {FIRST_YEAR} to {this_year + 1}.')
         item = registry.activity_of(request.auth, chosen, [vendor.pk]).get(vendor.pk)
-    totals = sorted((item.totals if item else {}).items())
+    # Per currency, in name order, the no-currency group last (as Receipts' reports list it).
+    totals = sorted((item.totals if item else {}).items(), key=lambda t: (t[0] == '', t[0]))
     return {
         'vendor_id': vendor.pk,
         'year': chosen,

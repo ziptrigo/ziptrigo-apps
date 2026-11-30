@@ -76,6 +76,43 @@ def test_every_schema_is_prefixed_and_the_names_are_unique_across_the_apis():
     assert not {name: sorted(seen[name]) for name in mine if len(seen[name]) > 1}
 
 
-def test_the_receipts_vendor_endpoints_are_still_there():
+def test_the_receipts_vendor_endpoints_are_still_there_but_deprecated():
     paths = api.get_openapi_schema()['paths']
     assert '/api/receipts/vendors' in paths and '/api/receipts/vendors/merge' in paths
+    operations = [
+        (path, method, operation)
+        for path, methods in paths.items()
+        if path.startswith('/api/receipts/vendors')
+        for method, operation in methods.items()
+    ]
+    assert len(operations) == 5  # list, merge, get, patch, delete
+    for path, method, operation in operations:
+        assert operation['deprecated'] is True, (method, path)
+        assert '/api/vendors' in operation['description'], (method, path)
+
+
+def test_the_shared_vendor_endpoints_are_not_deprecated():
+    for path, methods in api.get_openapi_schema()['paths'].items():
+        if path.startswith('/api/vendors'):
+            for method, operation in methods.items():
+                assert not operation.get('deprecated'), (method, path)
+
+
+def test_the_list_is_in_the_spec_once_and_served_both_ways(client, funded_user):
+    from apps.accounts.tokens import CustomAccessToken
+
+    paths = api.get_openapi_schema()['paths']
+    assert '/api/vendors/' in paths and '/api/vendors' not in paths
+    headers = {'HTTP_AUTHORIZATION': f'Bearer {CustomAccessToken.for_user(funded_user)}'}
+    assert client.get('/api/vendors', **headers).status_code == 200
+    assert client.get('/api/vendors/', **headers).status_code == 200
+    assert client.get('/api/vendors').status_code == 401
+
+
+def test_every_alias_source_is_in_the_schema():
+    """`VendorsAliasSchema.source` is generated from the model's choices, so a new source is in
+    the spec as soon as it is added."""
+    from apps.vendors.models import VendorAliasSource
+
+    spec = api.get_openapi_schema()['components']['schemas']['VendorsAliasSchema']
+    assert set(spec['properties']['source']['enum']) == {c.value for c in VendorAliasSource}

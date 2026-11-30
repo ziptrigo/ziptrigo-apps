@@ -114,7 +114,8 @@ api.add_router('/todo/', todo_router)
 api.add_router('/notes/', notes_router)
 api.add_router('/time/', world_time_router)
 api.add_router('/w9/', w9_router)
-api.add_router('/vendors/', vendors_router)
+# No trailing slash: the list is served at both `/api/vendors` and `/api/vendors/`.
+api.add_router('/vendors', vendors_router)
 
 
 @api.exception_handler(RateLimitExceeded)

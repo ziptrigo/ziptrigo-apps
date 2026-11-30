@@ -69,7 +69,7 @@ def _rename(vendor: Vendor, name: str, vetted: bool) -> services.VendorNameTaken
     return None
 
 
-@router.get('/vendors', response=VendorListSchema)
+@router.get('/vendors', response=VendorListSchema, deprecated=True)
 def list_vendors(
     request,
     status: str = 'all',
@@ -84,6 +84,9 @@ def list_vendors(
     - `limit` (1-100, default 20) and `offset` page the result; `count` is the total.
 
     `receipt_count` is the vendor's live receipts and `trashed_count` the ones in the Trash.
+
+    **Deprecated:** use `GET /api/vendors/`, which also reports what other apps have filed under
+    each vendor.
     """
     limit, offset = clamp_page(limit, offset)
     with mapped_errors():
@@ -95,12 +98,14 @@ def list_vendors(
 
 # Registered before the `{vendor_id}` routes: a different method and an `int` path converter, so
 # `merge` is never read as an id either way, but it reads better next to the others.
-@router.post('/vendors/merge', response=VendorSchema)
+@router.post('/vendors/merge', response=VendorSchema, deprecated=True)
 def merge_vendors(request, payload: VendorMergeSchema):
     """Merge the vendors in `merge` into `keep`: their receipts move to it (and show its name),
     the names they were known by become names `keep` is known by, they are deleted, and `keep` is
     vetted. Returns `keep`. A 404 if any of the ids isn't yours; a 400 if there is nothing to
-    merge (no id besides `keep`)."""
+    merge (no id besides `keep`).
+
+    **Deprecated:** use `POST /api/vendors/merge`."""
     wanted = list(dict.fromkeys([payload.keep, *payload.merge]))
     found = {v.pk: v for v in Vendor.objects.filter(user=request.auth, pk__in=wanted)}
     if len(found) != len(wanted):
@@ -112,19 +117,26 @@ def merge_vendors(request, payload: VendorMergeSchema):
     return _counted(request.auth, payload.keep)
 
 
-@router.get('/vendors/{int:vendor_id}', response=VendorSchema)
+@router.get('/vendors/{int:vendor_id}', response=VendorSchema, deprecated=True)
 def get_vendor(request, vendor_id: int):
+    """One vendor with its receipt counts.
+
+    **Deprecated:** use `GET /api/vendors/{id}`, which also reports what other apps have filed
+    under the vendor."""
     return _counted(request.auth, vendor_id)
 
 
 @router.patch(
     '/vendors/{int:vendor_id}',
     response={200: VendorSchema, 409: VendorConflictSchema},
+    deprecated=True,
 )
 def update_vendor(request, vendor_id: int, payload: VendorUpdateSchema):
     """Rename and/or vet a vendor. A `name` that another of your vendors already has (or an
     equivalent one: case, punctuation and `LLC`/`Inc.`-style endings don't count) is a 409 with
-    `conflicting_vendor_id`, and nothing is changed: merge the two with `POST /vendors/merge`."""
+    `conflicting_vendor_id`, and nothing is changed: merge the two with `POST /vendors/merge`.
+
+    **Deprecated:** use `PATCH /api/vendors/{id}`."""
     vendor = _owned(request.auth, vendor_id)
     changes = payload.dict(exclude_unset=True)
     name: str | None = changes.get('name')
@@ -144,10 +156,12 @@ def update_vendor(request, vendor_id: int, payload: VendorUpdateSchema):
     return 200, _counted(request.auth, vendor_id)
 
 
-@router.delete('/vendors/{int:vendor_id}', response={204: None})
+@router.delete('/vendors/{int:vendor_id}', response={204: None}, deprecated=True)
 def delete_vendor(request, vendor_id: int):
     """Delete a vendor that has no receipts, live or in the Trash (a 400 otherwise: merge it into
-    another vendor instead)."""
+    another vendor instead).
+
+    **Deprecated:** use `DELETE /api/vendors/{id}`, which checks every app's rows."""
     vendor = _owned(request.auth, vendor_id)
     with _vendor_errors():
         services.delete_vendor(vendor)

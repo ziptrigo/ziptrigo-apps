@@ -7,9 +7,10 @@ the model of `admin/notes.py` and `admin/w9.py`: log in, list your vendors with 
 (Receipts, W-9 Tracker, ...) has filed under them, read one, rename it, mark vendors as vetted,
 merge duplicates, delete one nothing uses and look up which vendor a name would be filed under.
 
-A vendor is given by its id or its name: a number is the id itself; a name is looked up in your
-vendors (names and the other names they are known by, ignoring case). An unknown or ambiguous
-name exits 1 before anything is written. Nothing here costs credits.
+A vendor is given by its id or its name: **an argument made only of digits is always read as the
+id** (even if a vendor is called "1800"); a name is looked up in your vendors (names and the other
+names they are known by, ignoring case). An unknown or ambiguous name exits 1 before anything is
+written. Nothing here costs credits.
 """
 
 import shlex
@@ -50,7 +51,10 @@ PASSWORD_ENV = 'VENDORS_PASSWORD'
 #: How many vendors one page of the name lookup asks for (the most the API gives).
 PAGE = 100
 
-VendorArgument = Annotated[str, typer.Argument(help='The vendor: its id, or its name.')]
+VendorArgument = Annotated[
+    str,
+    typer.Argument(help='The vendor: its id, or its name (digits only is always read as the id).'),
+]
 YesAnnotation = Annotated[bool, typer.Option('--yes', '-y', help='Do not ask before going ahead.')]
 
 
@@ -339,7 +343,12 @@ def vendors_vet(
 @app.command(name='merge')
 def vendors_merge(
     environment: EnvironmentAnnotation,
-    keep: Annotated[str, typer.Argument(help='The vendor to keep: its id, or its name.')],
+    keep: Annotated[
+        str,
+        typer.Argument(
+            help='The vendor to keep: its id, or its name (digits only is always read as the id).'
+        ),
+    ],
     vendors: Annotated[list[str], typer.Argument(help='The vendors to merge into it.')],
     yes: YesAnnotation = False,
 ):
@@ -384,9 +393,16 @@ def vendors_delete(
     select_environment(environment)
     vendor_id = _vendor_id(vendor)
     data = _call('get', f'/{vendor_id}')
-    if data['usage_text']:
+    # `deletable` is the server's guard (every row of every app, the Trash, unfinished uploads
+    # and decisions included): `usage_text` is only what the apps show, which can be less.
+    if not data.get('deletable', True):
+        still = (
+            f'still has {data["usage_text"]}'
+            if data['usage_text']
+            else 'is still used by an app (for example a W-9 in the Trash or a 1099 decision)'
+        )
         raise _fail(
-            f"{data['name']} still has {data['usage_text']}, so it can't be deleted. "
+            f"{data['name']} {still}, so it can't be deleted. "
             f'Merge it into another vendor with `vendors merge {current_environment()} '
             f'<keep> {vendor_id}`.'
         )

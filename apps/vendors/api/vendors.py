@@ -6,8 +6,8 @@ comes from that app's registration (`apps.vendors.registry`) and is reported as 
 Moving a *single receipt* or W-9 to another vendor is that app's endpoint (`PATCH
 /api/receipts/receipts/{id}`, `PATCH /api/w9/forms/{id}`); the endpoints here act on the vendor and
 so on everything filed under it. A vendor that isn't the caller's is a 404, also inside a merge. A
-rename that clashes with another vendor is a 409 carrying that vendor's id. There is no rate limit
-rule (see `common.py`).
+rename that clashes with another vendor is a 409 carrying that vendor's id. These endpoints have no
+rate limit rule of their own (see `common.py`; only `suggest` and `lookup` have one).
 """
 
 from ninja.errors import HttpError
@@ -19,7 +19,7 @@ from ..schemas import (
     VendorsListSchema,
     VendorsMergeSchema,
     VendorsUpdateSchema,
-    VendorsVendorSchema,
+    VendorsVendorDetailSchema,
 )
 from .common import (
     DEFAULT_LIMIT,
@@ -32,6 +32,9 @@ from .common import (
 from .router import router
 
 
+# The list is served with and without the trailing slash (a client shouldn't depend on the 301
+# `APPEND_SLASH` would send); only the one with the slash is in the spec.
+@router.get('', response=VendorsListSchema, include_in_schema=False)
 @router.get('/', response=VendorsListSchema)
 def list_vendors(
     request,
@@ -47,7 +50,9 @@ def list_vendors(
     - `limit` (1-100, default 20) and `offset` page the result; `count` is the total.
 
     Each vendor carries its `usage`: what every app that uses vendors has filed under it. The
-    page costs the same number of queries whatever the number of vendors or of apps.
+    number of queries does not depend on the number of vendors: one subquery per app that gives
+    its counts with the vendors (Receipts, W-9 Tracker) and one query per app that doesn't. (The
+    list has no `deletable`; read the vendor for that.)
     """
     limit, offset = clamp_page(limit, offset)
     with mapped_errors():
@@ -66,7 +71,7 @@ def list_vendors(
 
 # Registered before the `{vendor_id}` routes: a different method and an `int` path converter, so
 # `merge` is never read as an id either way, but it reads better next to the others.
-@router.post('/merge', response=VendorsVendorSchema)
+@router.post('/merge', response=VendorsVendorDetailSchema)
 def merge_vendors(request, payload: VendorsMergeSchema):
     """Merge the vendors in `merge` into `keep`: everything the apps filed under them moves to it
     (and shows its name), the names they were known by become names `keep` is known by, they are
@@ -83,15 +88,17 @@ def merge_vendors(request, payload: VendorsMergeSchema):
     return detail(request.auth, payload.keep)
 
 
-@router.get('/{int:vendor_id}', response=VendorsVendorSchema)
+@router.get('/{int:vendor_id}', response=VendorsVendorDetailSchema)
 def get_vendor(request, vendor_id: int):
-    """One vendor with the other names it is known by and what each app has filed under it."""
+    """One vendor with the other names it is known by and what each app has filed under it, and
+    `deletable`: whether `DELETE` would be allowed (no app has any row under it, the Trash,
+    unfinished uploads and decisions included)."""
     return detail(request.auth, vendor_id)
 
 
 @router.patch(
     '/{int:vendor_id}',
-    response={200: VendorsVendorSchema, 409: VendorsConflictSchema},
+    response={200: VendorsVendorDetailSchema, 409: VendorsConflictSchema},
 )
 def update_vendor(request, vendor_id: int, payload: VendorsUpdateSchema):
     """Rename and/or vet a vendor. A `name` that another of your vendors already has (or an

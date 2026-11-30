@@ -2,6 +2,8 @@
 (W-9 Tracker's own use is tested in `apps/w9/tests/test_api_vendors.py`): list, read, rename,
 vet, delete and merge, the 404s for other users' vendors, and the query counts."""
 
+import logging
+
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -20,7 +22,7 @@ from .api_support import (  # noqa: F401 -- the fixtures are used by name
     patch,
     post,
 )
-from .support import FakeApp
+from .support import DbApp, FakeApp
 
 pytestmark = [pytest.mark.django_db, pytest.mark.unit]
 
@@ -62,6 +64,9 @@ VENDOR_FIELDS = {
 }
 
 
+DETAIL_FIELDS = VENDOR_FIELDS | {'deletable'}
+
+
 class TestList:
     def test_the_shape_and_the_order(self, client, auth, funded_user):
         create_vendor(funded_user, 'zeta', vetted=True)
@@ -74,7 +79,7 @@ class TestList:
         assert (body['count'], body['limit'], body['offset']) == (2, 20, 0)
         assert names(response) == ['Alpha', 'zeta']
         first = body['results'][0]
-        assert set(first) == VENDOR_FIELDS
+        assert set(first) == VENDOR_FIELDS  # no `deletable`: it needs a check per vendor
         assert first['vetted'] is False and first['vetted_at'] is None
         assert first['aliases'] == [{'name': 'Alpha Industries', 'source': 'extracted'}]
         assert first['usage'] == [] and first['usage_text'] == ''
@@ -162,9 +167,16 @@ class TestList:
 
         assert names(get(client, '/', auth)) == ['Mine']
 
-    def test_the_query_count_does_not_depend_on_the_number_of_vendors_or_apps(
+    def test_the_query_count_does_not_depend_on_the_number_of_vendors(
         self, client, auth, funded_user, filed, forms_app
     ):
+        """With Receipts and a second app that gives its counts with the vendors (`annotate`),
+        and a third without `annotate` whose `count` reads the database: the token's user, the
+        count, the page (every annotate is a subquery in it), the aliases, and one query for the
+        app without `annotate`, however many vendors."""
+        db_app = DbApp()
+        registry.register(db_app.use())
+
         def queries():
             with CaptureQueriesContext(connection) as captured:
                 assert get(client, '/', auth, limit=100).status_code == 200
@@ -173,14 +185,87 @@ class TestList:
         acme = create_vendor(funded_user, 'ACME')
         filed(acme)
         forms_app.rows[1] = acme.pk
+        db_app.rows[1] = acme.pk
         few = queries()
         for n in range(25):
             vendor = create_vendor(funded_user, f'Vendor {n}', aliases=(f'Alias {n}',))
             filed(vendor)
             forms_app.rows[100 + n] = vendor.pk
+            db_app.rows[100 + n] = vendor.pk
         many = queries()
 
-        assert few == many <= 5, (few, many)
+        assert few == many == 5, (few, many)  # 4, plus one for the app without `annotate`
+
+    def test_without_an_app_that_reads_the_database_it_is_four(
+        self, client, auth, funded_user, filed, forms_app
+    ):
+        filed(create_vendor(funded_user, 'ACME'))
+
+        with CaptureQueriesContext(connection) as captured:
+            assert get(client, '/', auth, limit=100).status_code == 200
+
+        assert len(captured) == 4
+
+    def test_it_is_served_with_and_without_the_trailing_slash(self, client, auth, funded_user):
+        create_vendor(funded_user, 'ACME')
+
+        with_slash = client.get('/api/vendors/', **auth)
+        without = client.get('/api/vendors', **auth)
+
+        assert with_slash.status_code == without.status_code == 200
+        assert with_slash.json() == without.json()
+
+    def test_a_raising_annotate_is_logged_and_does_not_fail_the_page(
+        self, client, auth, funded_user, filed, forms_app, caplog
+    ):
+        """The number then comes from the app's `count`, which works here."""
+        acme = create_vendor(funded_user, 'ACME')
+        filed(acme)
+        forms_app.rows[1] = acme.pk
+        forms_app.fail_on = 'annotate'
+
+        with caplog.at_level(logging.ERROR, logger='apps.vendors.registry'):
+            response = get(client, '/', auth)
+
+        assert response.status_code == 200
+        [vendor] = response.json()['results']
+        assert vendor['usage_text'] == '1 receipt and 1 form'
+        assert 'Vendor usage annotation of fake failed' in caplog.text
+
+    def test_an_app_whose_annotate_and_count_both_raise_is_left_out(
+        self, client, auth, funded_user, filed, forms_app, caplog
+    ):
+        acme = create_vendor(funded_user, 'ACME')
+        filed(acme)
+        forms_app.rows[1] = acme.pk
+        forms_app.fail_on = 'count'  # `annotate` reads `count`, so both fail
+
+        with caplog.at_level(logging.ERROR, logger='apps.vendors.registry'):
+            response = get(client, '/', auth)
+
+        assert response.status_code == 200
+        [vendor] = response.json()['results']
+        assert vendor['usage_text'] == '1 receipt'
+        assert [u['app'] for u in vendor['usage']] == ['receipts']
+        assert 'Vendor usage annotation of fake failed' in caplog.text
+        assert 'Vendor usage count of fake failed' in caplog.text
+
+    def test_a_raising_count_fallback_leaves_that_app_out(
+        self, client, auth, funded_user, filed, caplog
+    ):
+        app = FakeApp(with_annotate=False)
+        registry.register(app.use())
+        acme = create_vendor(funded_user, 'ACME')
+        filed(acme)
+        app.rows[1] = acme.pk
+        app.fail_on = 'count'
+
+        with caplog.at_level(logging.ERROR, logger='apps.vendors.registry'):
+            response = get(client, '/', auth)
+
+        assert response.status_code == 200
+        assert response.json()['results'][0]['usage_text'] == '1 receipt'
+        assert 'Vendor usage count of fake failed' in caplog.text
 
 
 class TestGet:
@@ -193,11 +278,56 @@ class TestGet:
 
         assert response.status_code == 200
         body = response.json()
-        assert set(body) == VENDOR_FIELDS
+        assert set(body) == DETAIL_FIELDS
+        assert body['deletable'] is False  # a receipt and a form are filed under it
         assert body['id'] == acme.pk and body['vetted'] is True
         assert body['aliases'] == [{'name': 'ACME Industries', 'source': 'user'}]
         assert body['usage_text'] == '1 receipt and 1 form'
         assert 'receipt_count' not in body  # app-neutral: no field of any one app
+
+    def test_an_unused_vendor_is_deletable(self, client, auth, funded_user):
+        acme = create_vendor(funded_user, 'ACME')
+
+        assert get(client, f'/{acme.pk}', auth).json()['deletable'] is True
+
+    def test_deletable_is_the_guard_not_the_displayed_usage(self, client, auth, funded_user, filed):
+        """Rows `usage` leaves out still block a delete: a receipt in the Trash is shown, but an
+        unfinished upload is not, and both make the vendor not deletable."""
+        from django.utils import timezone
+
+        trashed = create_vendor(funded_user, 'Trashed Co')
+        filed(trashed, deleted_at=timezone.now())
+        pending = create_vendor(funded_user, 'Pending Co')
+        filed(pending, uploaded=False)
+
+        for vendor in (trashed, pending):
+            body = get(client, f'/{vendor.pk}', auth).json()
+            assert body['deletable'] is False, vendor.name
+        assert get(client, f'/{pending.pk}', auth).json()['usage_text'] == ''  # not shown
+
+    def test_a_guard_that_raises_fails_closed(self, client, auth, funded_user, forms_app, caplog):
+        acme = create_vendor(funded_user, 'ACME')
+        forms_app.fail_on = 'exists'
+
+        with caplog.at_level(logging.ERROR, logger='apps.vendors.registry'):
+            response = get(client, f'/{acme.pk}', auth)
+
+        assert response.status_code == 200
+        assert response.json()['deletable'] is False
+        assert 'Vendor guard of fake failed' in caplog.text
+
+    def test_a_raising_display_hook_does_not_fail_the_read(
+        self, client, auth, funded_user, filed, forms_app
+    ):
+        acme = create_vendor(funded_user, 'ACME')
+        filed(acme)
+        forms_app.rows[1] = acme.pk
+        forms_app.fail_on = 'count'  # the display hooks fail; `exists` (the guard) works
+
+        response = get(client, f'/{acme.pk}', auth)
+
+        assert response.status_code == 200
+        assert response.json()['usage_text'] == '1 receipt'
 
     def test_another_users_vendor_is_a_404(self, client, auth, other_user):
         theirs = create_vendor(other_user, 'Theirs')
@@ -223,6 +353,17 @@ class TestUpdate:
         assert {a['name'] for a in body['aliases']} == {'ACME'}
         receipt.refresh_from_db()
         assert receipt.vendor == 'ACME Industrial'  # the app's own text followed (its hook)
+
+    def test_the_answer_has_deletable_and_survives_a_raising_annotate(
+        self, client, auth, funded_user, forms_app
+    ):
+        acme = create_vendor(funded_user, 'ACME')
+        forms_app.fail_on = 'count'
+
+        response = patch(client, f'/{acme.pk}', auth, {'vetted': True})
+
+        assert response.status_code == 200
+        assert response.json()['deletable'] is True
 
     def test_a_rename_can_leave_it_unvetted(self, client, auth, funded_user):
         acme = create_vendor(funded_user, 'ACME')
@@ -394,6 +535,18 @@ class TestMerge:
             post(client, '/merge', auth, {'keep': keep.pk, 'merge': [other.pk]})
 
         assert Vendor.objects.filter(pk=other.pk).exists()
+
+    def test_the_answer_has_deletable_and_survives_a_raising_annotate(
+        self, client, auth, funded_user, forms_app
+    ):
+        keep = create_vendor(funded_user, 'ACME')
+        other = create_vendor(funded_user, 'Other')
+        forms_app.fail_on = 'count'
+
+        response = post(client, '/merge', auth, {'keep': keep.pk, 'merge': [other.pk]})
+
+        assert response.status_code == 200
+        assert response.json()['deletable'] is True
 
     def test_an_unknown_key_is_a_422(self, client, auth, funded_user):
         keep = create_vendor(funded_user, 'ACME')

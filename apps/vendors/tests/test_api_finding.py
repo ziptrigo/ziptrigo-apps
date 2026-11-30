@@ -69,6 +69,63 @@ class TestSuggest:
         assert get(client, '/suggest', auth, q='acme').json() == []
 
 
+def limit_rule(settings, rule: str = 'VENDORS_LOOKUP_USER', limit: int = 1) -> None:
+    """Turn rate limiting on with a tiny budget for one rule."""
+    settings.RATELIMIT_ENABLE = True
+    settings.RATELIMIT_RULES = {**settings.RATELIMIT_RULES, rule: (limit, 3600)}
+
+
+class TestRateLimit:
+    def test_the_rule_exists_and_is_loose(self, settings):
+        limit, window = settings.RATELIMIT_RULES['VENDORS_LOOKUP_USER']
+        assert (limit, window) == (120, 60)
+
+    def test_suggest_spends_it_once_the_text_can_search(
+        self, client, auth, funded_user, settings, ratelimit_clock
+    ):
+        create_vendor(funded_user, 'Acme')
+        limit_rule(settings)
+        # Too short to search: `[]`, nothing spent.
+        for q in ('', 'a', ' a ', '  '):
+            assert get(client, '/suggest', auth, q=q).json() == []
+
+        assert get(client, '/suggest', auth, q='ac').status_code == 200
+        over = get(client, '/suggest', auth, q='ac')
+
+        assert over.status_code == 429 and 'Retry-After' in over.headers
+
+    def test_lookup_spends_it_once_the_name_is_not_empty(
+        self, client, auth, funded_user, settings, ratelimit_clock
+    ):
+        create_vendor(funded_user, 'Acme')
+        limit_rule(settings)
+        assert get(client, '/lookup', auth, name='   ').json()['match'] == 'none'
+
+        assert get(client, '/lookup', auth, name='Acme').status_code == 200
+        over = get(client, '/lookup', auth, name='Acme')
+
+        assert over.status_code == 429 and 'Retry-After' in over.headers
+
+    def test_both_share_one_budget_and_the_other_endpoints_have_none(
+        self, client, auth, funded_user, settings, ratelimit_clock
+    ):
+        acme = create_vendor(funded_user, 'Acme')
+        limit_rule(settings)
+        assert get(client, '/lookup', auth, name='Acme').status_code == 200
+
+        assert get(client, '/suggest', auth, q='ac').status_code == 429
+        assert get(client, '/', auth).status_code == 200
+        assert get(client, f'/{acme.pk}', auth).status_code == 200
+        assert get(client, f'/{acme.pk}/activity', auth).status_code == 200
+
+    def test_it_is_per_user(self, client, auth, other_auth, funded_user, settings, ratelimit_clock):
+        limit_rule(settings)
+        assert get(client, '/lookup', auth, name='Acme').status_code == 200
+        assert get(client, '/lookup', auth, name='Acme').status_code == 429
+
+        assert get(client, '/lookup', other_auth, name='Acme').status_code == 200
+
+
 class TestLookup:
     def test_an_exact_name_ignoring_case(self, client, auth, funded_user):
         acme = create_vendor(funded_user, 'ACME', vetted=True)
@@ -149,6 +206,16 @@ class TestActivity:
             ],
             'last_date': '2026-07-09',
         }
+
+    def test_the_no_currency_group_is_last(self, client, auth, funded_user, filed):
+        acme = create_vendor(funded_user, 'ACME', vetted=True)
+        filed(acme, amount='1.00', currency='', receipt_date=date(2026, 1, 1))
+        filed(acme, amount='2.00', currency='USD', receipt_date=date(2026, 1, 2))
+        filed(acme, amount='3.00', currency='EUR', receipt_date=date(2026, 1, 3))
+
+        body = get(client, f'/{acme.pk}/activity', auth, year=2026).json()
+
+        assert [t['currency'] for t in body['totals']] == ['EUR', 'USD', '']
 
     def test_a_vendor_without_activity_is_zeros(self, client, auth, funded_user):
         acme = create_vendor(funded_user, 'ACME')

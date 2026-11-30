@@ -19,8 +19,9 @@ BASE = 'http://localhost:8000/api'
 LIST = '/vendors/'
 
 
-def vendor(vendor_id, name, *, vetted=False, aliases=(), usage=()):
-    """A vendor as the API returns it; `usage` is `[(app, noun, count)]`."""
+def vendor(vendor_id, name, *, vetted=False, aliases=(), usage=(), deletable=None):
+    """A vendor as the API returns it; `usage` is `[(app, noun, count)]`. `deletable` is the
+    server's guard, which can be false with no usage shown (a W-9 in the Trash, a decision)."""
     items = [{'app': app, 'noun': noun, 'count': count} for app, noun, count in usage]
     text = ' and '.join(f'{count} {noun}' for _app, noun, count in usage)
     return {
@@ -32,6 +33,7 @@ def vendor(vendor_id, name, *, vetted=False, aliases=(), usage=()):
         'usage': items,
         'usage_text': text,
         'created_at': '2026-10-01T10:00:00Z',
+        'deletable': not usage if deletable is None else deletable,
     }
 
 
@@ -40,6 +42,7 @@ ACME = vendor(
 )
 NORTH = vendor(13, 'Northwind', usage=[('receipts', 'receipts', 2), ('w9', 'W-9 records', 1)])
 IDLE = vendor(14, 'Idle Co')
+DECIDED = vendor(15, 'Decided Co', deletable=False)  # only a 1099 decision, nothing shown
 
 
 def page(*results, count=None, offset=0):
@@ -432,6 +435,18 @@ class TestDelete:
         out = flat(result)
         assert 'Northwind still has 2 receipts and 1 W-9 records' in out
         assert 'vendors merge local <keep> 13' in out
+
+    def test_a_vendor_the_guard_blocks_is_refused_before_asking_even_with_no_usage_shown(self, api):
+        api.on('get', '/vendors/15', DECIDED)
+
+        result = invoke('delete', 'local', '15')  # no --yes and no input: it must not ask
+
+        assert result.exit_code == 1 and not api.writes()
+        out = flat(result)
+        assert 'Decided Co is still used by an app' in out
+        assert 'a W-9 in the Trash or a 1099 decision' in out
+        assert 'Delete the vendor' not in out
+        assert 'vendors merge local <keep> 15' in out
 
     def test_the_servers_refusal_is_shown_too(self, api):
         api.on('get', '/vendors/14', IDLE)

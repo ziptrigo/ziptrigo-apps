@@ -781,6 +781,13 @@ RATELIMIT_RULES: dict[str, tuple[int, int]] = {
     # wedding upload by a few guests in an hour is under 1,000 calls; 3,000 leaves room for
     # retries, resumes and several guests at once while still bounding one link.
     'FT_REQUEST_UPLOAD_TRANSFER': (3000, 60 * 60),
+    # -- vendors (issue #360 phase 5e): the shared vendors API, `/api/vendors/` --
+    # `GET /lookup` and `GET /suggest`, per user, charged once the typed name is valid (a `q` too
+    # short to search answers `[]` and spends nothing). `lookup` runs a similarity pass over all of
+    # the caller's vetted names, so a script looping on it is bounded; a person or a client typing
+    # into a vendor field stays far below it. The other vendor endpoints have no rule: each is one
+    # indexed read or write of the caller's own list.
+    'VENDORS_LOOKUP_USER': (120, 60),
     # -- feedback (issue #82) --
     # Logged-in only, so keyed per user. Every submission emails every superuser, so without a cap
     # one account could flood the admins' inboxes; a real user sends a message or two, ever.

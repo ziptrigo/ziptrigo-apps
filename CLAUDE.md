@@ -1941,6 +1941,9 @@ reader every per-IP rule uses, moved here from `file_transfer` for this issue) n
   queued**, peeked first), and the per-IP `W9_REQUEST_VIEW_IP` (120/min, before the lookup, on the vendor's page and both its
   endpoints) and `W9_REQUEST_UPLOAD_IP` (20/hour, on starting an upload, after the lookup and the file checks); see "W-9 Tracker" >
   "Requesting a W-9 from a vendor".
+  The shared vendors API (phase 5e) has one rule, `VENDORS_LOOKUP_USER` (120/min per user), for `GET /api/vendors/lookup` and
+  `GET /api/vendors/suggest`, charged once the text is valid (a `q` too short to search, or a `name` empty once cleaned, spends
+  nothing); the other vendor endpoints have none (see "Vendors" > "API and CLI").
 - **The per-email-address-per-day cap** on email verification (`EMAIL_VERIFICATION_START_EMAIL`) is
   enforced once, centrally, inside `apps.core.services.email_verification.start` itself (raising
   `EmailVerificationRateLimited`) rather than by each caller, within a caller-supplied
@@ -2113,7 +2116,8 @@ the same. A part's URL is made by `services.part_download` (which returns the pa
 doesn't have is `ExportPartMissingError`, mapped to 404 in `mapped_errors`, the frozen 402 coming first)
 before `RECEIPTS_EXPORT_DOWNLOAD_USER` is charged, and the export is looked up first. `GET|POST /categories`, `POST /categories/reorder` (`{ids}`),
 `PATCH|DELETE /categories/{id}`, the **vendor endpoints** (issue #123, `api/vendors.py`; **superseded by the shared
-`/api/vendors/` (issue #360 phase 5e, see "Vendors" > "API and CLI"), kept working unchanged and to be removed in a later
+`/api/vendors/` (issue #360 phase 5e, see "Vendors" > "API and CLI"): the five operations are marked `deprecated` in the
+OpenAPI document, each with a pointer to its `/api/vendors/` twin, kept working unchanged and to be removed in a later
 major version of the API**; the same
 `services.vendors` the Vendors page calls, with no new rate-limit rule, like categories):
 `GET /vendors` (`status=all|to_vet|vetted`, `q` over names and alias names, `limit`/`offset`,
@@ -3968,49 +3972,71 @@ moved the Vendors page out of Receipts into `/vendors/` and added the vendor pag
   - **Copy is app-neutral**: the shared templates talk about "everything filed under" a vendor and the nouns the registered apps
     give (`in_use_nouns`, "3 receipts and 1 form"), never about receipts alone. Design checklist (section 16): the list is a
     `shadow-sm` card, the empty list the shared `empty_state.html`, the tab counts the shared `{% pill %}`.
-- **API and CLI** (phase 5e; `api/`, `schemas/`, `admin/vendors.py`; no migration; OpenAPI 2.24.0, additive). `/api/vendors/` is
+- **API and CLI** (phase 5e; `api/`, `schemas/`, `admin/vendors.py`; no migration; OpenAPI 2.24.0, 2.25.0 for the review's changes). `/api/vendors/` is
   JWT-only like the products' (router-level `auth=JWTAuth()` in `api/router.py`, tag `Vendors` in `TAGS`; endpoint modules
   `vendors.py` and `finding.py` share that one `Router`; helpers and the status codes in `api/common.py`) and calls the same
   `apps.vendors.services` the Vendors pages do, adding no rule of its own. It supersedes `/api/receipts/vendors`, which stays
-  unchanged (its module docstring and the "API" paragraph say it is to be removed in a later major version). **App-neutral**: a vendor
+  unchanged but **deprecated** in the spec (`deprecated=True` and a pointer to the matching `/api/vendors/` operation on each of
+  its five operations; to be removed in a later major version). **App-neutral**: a vendor
   carries no receipt field; what the apps filed under it comes from the registry (`usage_of`: each app's `annotate` count, **no
-  query per app or vendor**, the display number that excludes an unfinished upload and counts the Trash) as `usage:
-  [{app, noun, count}]` (only the apps that use it) and `usage_text` (`3 receipts and 1 W-9 record`). Every schema class is
+  query per vendor**) as `usage: [{app, noun, count}]` (only the apps that use it) and `usage_text` (`3 receipts and 1 W-9
+  record`). **The usage is a display number, per app, and is not the delete guard**: each app counts what it shows its users
+  (Receipts' number **includes** its Trash and leaves out an unfinished upload; W-9 Tracker's **leaves out** trashed W-9s, and
+  neither counts a 1099 decision or an open W-9 request), while the guard (`count` / `exists`) counts every row whatever its
+  state. That is what `deletable` reports. **A display hook that raises degrades** (`registry.annotate_usage` and `usage_of`:
+  logged with `logger.exception`, that app left out of `usage` and `usage_text`, the page or the API answer stays up; an
+  `annotate` that raises while the query is built falls back to the app's `count`; a failure of the SQL itself when the query
+  runs can't be isolated per app), on the Vendors pages as well as in the API. The **guards fail closed**: `registry.is_deletable`
+  treats a hook that raises as "in use" (logged). Every schema class is
   `Vendors...` (the spec keys a component by class name; `Vendor...` are Receipts'); every body is `extra='forbid'`. Mounted at
   `/api/vendors/`, so the list is `GET /api/vendors/` (a trailing slash) and a vendor `/api/vendors/{id}`. Endpoints: `GET /`
   (`status` = `all|to_vet|vetted`, an unknown one a 400, `q` over names and alias names, `limit` 1-100 default 20 / `offset`,
-  `{count, limit, offset, results}` by name: **4 queries for a page of any size** (the token's user, the count, the vendors with
-  every app's usage, the aliases), pinned in the tests), `GET /{id}`
-  (`{id, name, vetted, vetted_at, aliases: [{name, source}], usage, usage_text, created_at}`; `aliases` are the other names,
-  oldest first, `source` `extracted|user|merge|w9`), `PATCH /{id}` (`name` and/or `vetted`, an explicit `null` is unchanged: a
+  `{count, limit, offset, results}` by name: **4 queries for a page of any number of vendors** (the token's user, the count, the
+  vendors with the usage of every app that has `annotate`, the aliases) **plus one per app without `annotate` whose `count`
+  reads the database**, pinned in the tests with a third app of each kind; the list's vendors have no `deletable`, which would be
+  a check per vendor), `GET /{id}`
+  (`{id, name, vetted, vetted_at, aliases: [{name, source}], usage, usage_text, created_at, deletable}`; `aliases` are the other
+  names, oldest first, `source` the `VendorAliasSource` values as an enum in the spec (`extracted|user|merge|w9`, generated from
+  the model's choices, a test checks it); **`deletable`** (`VendorsVendorDetailSchema`, also what `PATCH` and `POST /merge`
+  return) is the registry's guard, `registry.is_deletable`: false while any app has any row under the vendor, the Trash,
+  an unfinished upload, a 1099 decision and an open request included, and false when a guard hook raised), `PATCH /{id}` (`name` and/or `vetted`, an explicit `null` is unchanged: a
   rename vets unless the same body says `"vetted": false`; a name another vendor has, or an equivalent key, is a **409**
   `{detail, conflicting_vendor_id, conflicting_vendor_name}` with nothing changed), `DELETE /{id}` (204, or a 400 `X still has
   receipts and W-9 records. Merge it into another vendor...` built from the registry's nouns: a vendor with only a 1099 decision is
-  refused too), `POST /merge` (`{keep, merge}`, at most `MAX_MERGE_IDS` 100 ids besides `keep`, a longer list a 422; a foreign or
+  refused too, which is why a client reads `deletable`), `POST /merge` (`{keep, merge}`, at most `MAX_MERGE_IDS` 100 ids besides `keep`, a longer list a 422; a foreign or
   unknown id, `keep` included, is a 404 before anything is merged; a repeated id and `keep` itself are ignored; nothing to merge is a
   400; every app's rows move through the registry), `GET /suggest?q=` (the vendor field's list as `[{id, name, vetted}]`: vetted
   first, then the most used across the apps, then by name, at most 10; `q` under 2 characters, after cleaning, answers `[]`),
   `GET /lookup?name=` (`lookup_vendor`'s read-only decision as `{vendor: {id, name, vetted} | null, match}`: `exact` = a vendor
   with that name ignoring case, `alias` = the same normalized key (case, punctuation, `LLC`/`Inc` endings, or a name it is known
   by), `near` = a close spelling of a vetted vendor's name, `none`; it creates and changes nothing) and `GET /{id}/activity?year=`
-  (`registry.activity_of` for one vendor: `{vendor_id, year, count, totals: [{currency, amount}], last_date}` with the amounts as
-  two-decimal strings **per currency, never added**, zeros for none; `year` defaults to the user's current one and must be 2000
-  to next year, else a 400). **Statuses**: 400 a service `ValidationError`, 404 a vendor in the path that isn't the caller's
-  (never 403), also one that vanished while the request ran, 409 the rename clash, 422 ninja's own, 429 the site handler. **There
-  is no rate-limit rule** (like the Vendors pages and Receipts' vendor endpoints: one indexed read or one write of the caller's own
-  list), and no endpoint here writes anything but the vendor list itself; filing something under a vendor stays each app's endpoint
+  (`registry.activity_of` for one vendor, what the apps that report it did with it that year (Receipts: its processed
+  receipts by receipt date): `{vendor_id, year, count, totals: [{currency, amount}], last_date}` with the amounts as
+  two-decimal strings **per currency, never added**, in name order with the no-currency group (`""`) last, zeros for none; `year` defaults to the user's current one and must be 2000
+  to next year, else a 400). **The list is served at `/api/vendors` and `/api/vendors/`** (the router is mounted without the
+  slash and the list handler has two routes, only the one with the slash in the spec), so no client depends on `APPEND_SLASH`'s
+  301. **Statuses**: 400 a service `ValidationError`, 404 a vendor in the path that isn't the caller's
+  (never 403), also one that vanished while the request ran, 409 the rename clash, 422 ninja's own, 429 the site handler.
+  **Rate limit: only `VENDORS_LOOKUP_USER`** (120/min per user, shared by `GET /lookup` and `GET /suggest`, charged after the text
+  is valid: a `q` under 2 characters answers `[]` and a `name` empty once cleaned answers `none`, neither spending anything;
+  `lookup` runs a similarity pass over all of the caller's vetted names); the other endpoints are one indexed read or one write of
+  the caller's own list (like the Vendors pages and Receipts' vendor endpoints), so they have none. No endpoint here writes anything but the vendor list itself; filing something under a vendor stays each app's endpoint
   (`PATCH /api/receipts/receipts/{id}`, `PATCH /api/w9/forms/{id}`, which match, create and vet by their own rules). The CLI
   (`admin/vendors.py`, `inv vendors ...`; `VENDORS_PASSWORD`, token `~/.vendors_token.<env>`, any valid JWT of the user works for
   every API): `login`, `list` (`--to-vet`, `--vetted`, `--q`, `--limit`, `--offset`), `get`, `rename` (a 409 names the other vendor and
   prints the `merge` command that combines them and the `rename` that gives the merged vendor the new spelling), `vet` (several; a
   failure doesn't stop the rest, exit 1), `merge` (shows `Keep:` and `Merge away:` with their usage and asks before anything is
-  written; a wrong id fails before the question), `delete` (refuses a vendor with usage **before asking**, pointing at `merge`;
-  asks otherwise) and `lookup`. A vendor is an id or a name: a number is the id, a name is looked up strictly (`GET /?q=` paged by
+  written; a wrong id fails before the question), `delete` (reads `deletable` from `GET /{id}` and refuses a vendor the guard blocks **before asking**, pointing at `merge`: it
+  names the usage text when there is one, else says "it is still used by an app (for example a W-9 in the Trash or a 1099
+  decision)"; asks otherwise) and `lookup`. A vendor is an id or a name: **an argument of only digits is always the id** (said in every command's help, as in the
+  receipts and W-9 CLIs), a name is looked up strictly (`GET /?q=` paged by
   `count` until two match or the end; the name or one of the other names, ignoring case; unknown or ambiguous exits 1 before
   anything is written); all user text is printed escaped. `admin/w9.py`'s vendor lookup (`_vendor_id`) now uses `/api/vendors/` with
   the same rule (and its own token), and `admin/receipts.py`'s `vendors`, `vendor-rename`, `vendor-vet` and `vendor-merge` still work
   on `/api/receipts/vendors` and say in their help that `inv vendors` is the shared command. Tests:
-  `apps/vendors/tests/test_api_vendors.py`, `test_api_finding.py` and `test_api_wiring.py` (Receipts and a fake app registered),
+  `apps/vendors/tests/test_api_vendors.py`, `test_api_finding.py` and `test_api_wiring.py` (Receipts and fake apps registered, one
+  without `annotate` that reads the database; raising display hooks and guards, `deletable`, the rate limit, both list paths, the
+  deprecations),
   `apps/w9/tests/test_api_vendors.py` (Receipts **and** W-9 Tracker: both usages, delete refused with both nouns and a lone
   decision, a merge moving both apps' rows and decisions, the query count), `admin/tests/test_vendors.py` (HTTP mocked); AI cases
   VEND-19 and VEND-20.

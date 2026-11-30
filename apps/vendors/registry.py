@@ -252,17 +252,39 @@ def is_in_use(user_id: UUID, vendor_id: int) -> bool:
     return any(use.has_rows(user_id, vendor_id) for use in uses())
 
 
+def is_deletable(user_id: UUID, vendor_id: int) -> bool:
+    """Whether the guard lets the vendor be deleted: no app has a row under it, whatever the row's
+    state. **Fails closed**: a guard hook that raises is logged and counts as "in use", so the
+    answer is never a promise the delete then breaks. For *telling* a client (the API's
+    `deletable`); the delete itself goes through `in_use`."""
+    for use in uses():
+        try:
+            if use.has_rows(user_id, vendor_id):
+                return False
+        except Exception:
+            logger.exception('Vendor guard of %s failed', use.label)
+            return False
+    return True
+
+
 # -- What the vendor pages ask of the apps ---------------------------------------------------------
 
 
 def annotate_usage(queryset: QuerySet) -> QuerySet:
     """Annotate vendors with every app's count (`annotate`) and `usage_total`, their sum: what the
     vendor field's suggestions are ordered by after "vetted first". Without any app's `annotate`
-    the queryset is returned as it is (and has no `usage_total`)."""
+    the queryset is returned as it is (and has no `usage_total`). An `annotate` that raises while
+    the queryset is built is logged and that app has no annotation (`usage_of` then asks its
+    `count`); one whose SQL fails when the query runs can't be isolated here."""
     fields = []
     for use in uses():
         if use.annotate is not None:
-            queryset = use.annotate(queryset)
+            try:
+                queryset = use.annotate(queryset)
+            except Exception:
+                # A display number: the page stays up without this app's (see `usage_of`).
+                logger.exception('Vendor usage annotation of %s failed', use.label)
+                continue
             fields.append(F(use.count_field))
     if fields:
         queryset = queryset.annotate(usage_total=reduce(operator.add, fields))
@@ -286,7 +308,9 @@ def usage_of(user_id: UUID, vendors: Sequence[Vendor]) -> dict[int, list[tuple[V
     """Like `usage_by_vendor` for these `vendors`, but reading the number each app's `annotate`
     already put on them (`<label>_count`, see `annotate_usage`) instead of counting again: one
     source of truth, no extra query. An app without `annotate`, or a vendor loaded without it, is
-    counted with `count` (one call per app for all such vendors)."""
+    counted with `count` (one call per app for all such vendors: one query for an app that reads
+    the database). These are **display** numbers, so a `count` that raises is logged and that app
+    is left out of the answer; the guards (`in_use`, `is_deletable`) are not softened like this."""
     found: dict[int, list[tuple[VendorUse, int]]] = {}
     for use in uses():
         missing: list[int] = []
@@ -297,7 +321,12 @@ def usage_of(user_id: UUID, vendors: Sequence[Vendor]) -> dict[int, list[tuple[V
             elif rows:
                 found.setdefault(vendor.pk, []).append((use, rows))
         if missing:
-            for vendor_id, rows in use.count(user_id, missing).items():
+            try:
+                counted = use.count(user_id, missing)
+            except Exception:
+                logger.exception('Vendor usage count of %s failed', use.label)
+                continue
+            for vendor_id, rows in counted.items():
                 if rows:
                     found.setdefault(vendor_id, []).append((use, rows))
     return found

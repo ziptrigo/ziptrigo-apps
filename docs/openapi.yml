@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: ZipTrigo API
-  version: 2.24.0
+  version: 2.25.0
   description: API for every ZipTrigo app. Authenticate with a JWT from `/api/auth/login`.
 paths:
   /api/account:
@@ -2554,9 +2554,15 @@ paths:
         - `limit` (1-100, default 20) and `offset` page the result; `count` is the total.
 
 
-        `receipt_count` is the vendor''s live receipts and `trashed_count` the ones in the Trash.'
+        `receipt_count` is the vendor''s live receipts and `trashed_count` the ones in the Trash.
+
+
+        **Deprecated:** use `GET /api/vendors/`, which also reports what other apps have filed under
+
+        each vendor.'
       tags:
       - Receipts
+      deprecated: true
       security:
       - JWTAuth: []
   /api/receipts/vendors/merge:
@@ -2577,9 +2583,13 @@ paths:
 
         vetted. Returns `keep`. A 404 if any of the ids isn''t yours; a 400 if there is nothing to
 
-        merge (no id besides `keep`).'
+        merge (no id besides `keep`).
+
+
+        **Deprecated:** use `POST /api/vendors/merge`.'
       tags:
       - Receipts
+      deprecated: true
       requestBody:
         content:
           application/json:
@@ -2606,8 +2616,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/VendorSchema'
+      description: 'One vendor with its receipt counts.
+
+
+        **Deprecated:** use `GET /api/vendors/{id}`, which also reports what other apps have filed
+
+        under the vendor.'
       tags:
       - Receipts
+      deprecated: true
       security:
       - JWTAuth: []
     patch:
@@ -2637,9 +2654,13 @@ paths:
 
         equivalent one: case, punctuation and `LLC`/`Inc.`-style endings don''t count) is a 409 with
 
-        `conflicting_vendor_id`, and nothing is changed: merge the two with `POST /vendors/merge`.'
+        `conflicting_vendor_id`, and nothing is changed: merge the two with `POST /vendors/merge`.
+
+
+        **Deprecated:** use `PATCH /api/vendors/{id}`.'
       tags:
       - Receipts
+      deprecated: true
       requestBody:
         content:
           application/json:
@@ -2663,9 +2684,13 @@ paths:
           description: No Content
       description: 'Delete a vendor that has no receipts, live or in the Trash (a 400 otherwise: merge it into
 
-        another vendor instead).'
+        another vendor instead).
+
+
+        **Deprecated:** use `DELETE /api/vendors/{id}`, which checks every app''s rows.'
       tags:
       - Receipts
+      deprecated: true
       security:
       - JWTAuth: []
   /api/s/links:
@@ -8666,11 +8691,13 @@ paths:
                 $ref: '#/components/schemas/VendorsActivitySchema'
       description: 'What the apps that report it did with a vendor in a calendar `year` (default: this year
 
-        where you are): how many items (receipts processed that year), their totals **per currency**
+        where you are): how many items they report (Receipts: its processed receipts, by receipt date),
 
-        (never added together; `currency` is `""` for none) and the latest date. All zeros for a
+        their totals **per currency** (never added together; items with no currency are the last entry,
 
-        vendor with no activity; a `year` before 2000 or after next year is a 400.'
+        with `currency` `""`) and the latest date. All zeros for a vendor with no activity; a `year`
+
+        before 2000 or after next year is a 400.'
       tags:
       - Vendors
       security:
@@ -8727,7 +8754,11 @@ paths:
 
         Each vendor carries its `usage`: what every app that uses vendors has filed under it. The
 
-        page costs the same number of queries whatever the number of vendors or of apps.'
+        number of queries does not depend on the number of vendors: one subquery per app that gives
+
+        its counts with the vendors (Receipts, W-9 Tracker) and one query per app that doesn''t. (The
+
+        list has no `deletable`; read the vendor for that.)'
       tags:
       - Vendors
       security:
@@ -8743,7 +8774,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/VendorsVendorSchema'
+                $ref: '#/components/schemas/VendorsVendorDetailSchema'
       description: 'Merge the vendors in `merge` into `keep`: everything the apps filed under them moves to it
 
         (and shows its name), the names they were known by become names `keep` is known by, they are
@@ -8778,8 +8809,12 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/VendorsVendorSchema'
-      description: One vendor with the other names it is known by and what each app has filed under it.
+                $ref: '#/components/schemas/VendorsVendorDetailSchema'
+      description: 'One vendor with the other names it is known by and what each app has filed under it, and
+
+        `deletable`: whether `DELETE` would be allowed (no app has any row under it, the Trash,
+
+        unfinished uploads and decisions included).'
       tags:
       - Vendors
       security:
@@ -8800,7 +8835,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/VendorsVendorSchema'
+                $ref: '#/components/schemas/VendorsVendorDetailSchema'
         '409':
           description: Conflict
           content:
@@ -18972,9 +19007,15 @@ components:
       title: VendorsLookupSchema
       type: object
     VendorsActivitySchema:
-      description: 'What the apps did with a vendor in a calendar year (receipts processed, and so on, added up
+      description: 'What the apps did with a vendor in a calendar year, added up over the apps that report it
 
-        over the apps that report it). All zeros and an empty `totals` for a vendor with no activity.'
+        (Receipts: its processed receipts, by receipt date). `count` is the number of such items,
+
+        `totals` their amounts per currency (never added together; an item with no currency is the
+
+        last entry, with `currency` `""`) and `last_date` the latest date. All zeros and an empty
+
+        `totals` for a vendor with no activity.'
       properties:
         vendor_id:
           title: Vendor Id
@@ -19031,6 +19072,11 @@ components:
           title: Name
           type: string
         source:
+          enum:
+          - extracted
+          - user
+          - merge
+          - w9
           title: Source
           type: string
       required:
@@ -19066,9 +19112,13 @@ components:
 
         what its rows are called (plural: `receipts`, `W-9 records`) and `count` how many: the number
 
-        the app shows the user, which can be lower than what blocks deleting the vendor (an unfinished
+        the app shows its users, which can be lower than what blocks deleting the vendor. Each app
 
-        upload does not show, a receipt in the Trash does).'
+        counts in its own way: Receipts'' number includes the receipts in its Trash and leaves out an
+
+        unfinished upload; W-9 Tracker''s leaves out W-9s in its Trash. What blocks a delete counts
+
+        every row, whatever its state (see `deletable` on `GET /{id}`).'
       properties:
         app:
           title: App
@@ -19143,6 +19193,69 @@ components:
       - usage_text
       - created_at
       title: VendorsVendorSchema
+      type: object
+    VendorsVendorDetailSchema:
+      description: 'One vendor, as `GET /{id}`, `PATCH /{id}` and `POST /merge` return it: the list''s shape plus
+
+        `deletable`.
+
+
+        `deletable` says whether `DELETE /{id}` would be allowed right now: no app has any row under the
+
+        vendor, **whatever its state** (a receipt or W-9 in the Trash, an unfinished upload, a 1099
+
+        decision, an open W-9 request all count, which `usage` may leave out). It is `false` when an
+
+        app''s check could not be made (it fails closed). Only the detail has it: the list would need a
+
+        check per vendor.'
+      properties:
+        id:
+          title: Id
+          type: integer
+        name:
+          title: Name
+          type: string
+        vetted:
+          title: Vetted
+          type: boolean
+        vetted_at:
+          anyOf:
+          - format: date-time
+            type: string
+          - type: 'null'
+          title: Vetted At
+        aliases:
+          items:
+            $ref: '#/components/schemas/VendorsAliasSchema'
+          title: Aliases
+          type: array
+        usage:
+          items:
+            $ref: '#/components/schemas/VendorsUsageSchema'
+          title: Usage
+          type: array
+        usage_text:
+          title: Usage Text
+          type: string
+        created_at:
+          format: date-time
+          title: Created At
+          type: string
+        deletable:
+          title: Deletable
+          type: boolean
+      required:
+      - id
+      - name
+      - vetted
+      - vetted_at
+      - aliases
+      - usage
+      - usage_text
+      - created_at
+      - deletable
+      title: VendorsVendorDetailSchema
       type: object
     VendorsMergeSchema:
       additionalProperties: false

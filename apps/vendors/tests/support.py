@@ -58,6 +58,7 @@ class FakeApp:
             raise RuntimeError(f'{hook} failed')
 
     def count(self, user_id: UUID, vendor_ids: Sequence[int]) -> dict[int, int]:
+        self._maybe_fail('count')
         found: dict[int, int] = {}
         for vendor_id in self.rows.values():
             if vendor_id in vendor_ids:
@@ -66,9 +67,11 @@ class FakeApp:
 
     def exists(self, user_id: UUID, vendor_id: int) -> bool:
         self.exists_calls += 1
+        self._maybe_fail('exists')
         return vendor_id in self.rows.values()
 
     def annotate(self, queryset: QuerySet) -> QuerySet:
+        self._maybe_fail('annotate')
         counts = self.count(UUID(int=0), list(set(self.rows.values())))
         whens = [When(pk=vendor_id, then=Value(n)) for vendor_id, n in counts.items()]
         expression = Case(*whens, default=Value(0), output_field=IntegerField())
@@ -90,6 +93,19 @@ class FakeApp:
     def merged(self, keep: Vendor, moved: list[Any]) -> None:
         self.calls.append(('merged', keep.pk, sorted(moved)))
         self._maybe_fail('merged')
+
+
+@dataclass
+class DbApp(FakeApp):
+    """An app with no `annotate` whose `count` reads the database (one query per call), like an
+    app that counts its own table: it costs one query per page, whatever the number of vendors."""
+
+    label: str = 'dbapp'
+    with_annotate: bool = False
+
+    def count(self, user_id: UUID, vendor_ids: Sequence[int]) -> dict[int, int]:
+        list(Vendor.objects.filter(pk__in=list(vendor_ids)).values_list('pk', flat=True))
+        return super().count(user_id, vendor_ids)
 
 
 def fake_product(monkeypatch, label: str = 'fake', name: str = 'Forms', icon: str = 'fas fa-file'):
