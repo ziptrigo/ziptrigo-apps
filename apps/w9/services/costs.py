@@ -32,9 +32,15 @@ def cost_section(user: User) -> CostSection:
             'The W-9 files you upload, W-9s in the Trash included.',
             unit='per day',
         ),
+        charge(
+            'Download all W-9s as zip',
+            config.export_price_per_file,
+            'per W-9',
+            f'You confirm the cost first. Kept for {config.export_retention_days} days.',
+        ),
         free(
             'Fill in the details, track what accounting has, send W-9s to accounting by a link, '
-            '1099 decisions and vendors'
+            '1099 decisions, vendors and exporting your W-9s to a CSV'
         ),
     ]
 

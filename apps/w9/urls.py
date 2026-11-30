@@ -45,6 +45,19 @@ urlpatterns = [
     path('requests/<uuid:request_id>/edit/', views.request_edit, name='request-edit'),
     path('requests/<uuid:request_id>/resend/', views.request_resend, name='request-resend'),
     path('requests/<uuid:request_id>/revoke/', views.request_revoke, name='request-revoke'),
+    # Exports (issue #360, phase 5c): the free CSV, the "Download files" dialog (GET) and its
+    # confirmation (POST), the list, one export, its status panel, and the actions on it.
+    path('export.csv', views.export_csv, name='export-csv'),
+    path('exports/', views.exports_page, name='exports'),
+    path('exports/new/', views.export_new, name='export-new'),
+    path('exports/<uuid:export_id>/', views.export_detail, name='export-detail'),
+    path('exports/<uuid:export_id>/panel/', views.export_panel, name='export-panel'),
+    path(
+        'exports/<uuid:export_id>/parts/<int:number>/download/',
+        views.export_part_download,
+        name='export-part-download',
+    ),
+    path('exports/<uuid:export_id>/delete/', views.export_delete, name='export-delete'),
     # One W-9: the page (GET) and its form (POST), then the actions on it.
     path('<uuid:form_id>/', views.detail, name='detail'),
     path('<uuid:form_id>/download/', views.download, name='download'),

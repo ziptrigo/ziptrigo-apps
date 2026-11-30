@@ -13,6 +13,9 @@ scheduler is at-least-once, so every job is idempotent, and each does its per-ro
 - `poll_inbound` (every minute) and `purge_inbound_messages` (daily: old `done` bookkeeping and old `failed`
   parked emails): the email intake (`services.inbound`),
   both doing nothing while W-9 storage isn't set up.
+- `purge_exports` (daily) and `retry_exports` (every 5 minutes): the zip files of "Download files"
+  (`services.exports`); while W-9 storage isn't set up the first only marks expired exports and the
+  second fails and refunds the builds still running.
 - `retry_due` (every 5 minutes): queue W-9s waiting for a retry, recover W-9s stuck in `processing`
   and queue ones that were never picked up (see `services.processing`).
 """
@@ -35,7 +38,7 @@ from .models import (
     W9Status,
     ZipStatus,
 )
-from .services import ai, inbound, lifecycle, share_zip, vendor_requests
+from .services import ai, exports, inbound, lifecycle, share_zip, vendor_requests
 from .services.metering import meter_account, queue_waiting, resume
 from .services.processing import (
     REQUEUE_AFTER,
@@ -253,3 +256,27 @@ def purge_inbound_messages() -> None:
             error = error or exc
     if error is not None:
         raise error
+
+
+def purge_exports() -> None:
+    """Daily: expire exports past `expires_at` (their zip files are deleted) and finish deleting
+    ended ones whose files are still there (issue #360, phase 5c). See
+    `services.exports.expire_exports`. Without W-9 storage it only marks the expired ones, so they
+    stop offering downloads; their files are deleted once storage is back."""
+    if not is_configured():
+        exports.expire_without_storage()
+        return
+    expired = exports.expire_exports()
+    if expired:
+        logger.info('Expired %d W-9 export(s).', expired)
+
+
+def retry_exports() -> None:
+    """Every 5 minutes: resume the export builds nobody is working on (a dead worker, a part whose
+    backoff has passed, a task that was never queued). See `services.exports.resume_stalled`.
+    Without W-9 storage nothing can be built, so the builds still running are failed and refunded
+    (`services.exports.fail_without_storage`)."""
+    if not is_configured():
+        exports.fail_without_storage()
+        return
+    exports.resume_stalled()

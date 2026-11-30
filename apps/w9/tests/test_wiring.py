@@ -308,11 +308,12 @@ class TestCosts:
             'Read a W-9 with AI',
             'Read a W-9 again',
             'Store W-9s',
+            'Download all W-9s as zip',
             'Fill in the details, track what accounting has, send W-9s to accounting by a link, '
-            '1099 decisions and vendors',
+            '1099 decisions, vendors and exporting your W-9s to a CSV',
         ]
-        assert [line.storage for line in section.lines] == [False, False, True, False]
-        assert [line.free for line in section.lines] == [False, False, False, True]
+        assert [line.storage for line in section.lines] == [False, False, True, False, False]
+        assert [line.free for line in section.lines] == [False, False, False, False, True]
         assert section.footnote
 
     def test_the_notes_say_which_emailed_w9s_are_read_and_which_are_asked_for(

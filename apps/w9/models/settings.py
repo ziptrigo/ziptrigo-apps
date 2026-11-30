@@ -1,7 +1,7 @@
 from typing import ClassVar, cast
 
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
-from django.core.validators import MinValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
 from apps.core.models.singleton import load_singleton
@@ -183,6 +183,40 @@ class W9Settings(models.Model):
             validators=[MinValueValidator(1)],
             help_text='Days the link that asks a vendor for a W-9 keeps working. Changing it '
             'affects requests made from now on.',
+        ),
+    )
+
+    export_price_per_file = cast(
+        int,
+        models.PositiveIntegerField(
+            default=3,
+            db_default=3,
+            verbose_name='Export per W-9',
+            help_text='Credits charged per W-9 file when a user downloads their W-9s as zip '
+            'files (account page > W-9 Tracker > Download files), charged when they confirm. '
+            '0 makes it free. The CSV export is always free.',
+        ),
+    )
+    export_retention_days = cast(
+        int,
+        models.PositiveIntegerField(
+            default=30,
+            db_default=30,
+            validators=[MinValueValidator(1)],
+            help_text='Days the zip files of an export stay available to download before they '
+            'are deleted.',
+        ),
+    )
+    export_part_bytes = cast(
+        int,
+        models.PositiveBigIntegerField(
+            default=100 * _MB,
+            db_default=100 * _MB,
+            validators=[MinValueValidator(10 * _MB), MaxValueValidator(1024 * _MB)],
+            verbose_name='Export part size (bytes)',
+            help_text='About how big each zip file of an export gets. A W-9 file is never split: '
+            'a zip is closed when the next file would take it over this size. At most 1 GB: a '
+            'part is built within one 15-minute lease.',
         ),
     )
 

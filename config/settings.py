@@ -702,6 +702,18 @@ RATELIMIT_RULES: dict[str, tuple[int, int]] = {
     # can't lock genuine reporters out.
     'W9_REQUEST_REPORT_IP': (5, 60 * 60),
     'W9_REQUEST_REPORT_CODE': (20, 60 * 60),
+    # Exports (issue #360, phase 5c), the twin of To-do's `TODO_EXPORT_*`, per user. "Download
+    # files" charges credits and builds zip files of everything, so a handful an hour is plenty (a
+    # refused or failed request spends none: it is charged only once the form is valid, right
+    # before the export is created); opening the dialog reads every W-9 in the range to quote it,
+    # so it is bounded too, loosely (the confirm peeks it before reading and spends a hit when it
+    # refuses after reading); downloading a part is a redirect to a presigned URL, cheap but a
+    # fresh URL per click; the free CSV walks every W-9 in the range, so ten a minute is plenty
+    # for a human.
+    'W9_EXPORT_FILES_USER': (5, 60 * 60),
+    'W9_EXPORT_DIALOG_USER': (30, 60),
+    'W9_EXPORT_DOWNLOAD_USER': (60, 60),
+    'W9_EXPORT_CSV_USER': (10, 60),
     # -- file_transfer: anonymous sending (issue #55 phase 2) --
     'FT_ANON_UPLOAD_IP': (90, 60),
     'FT_ANON_CONFIRM_START_IP': (10, 60 * 60),

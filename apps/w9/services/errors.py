@@ -20,6 +20,20 @@ class StorageNotConfiguredError(ValidationError):
         super().__init__(self.MESSAGE)
 
 
+class ExportStorageNotConfiguredError(StorageNotConfiguredError):
+    """The same, said for "Download files": the one wording the dialog and the confirm share
+    (`EXPORT_STORAGE_MESSAGE`)."""
+
+    MESSAGE = (
+        "W-9 files aren't set up on this site yet, so there is nothing to download. "
+        'You can still use Export CSV.'
+    )
+
+
+#: What the "Download files" dialog and its confirm say when storage isn't set up.
+EXPORT_STORAGE_MESSAGE = ExportStorageNotConfiguredError.MESSAGE
+
+
 class UnknownVendorError(ValidationError):
     """The vendor is not the user's, or is gone (merged away or deleted in another tab since it was
     looked up). The decision view answers a 404; a form save shows it under the vendor field."""
