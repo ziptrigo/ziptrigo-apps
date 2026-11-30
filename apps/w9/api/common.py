@@ -13,8 +13,10 @@ Status codes (documented once, here):
 - **402** `AccountFrozenError` (storage unpaid: uploads, previews, downloads, exports, sending and
   requests are refused until the balance is topped up; reading, listing and editing stay
   available) and `InsufficientCreditsError` (the balance can't cover a reading or an export).
-- **404** a W-9, upload, vendor, contact, share, request or export that isn't yours (never 403, so
-  an id can't be probed), a deleted export, and a part number an export doesn't have.
+- **404** a W-9, upload, contact, share, request or export that is named in the **path** and isn't
+  yours (never 403, so an id can't be probed), a deleted export, and a part number an export doesn't
+  have. (A vendor is only ever named in a body or a query, so a vendor that isn't yours is a 400 or
+  matches nothing, never a 404.)
 - **409** a conflict the caller can resolve and retry: the W-9 is being read, or was changed in
   another tab (its vendor merged away); `expected_cost` is no longer the cost of reading again or of
   an export (the detail names the real total, nothing is charged); another export is being prepared
@@ -125,10 +127,14 @@ def mapped_errors(
     except ExportCostChangedError as exc:
         raise HttpError(409, cost_text('the export', exc.quote)) from exc
     except ReadingCostChangedError as exc:
+        if keep and isinstance(exc, keep):  # `POST /forms/{id}/reprocess` answers it with the cost
+            raise
         raise HttpError(409, cost_text('reading this W-9', exc.cost)) from exc
     except (ExportInProgressError, BeingReadError, ChangedElsewhereError) as exc:
         raise HttpError(409, exc.messages[0]) from exc
-    except (ExportPartMissingError, UnknownVendorError) as exc:
+    except UnknownVendorError as exc:  # a `vendor_id` of a body (gone since it was looked up)
+        raise HttpError(400, f'vendor_id: {exc.messages[0]}') from exc
+    except ExportPartMissingError as exc:
         raise HttpError(404, exc.messages[0]) from exc
     except ValidationError as exc:
         if keep and isinstance(exc, keep):
@@ -197,18 +203,32 @@ def export_range(date_range: str | None, date_from: str | None, date_to: str | N
 # -- Lookups ----------------------------------------------------------------------------------
 
 
-def owned_form(request, form_id: UUID, *, include_unfinished: bool = False) -> W9Form:
+def owned_form(
+    request,
+    form_id: UUID,
+    *,
+    include_unfinished: bool = False,
+    sources: tuple[str, ...] | None = None,
+) -> W9Form:
     """The caller's W-9 (live or trashed), or a 404. An upload that has not completed
-    (`uploaded=False`) is not a W-9 yet: only the `complete` endpoint asks for those."""
+    (`uploaded=False`) is not a W-9 yet: only the `complete` endpoint asks for those, and only for
+    the `sources` whose upload the owner finishes (a vendor's, through a request link, is not)."""
     queryset = W9Form.objects.select_related('user', 'vendor')
     if not include_unfinished:
         queryset = queryset.filter(uploaded=True)
+    if sources is not None:
+        queryset = queryset.filter(source__in=sources)
     return get_object_or_404(queryset, pk=form_id, user=request.auth)
 
 
-def owned_vendor(request, vendor_id: int) -> Vendor:
-    """The caller's vendor, or a 404."""
-    return get_object_or_404(Vendor, pk=vendor_id, user=request.auth)
+def body_vendor(request, vendor_id: int) -> Vendor:
+    """The caller's vendor named by a `vendor_id` in a **body**, or a 400 `vendor_id: Unknown
+    vendor.` (the project's rule for a body reference to something that isn't yours: the thing
+    being changed exists, it is the value that is refused)."""
+    vendor = Vendor.objects.filter(pk=vendor_id, user=request.auth).first()
+    if vendor is None:
+        raise HttpError(400, f'vendor_id: {UnknownVendorError.MESSAGE}')
+    return vendor
 
 
 def owned_export(request, export_id: UUID) -> W9Export:
@@ -236,13 +256,13 @@ def form_data(form: W9Form) -> dict[str, Any]:
         'status': form.status,
         'failure_reason': form.failure_reason,
         'source': form.source,
-        'original_filename': form.original_filename,
+        'original_filename': form.safe_filename,
         'content_type': form.content_type,
         'size_bytes': form.size_bytes,
         'vendor': (
             None
             if vendor is None
-            else {'id': vendor.pk, 'name': vendor.name, 'vetted': vendor.vetted}
+            else {'id': vendor.pk, 'name': form.safe_vendor_name, 'vetted': vendor.vetted}
         ),
         'legal_name': form.legal_name,
         'business_name': form.business_name,

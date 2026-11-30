@@ -464,7 +464,7 @@ class TestUpload:
         invoke('upload', 'local', str(path), '--vendor', '7')
 
         assert [c['json']['vendor_id'] for c in api.made('post', '/w9/uploads')] == [12, 7]
-        assert api.made('get', VENDORS)[0]['params'] == {'q': 'nw', 'limit': 100}
+        assert api.made('get', VENDORS)[0]['params'] == {'q': 'nw', 'limit': 100, 'offset': 0}
 
     def test_an_unknown_or_ambiguous_vendor_stops_before_any_upload(self, api, tmp_path):
         self.routes(api)
@@ -594,18 +594,31 @@ class TestEdit:
 
         assert api.made('patch', ONE)[0]['json'] == {'tin_last4': '••4417'}
 
-    def test_the_vendor_is_an_id_a_name_or_none(self, api):
+    def test_the_vendor_is_an_id_a_name_a_new_name_on_purpose_or_none(self, api):
         api.on('patch', ONE, ok(FORM))
+        api.on('get', VENDORS, ok(page({'id': 12, 'name': 'Northwind', 'aliases': ['NW']})))
 
         invoke('edit', 'local', FORM_ID, '--vendor', '12')
-        invoke('edit', 'local', FORM_ID, '--vendor', 'New Vendor Co')
+        invoke('edit', 'local', FORM_ID, '--vendor', 'northwind')
+        invoke('edit', 'local', FORM_ID, '--new-vendor', 'New Vendor Co')
         invoke('edit', 'local', FORM_ID, '--no-vendor')
 
         assert [c['json'] for c in api.made('patch', ONE)] == [
             {'vendor_id': 12},
+            {'vendor_id': 12},
             {'vendor': 'New Vendor Co'},
             {'vendor': None},
         ]
+
+    def test_a_typo_in_a_vendor_name_is_an_error_never_a_new_vendor(self, api):
+        api.on('patch', ONE, ok(FORM))
+        api.on('get', VENDORS, ok(page({'id': 12, 'name': 'Northwind', 'aliases': []})))
+
+        result = invoke('edit', 'local', FORM_ID, '--vendor', 'Northwnd')
+
+        assert result.exit_code == 1
+        assert 'No vendor called "Northwnd"' in flat(result) and '--new-vendor' in flat(result)
+        assert api.made('patch') == []
 
     def test_clear_signed_on(self, api):
         api.on('patch', ONE, ok(FORM))
@@ -619,6 +632,8 @@ class TestEdit:
         [
             [],
             ['--vendor', 'X', '--no-vendor'],
+            ['--vendor', 'X', '--new-vendor', 'Y'],
+            ['--new-vendor', 'Y', '--no-vendor'],
             ['--signed-on', '2026-03-04', '--clear-signed-on'],
             ['--signed-on', '04/03/2026'],
         ],
@@ -755,6 +770,7 @@ class TestRead:
             error(
                 409,
                 'The cost changed: reading this W-9 is now 4 credits. Send expected_cost=4 to confirm it.',
+                cost=4,
             ),
         )
 
@@ -763,6 +779,25 @@ class TestRead:
         assert result.exit_code == 1
         assert 'The cost changed since it was shown, so nothing was charged.' in flat(result)
         assert 'expected_cost' not in result.output.split('Continue?')[-1]
+
+    def test_it_keys_on_the_cost_field_not_on_the_wording(self, api):
+        api.on('get', '/w9/settings', ok(SETTINGS))
+        # The same words but no `cost`: not a cost conflict, so the API's own message is shown.
+        api.on('post', self.REPROCESS, error(409, 'The cost changed, says some other 409.'))
+
+        result = invoke('read', 'local', FORM_ID, '--yes')
+
+        assert result.exit_code == 1
+        assert 'nothing was charged' not in result.output
+        assert 'The cost changed, says some other 409.' in flat(result)
+
+    def test_a_409_because_it_is_being_read_is_the_apis_message(self, api):
+        api.on('get', '/w9/settings', ok(SETTINGS))
+        api.on('post', self.REPROCESS, error(409, 'This W-9 is already being read.'))
+
+        result = invoke('read', 'local', FORM_ID, '--yes')
+
+        assert result.exit_code == 1 and 'This W-9 is already being read.' in flat(result)
 
     def test_other_refusals_are_the_apis_message(self, api):
         api.on('get', '/w9/settings', ok(SETTINGS))
@@ -859,6 +894,58 @@ class TestDownload:
 
 
 # -- decisions and the Missing list --------------------------------------------------------------
+
+
+class TestVendorLookup:
+    """`_vendor_id` reads the vendor list page by page: the exact name may be past the first."""
+
+    @staticmethod
+    def pages(api, names_by_offset, count):
+        def route(**kwargs):
+            offset = kwargs['params']['offset']
+            items = [
+                {'id': i, 'name': n, 'aliases': []} for i, n in names_by_offset.get(offset, [])
+            ]
+            return ok({'count': count, 'limit': 100, 'offset': offset, 'results': items})
+
+        api.on('get', VENDORS, route)
+
+    def test_the_exact_name_past_the_first_hundred_is_found(self, api, tmp_path):
+        first = [(i, f'Bar {i}') for i in range(100)]  # all contain "bar", none is exactly "bar"
+        second = [(200, 'Barber'), (201, 'Bar')]
+        self.pages(api, {0: first, 100: second}, count=102)
+        api.on('patch', ONE, ok(FORM))
+
+        result = invoke('edit', 'local', FORM_ID, '--vendor', 'bar')
+
+        assert result.exit_code == 0
+        assert [c['params']['offset'] for c in api.made('get', VENDORS)] == [0, 100]
+        assert api.made('patch', ONE)[0]['json'] == {'vendor_id': 201}
+
+    def test_it_stops_at_the_end_of_the_results_and_says_so_when_none_is_exact(self, api):
+        self.pages(api, {0: [(1, 'Bar 1')] * 100, 100: [(2, 'Bar 2')] * 50}, count=150)
+
+        result = invoke('edit', 'local', FORM_ID, '--vendor', 'bar')
+
+        assert result.exit_code == 1 and 'No vendor called "bar"' in flat(result)
+        assert [c['params']['offset'] for c in api.made('get', VENDORS)] == [0, 100]
+
+    def test_two_matches_are_ambiguous_without_reading_on(self, api):
+        self.pages(
+            api, {0: [(1, 'Acme'), (2, 'ACME')] + [(i, f'x{i}') for i in range(98)]}, count=500
+        )
+
+        result = invoke('edit', 'local', FORM_ID, '--vendor', 'acme')
+
+        assert result.exit_code == 1 and 'More than one vendor' in flat(result)
+        assert len(api.made('get', VENDORS)) == 1
+
+    def test_an_empty_page_ends_the_loop_whatever_count_says(self, api):
+        self.pages(api, {0: [(1, 'Other')]}, count=1000)
+
+        result = invoke('edit', 'local', FORM_ID, '--vendor', 'nobody')
+
+        assert result.exit_code == 1 and len(api.made('get', VENDORS)) == 2
 
 
 class TestDecisions:
@@ -1036,7 +1123,8 @@ class TestSend:
         )  # fmt: skip
 
         assert result.exit_code == 0
-        assert 'Email 2 W-9s to books@x.org, contact ' + CONTACT_ID in flat(result)
+        assert 'Email 2 W-9s to books@x.org, Pat Ledger <pat@harbor-cpa.com>?' in flat(result)
+        assert CONTACT_ID not in flat(result).split('They get')[0]  # a name, not an id
         assert 'They get a link, not the files.' in result.output
         assert api.made('post', '/w9/shares')[0]['json'] == {
             'form_ids': [FORM_ID, FORM2_ID], 'contact_ids': [CONTACT_ID], 'emails': ['books@x.org'],

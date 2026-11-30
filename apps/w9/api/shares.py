@@ -22,6 +22,7 @@ from ..schemas import (
 )
 from ..services import contacts, shares
 from ..services.shares import attach_recipient_emails, charge_share_emails, link_url
+from ..services.tin import redact_full_tin
 from .common import DEFAULT_LIMIT, clamp_page, mapped_errors
 from .router import router
 
@@ -74,7 +75,7 @@ def _detail(share: W9Share) -> dict:
             {
                 'id': row.pk,
                 'email': row.email,
-                'label': row.label,
+                'label': redact_full_tin(row.label),
                 'is_zip': row.is_zip,
                 'created_at': row.created_at,
             }

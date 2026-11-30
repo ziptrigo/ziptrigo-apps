@@ -77,6 +77,27 @@ def contacts_by_id(user: User, ids: Iterable[object]) -> list[W9Contact]:
     return found
 
 
+def check_new_contact(user: User, email: str) -> None:
+    """The refusals of adding a contact that need no lock and no write: `MAX_CONTACTS_PER_USER`
+    already, or this (cleaned) address on another contact ignoring case. `create_contact` decides
+    again under the lock; this is for a caller that charges a rate limit in between, so that a
+    refused request spends nothing."""
+    existing = W9Contact.objects.filter(user=user)
+    if existing.count() >= MAX_CONTACTS_PER_USER:
+        raise ValidationError({'__all__': TOO_MANY_MESSAGE})
+    if existing.filter(email__iexact=email).exists():
+        raise ValidationError({'email': DUPLICATE_MESSAGE})
+
+
+def check_update_contact(contact: W9Contact, email: str | None) -> None:
+    """The lock-free refusal of `update_contact`: a (cleaned) new address another contact has."""
+    if email is None or email.lower() == contact.email.lower():
+        return
+    clash = W9Contact.objects.filter(user=contact.user_id, email__iexact=email)
+    if clash.exclude(pk=contact.pk).exists():
+        raise ValidationError({'email': DUPLICATE_MESSAGE})
+
+
 def create_contact(user: User, name: object, email: object) -> W9Contact:
     """Add a contact at the end of the list.
 
@@ -87,12 +108,13 @@ def create_contact(user: User, name: object, email: object) -> W9Contact:
     cleaned_name, cleaned_email = clean_name(name), clean_email(email)
     with transaction.atomic():
         lock_account(user)
-        existing = W9Contact.objects.filter(user=user)
-        if existing.count() >= MAX_CONTACTS_PER_USER:
-            raise ValidationError({'__all__': TOO_MANY_MESSAGE})
-        if existing.filter(email__iexact=cleaned_email).exists():
-            raise ValidationError({'email': DUPLICATE_MESSAGE})
-        last = existing.order_by('-position').values_list('position', flat=True).first()
+        check_new_contact(user, cleaned_email)
+        last = (
+            W9Contact.objects.filter(user=user)
+            .order_by('-position')
+            .values_list('position', flat=True)
+            .first()
+        )
         try:
             with transaction.atomic():
                 return W9Contact.objects.create(
@@ -118,10 +140,7 @@ def update_contact(contact: W9Contact, *, name: object = None, email: object = N
         fresh = W9Contact.objects.select_for_update().filter(pk=contact.pk).first()
         if fresh is None:
             raise ValidationError({'__all__': 'This contact no longer exists.'})
-        if cleaned_email is not None and cleaned_email.lower() != fresh.email.lower():
-            clash = W9Contact.objects.filter(user=fresh.user_id, email__iexact=cleaned_email)
-            if clash.exclude(pk=fresh.pk).exists():
-                raise ValidationError({'email': DUPLICATE_MESSAGE})
+        check_update_contact(fresh, cleaned_email)
         if cleaned_name is not None:
             fresh.name = cleaned_name
         if cleaned_email is not None:

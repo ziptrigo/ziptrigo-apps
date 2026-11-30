@@ -23,6 +23,7 @@ from ..schemas import (
     W9RequestUpdateSchema,
 )
 from ..services import vendor_requests
+from ..services.tin import redact_full_tin
 from ..services.vendor_requests import (
     NearVendorMatchError,
     OpenRequestExistsError,
@@ -32,9 +33,6 @@ from ..services.vendor_requests import (
 from .common import DEFAULT_LIMIT, clamp_page, mapped_errors, validation_detail
 from .router import router
 
-#: A service's field name -> the one this API's body uses.
-FIELDS = {'vendor_id': 'vendor_id'}
-
 
 def _data(found: W9Request) -> dict:
     """A request as the `W9RequestSchema` dict (load it with `select_related('vendor')`)."""
@@ -42,8 +40,10 @@ def _data(found: W9Request) -> dict:
     return {
         'id': found.pk,
         'state': found.state,
-        'vendor': None if vendor is None else {'id': vendor.pk, 'name': vendor.name},
-        'vendor_name': found.vendor_name,
+        'vendor': None
+        if vendor is None
+        else {'id': vendor.pk, 'name': redact_full_tin(vendor.name)},
+        'vendor_name': redact_full_tin(found.vendor_name),
         'email': found.email,
         'message': found.message,
         'url': link_url(found),
@@ -81,7 +81,7 @@ def create_request(request, payload: W9RequestCreateSchema):
     if payload.vendor and payload.vendor_id is not None:
         raise HttpError(400, 'vendor_id: Send either vendor or vendor_id, not both.')
     try:
-        with mapped_errors(fields=FIELDS, keep=(OpenRequestExistsError, NearVendorMatchError)):
+        with mapped_errors(keep=(OpenRequestExistsError, NearVendorMatchError)):
             created = vendor_requests.create_request(
                 request.auth,
                 vendor_name=payload.vendor or '',
@@ -97,7 +97,7 @@ def create_request(request, payload: W9RequestCreateSchema):
         return 409, {
             'detail': validation_detail(exc),
             'similar_vendor_id': exc.vendor.pk,
-            'similar_vendor_name': exc.vendor.name,
+            'similar_vendor_name': redact_full_tin(exc.vendor.name),
         }
     return 201, _reload(request, created)
 

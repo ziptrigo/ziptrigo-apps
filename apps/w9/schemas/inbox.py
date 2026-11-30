@@ -11,7 +11,8 @@ class W9InboundEmailSchema(Schema):
     """An email the inbox address received (the latest 20). `status` is `accepted` (it made `form_ids`
     W-9s), or why it didn't (`rejected_sender`, `rejected_spam`, `rejected_virus`, `rejected_cap`,
     `rejected_too_large`, `no_attachment`); `outcome` says the same in words for a rejection, and
-    `note` adds detail. `sender_authenticated` is whether SES vouched for the From address:
+    `note` adds detail. `subject` and `note` are the sender's words with anything shaped like a
+    whole taxpayer ID masked to `••` and its last 4 digits. `sender_authenticated` is whether SES vouched for the From address:
     **an unproven address is just text**."""
 
     id: UUID

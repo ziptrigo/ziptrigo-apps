@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: ZipTrigo API
-  version: 2.22.0
+  version: 2.23.0
   description: API for every ZipTrigo app. Authenticate with a JWT from `/api/auth/login`.
 paths:
   /api/account:
@@ -7223,7 +7223,9 @@ paths:
                 $ref: '#/components/schemas/W9ContactSchema'
       description: 'Add a contact at the end of the list. 400 for a missing name or a bad address, the same
 
-        address as another contact (ignoring case) or too many contacts.'
+        address as another contact (ignoring case) or too many contacts: all of them refused before
+
+        the budget is charged.'
       tags:
       - W-9 Tracker
       requestBody:
@@ -7287,7 +7289,7 @@ paths:
 
         link already sent to the old address keeps working: it never pointed at the contact. A body
 
-        that changes nothing spends nothing.'
+        that changes nothing (or sends the values already stored) spends nothing.'
       tags:
       - W-9 Tracker
       requestBody:
@@ -7387,7 +7389,7 @@ paths:
 
         `note` is sent, and is answered as an `undecided` decision with no `decided_at`. Free: no
 
-        rate limit and no charge, like the website. 404 for a vendor that isn''t yours; 400 for an
+        rate limit and no charge, like the website. 400 for a `vendor_id` that isn''t yours (`vendor_id: Unknown vendor.`), an
 
         unknown decision, a year that can''t be set or a note that is too long or holds a taxpayer ID.'
       tags:
@@ -7802,7 +7804,11 @@ paths:
 
         file it under a vendor. It is `ready` once it has a vendor and a legal name, else
 
-        `needs_review`. Free: no rate limit and no charge, like the website''s Save. 400 for a value
+        `needs_review`. Free, like the website''s Save, except that a `vendor` name no vendor of yours
+
+        has creates a new (vetted) vendor, which spends one hit of `W9_EDIT_USER` (429 over it; a
+
+        refused request spends none). 400 for a value
 
         refused (a taxpayer ID longer than 4 digits among them; nothing is kept or echoed), for a W-9
 
@@ -7892,13 +7898,19 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/W9FormSchema'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/W9CostConflictSchema'
       description: 'Read a W-9 again (or read it for the first time, for one that was only stored): it costs
 
         `price_per_file` credits (`GET /settings`), the fields you typed and the notes are kept, and it
 
         goes back to `received`: poll `GET /forms/{id}` until it settles. `expected_cost` guards the
 
-        cost (a 409 naming the real one, nothing charged). 400 for a W-9 in the Trash, one that cannot
+        cost (a 409 `{detail, cost}` naming the real one, nothing charged). 400 for a W-9 in the Trash, one that cannot
 
         be read again, or reading switched off; 402 for a frozen account or too few credits; 409 while
 
@@ -8070,7 +8082,7 @@ paths:
                 $ref: '#/components/schemas/W9InboxSchema'
       description: 'Change the accepted senders: a list of addresses and `*@domain` wildcards (send `[]` to
 
-        accept anyone). `null`, or no body, changes nothing and spends nothing. 400 for an entry that
+        accept anyone). `null`, no body, or the list already stored changes nothing and spends nothing. 400 for an entry that
 
         isn''t an address or wildcard, or too many; 429 over `W9_EDIT_USER`, which a refused request does
 
@@ -8555,7 +8567,9 @@ paths:
 
         rejected (wrong size, corrupted, or contents that aren''t an allowed type: the upload is then
 
-        deleted and you upload another); 503 while W-9 storage is not set up. Limited per user
+        deleted and you upload another); 404 for a W-9 that did not come in through an upload of yours
+
+        (an email''s, or a vendor''s through a request link: those complete themselves); 503 while W-9 storage is not set up. Limited per user
 
         (`W9_UPLOAD_COMPLETE_USER`, charged first, like the website: each call is a storage lookup).'
       tags:
@@ -17829,6 +17843,27 @@ components:
           title: Notes
       title: W9FormUpdateSchema
       type: object
+    W9CostConflictSchema:
+      description: 'The body of the 409 of `POST /forms/{id}/reprocess` when `expected_cost` is no longer what
+
+        reading costs: `cost` is the real price in credits (send it as `expected_cost` to confirm), and
+
+        nothing was charged. A 409 for another reason (the W-9 is being read, or changed in another
+
+        tab) has only `detail`.'
+      properties:
+        detail:
+          title: Detail
+          type: string
+        cost:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Cost
+      required:
+      - detail
+      title: W9CostConflictSchema
+      type: object
     W9SentSchema:
       additionalProperties: false
       description: 'Body for `POST /forms/{id}/sent`: an optional note (at most 255 characters, e.g. `Sent by
@@ -17844,13 +17879,23 @@ components:
     W9FileUrlSchema:
       description: 'A short-lived presigned URL for the W-9''s file: `GET` it (no `Authorization` header)
 
-        within `expires_in` seconds; it downloads as `filename`. Never cache it; ask again.'
+        within `expires_in` seconds; it downloads as `filename`. Never cache it; ask again.
+
+
+        `filename` and `content_type` describe what the URL serves: the original, or, for an `inline`
+
+        URL of a HEIC, the JPEG made from it (`<name>.jpg`, `image/jpeg`). Anything shaped like a whole
+
+        taxpayer ID in the file''s name is masked to `••` and its last 4 digits.'
       properties:
         url:
           title: Url
           type: string
         filename:
           title: Filename
+          type: string
+        content_type:
+          title: Content Type
           type: string
         disposition:
           enum:
@@ -17864,6 +17909,7 @@ components:
       required:
       - url
       - filename
+      - content_type
       - disposition
       - expires_in
       title: W9FileUrlSchema
@@ -17875,7 +17921,9 @@ components:
 
         `rejected_too_large`, `no_attachment`); `outcome` says the same in words for a rejection, and
 
-        `note` adds detail. `sender_authenticated` is whether SES vouched for the From address:
+        `note` adds detail. `subject` and `note` are the sender''s words with anything shaped like a
+
+        whole taxpayer ID masked to `••` and its last 4 digits. `sender_authenticated` is whether SES vouched for the From address:
 
         **an unproven address is just text**.'
       properties:

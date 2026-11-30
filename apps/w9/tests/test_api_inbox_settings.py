@@ -92,6 +92,41 @@ class TestInbox:
         assert patch(client, '/inbox', auth, {'sender_allowlist': None}).status_code == 200
         assert patch(client, '/inbox', auth, {'sender_allowlist': []}).status_code == 200
 
+    def test_the_list_already_stored_changes_nothing_and_spends_nothing(
+        self, client, auth, settings
+    ):
+        patch(client, '/inbox', auth, {'sender_allowlist': ['A@Acme.com', '*@vendor.org']})
+        limit_rule(settings, 'W9_EDIT_USER', 1)
+
+        same = patch(client, '/inbox', auth, {'sender_allowlist': ['a@acme.com', '*@Vendor.org']})
+        assert same.status_code == 200 and same.json()['sender_allowlist'] == [
+            'a@acme.com',
+            '*@vendor.org',
+        ]
+        assert (
+            patch(client, '/inbox', auth, {'sender_allowlist': ['b@acme.com']}).status_code == 200
+        )
+        assert patch(client, '/inbox', auth, {'sender_allowlist': []}).status_code == 429
+
+    def test_a_taxpayer_id_in_a_subject_or_a_note_is_masked_never_stored_changed(
+        self, client, auth, funded_user
+    ):
+        email = inbound(
+            funded_user,
+            subject='W-9 for EIN 12-3456789, SSN 123-45-6789',
+            note='skipped w9 123456789.pdf',
+            status=W9InboundEmailStatus.NO_ATTACHMENT,
+        )
+
+        body = get(client, '/inbox', auth).json()
+
+        row = body['recent_emails'][0]
+        assert row['subject'] == 'W-9 for EIN ••6789, SSN ••6789'
+        assert row['note'] == 'skipped w9 ••6789.pdf'
+        assert '3456789' not in str(body) and '45-6789' not in str(body)
+        email.refresh_from_db()
+        assert email.subject == 'W-9 for EIN 12-3456789, SSN 123-45-6789'  # as received
+
     def test_a_refused_list_is_a_400_that_spends_nothing(self, client, auth, settings):
         limit_rule(settings, 'W9_EDIT_USER', 1)
 

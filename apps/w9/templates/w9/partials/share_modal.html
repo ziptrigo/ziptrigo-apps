@@ -25,7 +25,7 @@
             <div id="w9-share-msg" class="mb-3 text-sm" aria-live="polite"></div>
             {% if skipped %}<p class="mb-2 text-xs text-gray-500 dark:text-gray-400">{{ skipped }} W-9{{ skipped|pluralize }} left out: only W-9s that are filled in can be sent.</p>{% endif %}
             <ul class="mt-1 mb-4 max-h-40 overflow-y-auto list-disc pl-5 text-sm text-gray-700 dark:text-gray-300" data-share-forms>
-                {% for form in forms %}<li>{{ form.legal_name }}{% if form.vendor %} <span class="text-gray-500">({{ form.vendor.name }})</span>{% endif %}{% if form.tin_text %} <span class="text-gray-500">{{ form.tin_text }}</span>{% endif %}</li>{% endfor %}
+                {% for form in forms %}<li>{{ form.legal_name }}{% if form.vendor %} <span class="text-gray-500">({{ form.safe_vendor_name }})</span>{% endif %}{% if form.tin_text %} <span class="text-gray-500">{{ form.tin_text }}</span>{% endif %}</li>{% endfor %}
             </ul>
 
             <fieldset class="mb-3">

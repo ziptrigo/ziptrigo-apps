@@ -210,7 +210,7 @@ inv worldtime label local Porto Porto office | home local Tokyo | remove local T
 inv w9 login local <email>                      # password: W9_PASSWORD, else a hidden prompt (never an argument)
 inv w9 upload local north-w9.pdf ./scans [--vendor Northwind]   # SHA-256, presigned PUT, complete; skips unsupported/empty; exit 1 if any failed
 inv w9 list local [--tab to_send|sent|all --status in_progress --vendor Northwind|none --q llc --trashed]
-inv w9 get local <form-id> | edit local <form-id> [--legal-name ... --vendor Northwind --tin-type ein --tin-last4 4417 --signed-on 2026-03-04 --notes ...]
+inv w9 get local <form-id> | edit local <form-id> [--legal-name ... --vendor Northwind|--new-vendor "New Co"|--no-vendor --tin-type ein --tin-last4 4417 --signed-on 2026-03-04 --notes ...]
 inv w9 sent local <form-id>... [--note "Sent by post"] | unsent | trash | restore local <form-id>...
 inv w9 read local <form-id> [--yes] | fill-in local <form-id>   # read quotes the cost, asks, sends expected_cost
 inv w9 download local <form-id> [--out w9.pdf --force]          # .part then rename, no API token on the storage URL
@@ -2261,7 +2261,7 @@ files) and *hits* `TODO_EXPORT_FILES_USER` only after it passed (the peek, not t
 URL (`services.part_download`) is made before `TODO_EXPORT_DOWNLOAD_USER` is charged. Tests: `apps/todo/tests/
 test_api_exports.py`.
 
-`apps/w9/api/` (issue #360 phase 5d; `/api/w9/`; OpenAPI 2.22.0) is JWT-only like the others (router-level
+`apps/w9/api/` (issue #360 phase 5d; `/api/w9/`; OpenAPI 2.23.0) is JWT-only like the others (router-level
 `auth=JWTAuth()` in `api/router.py`; endpoint modules `forms.py`, `uploads.py`, `decisions.py`, `contacts.py`,
 `shares.py`, `requests.py`, `exports.py`, `inbox.py` and `settings.py` share that one `Router`; schemas in
 `apps/w9/schemas/`, **every class prefixed `W9`**, every body `extra='forbid'`; tag `W-9 Tracker`) and calls the exact same
@@ -2269,7 +2269,7 @@ test_api_exports.py`.
 `all|to_send|sent`, `status` incl. `in_progress`, `vendor` an id or `none`, `q`, `trashed`, `limit` 1-100 default 50, `offset`),
 `GET|PATCH|DELETE /forms/{id}` (`PATCH` partial through `update_w9`: an explicit `null` clears, `vendor` *or* `vendor_id`, both a
 400; `DELETE` is the Trash, 204, idempotent), `POST /forms/{id}/restore|reprocess|fill-in|sent|unsent`, `GET
-/forms/{id}/file?disposition=attachment|inline` (`{url, filename, disposition, expires_in}`, presigned, never the key),
+/forms/{id}/file?disposition=attachment|inline` (`{url, filename, content_type, disposition, expires_in}`, presigned, never the key; for an `inline` URL of a HEIC `filename` and `content_type` are those of the JPEG made from it, `<name>.jpg` and `image/jpeg`),
 `POST /uploads` (201 `{form_id, url, headers, expires_in}`, `source` `api`) and `POST /uploads/{id}/complete`, `GET /decisions`
 and `PUT /decisions`, `GET /missing`, `GET|POST /contacts`, `POST /contacts/reorder`, `PATCH|DELETE /contacts/{id}`, `POST|GET
 /shares`, `GET /shares/{id}`, `POST /shares/{id}/recipients/{rid}/resend`, `DELETE .../recipients/{rid}`, `POST
@@ -2279,13 +2279,22 @@ and `PUT /decisions`, `GET /missing`, `GET|POST /contacts`, `POST /contacts/reor
 has `tin_last4` and `tin_type` and nothing more of the taxpayer ID, and never a storage key, a checksum, an attempt id or
 anything the AI replied** (`common.form_data` is the one place it is built; `W9FormUpdateSchema` has no key for anything
 else). A `tin_last4` longer than 4 digits, or free text shaped like a whole taxpayer ID, is a 400 that never stores or echoes
-it; a wrongly typed value is ninja's 422, which does not echo the input either. Status codes (`api/common.py`,
+it; a wrongly typed value is ninja's 422, which does not echo the input either. **Words somebody else typed are masked too**
+(`tin.redact_full_tin`, and `tin.redact_filename`, which keeps the extension): the file's name (`original_filename`, the file URL's
+`filename`, and the name signed into the URL, so a browser saves it masked), an inbound email's `subject` and `note`, and a vendor's
+name wherever the W-9 API shows one (a W-9's vendor, `GET /decisions`, `/missing`, a request, a share's labels and download log) read
+`••6789` for `12-3456789`; what is *stored* is untouched, and the website shows the same masked values (`W9Form.safe_filename`,
+`safe_vendor_name`, `display_name`, `inbox.recent_emails`' `safe_subject` / `safe_note`, the `tin_safe` filter), so the two agree.
+Not masked: the shared Vendors pages, which show a vendor's name as it is (they are Receipts' too). Status codes (`api/common.py`,
 `mapped_errors`, **typed errors mapped by class, never by text**): **400** a service `ValidationError` (`field: message`;
 the names of a body are told, `forms` is `form_ids`, `contacts` is `contact_ids`, `sent_note` is `note`) or a
-hand-read query parameter, a body reference to something that isn't yours (`vendor_id`, a contact, a W-9 to send) included;
-**402** `AccountFrozenError` and `InsufficientCreditsError`; **404** another user's anything (never 403) and
-`UnknownVendorError`; **409** `BeingReadError` (the W-9 is being read), `ChangedElsewhereError` (new typed subclasses of
-the web's two messages, which are unchanged), `ReadingCostChangedError`, `ExportCostChangedError`, `ExportInProgressError`,
+hand-read query parameter, a body reference to something that isn't yours (a `vendor_id` -- in `PUT /decisions` too: it is
+`vendor_id: Unknown vendor.`, and so is `UnknownVendorError`, a vendor gone between the lookup and the write --, a contact, a
+W-9 to send) included; **402** `AccountFrozenError` and `InsufficientCreditsError`; **404** another user's W-9, upload,
+contact, share, request or export named in the **path** (never 403); **409** `BeingReadError` (the W-9 is being read), `ChangedElsewhereError` (new typed subclasses of
+the web's two messages, which are unchanged), `ReadingCostChangedError` (`POST /forms/{id}/reprocess` answers it as `W9CostConflictSchema` `{detail, cost}`, so a client keys on
+`cost`, not on the wording), `ExportCostChangedError`, `ExportInProgressError`, `ExportStillBuildingError` (`DELETE /exports/{id}`;
+in `apps.core.services.export_errors`, so Receipts' and To-do's export APIs map it by class too),
 "fill it in yourself" on a W-9 no longer waiting for credits, and, from `POST /requests`, an open request already existing
 for the vendor (`existing_request_id`) or a name that only looks like one of yours (`similar_vendor_id`, send `vendor_id` or
 `confirm_new`; `W9RequestConflictSchema`); **422** ninja's own; **429** the site handler; **503** `StorageNotConfiguredError`
@@ -2295,7 +2304,11 @@ field of `POST /exports`, as in the other APIs; left out, any cost is accepted. 
 budgets are the web's with no new rule: the fields and refusals are checked first (`check_upload`, `check_reprocess`,
 `check_export`, the contact's fields, the allowlist's entries, `send_share`/`create_request`/`edit_request`/`resend`'s own order
 before their `charge`), then `W9_UPLOAD_USER`, `W9_UPLOAD_COMPLETE_USER` (charged first, like the page), `W9_REPROCESS_USER`,
-`W9_DOWNLOAD_USER` (after the URL is made), `W9_EDIT_USER` (contacts, the allowlist; an empty body spends nothing),
+`W9_DOWNLOAD_USER` (after the URL is made), `W9_EDIT_USER` (contacts and the allowlist, charged after everything lock-free is checked: the fields, **a duplicate address and
+the cap** (`contacts.check_new_contact` / `check_update_contact`); a body that sends **the values already stored**, or no key,
+spends nothing; and a `PATCH /forms/{id}` that names **a vendor no vendor of yours has**, which would create a new vetted one:
+`actions.check_update_w9` does the lock-free refusals and says whether it would create one, and only then is one hit charged --
+every other `PATCH` is free),
 `W9_SEND_USER` (one hit per email, a request that does not fit emails nobody), `W9_REQUEST_USER`, the five `W9_EXPORT_*`
 rules, `W9_REGENERATE_USER`; a W-9's `PATCH`, the decisions, trashing, restoring, marking as sent, removing a person from a
 share and **revoking a share or a request are never rate limited**. A share's owner object carries its `url`
@@ -4393,7 +4406,8 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     `apps/core/services/export_names.py` (pure: the folder and file name cleaning, `Folders` and `unique_path`
     for the case-insensitive uniqueness, `pack_parts`, `part_file_name`, and the formula guard `cell_text` (over `looks_like_formula`), which
     `filters._cell` is now an alias of), `apps/core/services/export_errors.py` (`ExportCostChangedError`,
-    `ExportInProgressError`, `ExportPartMissingError`, re-exported by `receipts.services.errors`),
+    `ExportInProgressError`, `ExportPartMissingError`, `ExportStillBuildingError` (deleting an export that is still being
+    built), re-exported by `receipts.services.errors`),
     `apps/core/date_ranges.py` (the date select) and `apps/core/services/exports.py`: the lifecycle from the
     moment the rows are written -- `build_part`, the lease/attempts/`resume_stalled`, `finish_export` and
     `fail_export` with their refunds, the notices, `part_download`, `discard`, `delete_export`,
@@ -9549,11 +9563,18 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
   are described under "API" above; this is what was added to the services for it and what the CLI does.
   - *Service changes*, none of which changes what the website does: `uploads.start_upload(..., source=FormSource.UPLOAD)`;
     `check_reprocess(form, expected_cost=None)` / `reprocess(form, expected_cost=None)` raise `errors.ReadingCostChangedError`
-    (`.cost`; a `ValidationError`, nothing charged) after the refusals and before the balance check, so a 409 beats a 402;
+    (`.cost`; a `ValidationError`, nothing charged) after the refusals (a frozen account first, which still wins) and before the balance check, so a 409 beats the too-few-credits 402;
     `errors.ChangedElsewhereError` and `errors.BeingReadError` are `ValidationError` subclasses with the web's own messages
     (`actions.CHANGED_ELSEWHERE`, `BEING_READ`, `ALREADY_BEING_READ`), raised where those plain errors were, so the API can map them
     to 409 by class; `listing.trashed_forms` and `listing.search_forms` (the Trash list and the search, factored out of
-    `filter_forms`).
+    `filter_forms`); `actions.check_update_w9` (the lock-free refusals of `update_w9`; true when it would create a vendor);
+    `contacts.check_new_contact` / `check_update_contact`; `files.download_name` / `preview_name` / `preview_content_type` (the
+    masked name of a download, `<name>.jpg` for a HEIC's preview); `uploads.OWNER_UPLOAD_SOURCES`; `tin.redact_filename`;
+    `inbox.recent_emails` sets `safe_subject` and `safe_note` on each email.
+  - *The owner's `complete` is for the owner's own uploads* (`OWNER_UPLOAD_SOURCES` = `upload`, `api`): `POST /uploads/{id}/complete`
+    and the page's `upload_complete` answer a 404 for a W-9 whose source is `request` (a vendor's upload through a request link,
+    which finishes through `complete_request_upload`: it fulfils the request and tells the owner) or `email`, so the owner can
+    never mark one uploaded behind the request's back.
   - *Decisions of the brief's open points.* `POST /forms/{id}/sent` takes a required body (`{}` for no note), as To-do's `close`
     does (ninja answers a bodyless POST with a 400). A list with `trashed=true` takes no `tab` (400). `GET /decisions` is paged
     (`{count, limit, offset, results}`) and `PUT /decisions` answers an "undecided" decision with `decided_at: null` for a year it
@@ -9565,14 +9586,16 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
   - *CLI* (`inv w9 ...`; `W9_PASSWORD`, token `~/.w9_token.<env>`; on `admin/utils.py`'s shared plumbing; every user text is printed
     escaped or as `Text(...)`; commands in the "Commands" block). A W-9 is addressed by its id (the full id is in `list`). A vendor is an
     **id or a name**; a name is resolved through the existing `GET /api/receipts/vendors?q=` (names and the other names a vendor is
-    known by, ignoring case; unknown or ambiguous stops before anything is written) because the shared `/api/vendors/` and `inv
-    vendors` come in the next PR, after which this should move there. `edit --tin-last4` refuses more than four digits **before
+    known by, ignoring case; unknown or ambiguous stops before anything is written; the lookup pages through the results by `count`, so a short name that is part of
+    many vendors' names still finds the exact one) because the shared `/api/vendors/` and `inv
+    vendors` come in the next PR, after which this should move there. `edit --vendor` is strict like every other command (a typo is an error, never a new vendor) and `edit --new-vendor NAME` makes one on
+    purpose; `edit --tin-last4` refuses more than four digits **before
     any request and without printing the value**, and every `edit` option's empty value clears the field. `upload` takes files and
     folders (recursive), skips unsupported types and empty files with a warning, carries on past a failed file and exits 1 if any
     failed; the `PUT` carries exactly the returned headers and never the API token. `read` quotes the price from `GET /settings`,
     asks (nothing is asked for a free reading), sends the confirmed amount as `expected_cost` (with `--yes` none) and puts a
-    changed price in its own words. `sent`, `unsent`, `trash` and `restore` take several ids and carry on past a failure (exit
-    1). `send` asks before emailing anyone (`--yes` skips), turns each `--to` into a contact (by id, name or email) or an address,
+    changed price in its own words (it keys on the 409's `cost` field, not its wording). `sent`, `unsent`, `trash` and `restore` take several ids and carry on past a failure (exit
+    1). `send` asks before emailing anyone, naming each contact as `Name <email>` (`--yes` skips), turns each `--to` into a contact (by id, name or email) or an address,
     and prints the link; `unshare`, `request-revoke`, `contact-delete`, `export-delete` and `regenerate` ask first. `request`
     prints the link, and a 409 says which request is open or which vendor the name looks like. The exports are To-do's CLI with
     the "Date added" range: `export-files` quotes, asks, sends `expected_cost`, **polls** `GET /exports/{id}` and downloads every

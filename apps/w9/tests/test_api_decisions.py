@@ -83,12 +83,42 @@ class TestSet:
         assert '3456789' not in tin_note.content.decode()
         assert W9Decision.objects.count() == 0
 
-    def test_another_users_vendor_is_a_404(self, client, auth, other_user):
+    def test_another_users_vendor_is_a_400_like_every_body_reference(
+        self, client, auth, other_user, vendor
+    ):
         theirs = create_vendor(other_user, 'Theirs')
 
-        assert decide(client, auth, theirs).status_code == 404
+        response = decide(client, auth, theirs)
+
+        assert response.status_code == 400
+        assert response.json() == {'detail': 'vendor_id: Unknown vendor.'}
+        assert decide(client, auth, create_vendor(other_user, 'X')).status_code == 400
+        assert (
+            put(
+                client,
+                '/decisions',
+                auth,
+                {'vendor_id': 10**9, 'tax_year': 2026, 'decision': 'needed'},
+            ).status_code
+            == 400
+        )
         assert put(client, '/decisions', auth, {'tax_year': 2026}).status_code == 422
         assert W9Decision.objects.count() == 0
+
+    def test_a_vendor_gone_since_it_was_looked_up_is_a_400_too(
+        self, client, auth, vendor, monkeypatch
+    ):
+        from ..services.errors import UnknownVendorError
+
+        def gone(*args, **kwargs):
+            raise UnknownVendorError()
+
+        monkeypatch.setattr('apps.w9.api.decisions.services.set_decision', gone)
+
+        response = decide(client, auth, vendor)
+
+        assert response.status_code == 400
+        assert response.json() == {'detail': 'vendor_id: Unknown vendor.'}
 
 
 class TestList:
@@ -183,3 +213,34 @@ class TestMissing:
         make_receipt(vendor, day=date(2026, 3, 1))
 
         assert get(client, '/missing', other_auth, year=2026).json()['count'] == 0
+
+
+class TestMissingQueries:
+    def test_the_list_costs_the_same_queries_whatever_its_size(
+        self, client, auth, funded_user, make_receipt
+    ):
+        def build(count):
+            for index in range(count):
+                vendor = create_vendor(funded_user, f'Vendor {count}-{index}', vetted=True)
+                make_receipt(vendor, day=date(2026, 3, 1))
+                make_receipt(vendor, amount='5.00', currency='EUR', day=date(2026, 4, 1))
+                if index % 2:
+                    W9Request.objects.create(
+                        user=funded_user,
+                        vendor=vendor,
+                        vendor_name=vendor.name,
+                        expires_at=timezone.now() + timezone.timedelta(days=5),
+                    )
+
+        def measure():
+            with CaptureQueriesContext(connection) as queries:
+                body = get(client, '/missing', auth, year=2026).json()
+            return len(queries), body['count']
+
+        build(2)
+        few_queries, few = measure()
+        build(8)
+        many_queries, many = measure()
+
+        assert (few, many) == (2, 10)
+        assert many_queries == few_queries

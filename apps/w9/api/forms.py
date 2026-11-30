@@ -15,8 +15,9 @@ from ninja.errors import HttpError
 from apps.core.services.storage import GET_URL_EXPIRES_SECONDS
 
 from .. import services
-from ..models import IN_PROGRESS_STATUSES, Vendor, W9Status
+from ..models import IN_PROGRESS_STATUSES, W9Status
 from ..schemas import (
+    W9CostConflictSchema,
     W9FileUrlSchema,
     W9FormListSchema,
     W9FormSchema,
@@ -24,6 +25,7 @@ from ..schemas import (
     W9SentSchema,
 )
 from ..services.actions import FILL_IN_GONE
+from ..services.errors import ReadingCostChangedError
 from ..services.listing import (
     TAB_ALL,
     TAB_SENT,
@@ -34,9 +36,11 @@ from ..services.listing import (
 )
 from .common import (
     DEFAULT_LIMIT,
+    body_vendor,
     charge,
     choice,
     clamp_page,
+    cost_text,
     form_data,
     form_response,
     mapped_errors,
@@ -142,9 +146,7 @@ def _vendor_changes(request, changes: dict) -> dict:
     if name is not None and picked is not None:
         raise HttpError(400, 'vendor_id: Send either vendor or vendor_id, not both.')
     if picked is not None:
-        vendor = Vendor.objects.filter(pk=picked, user=request.auth).first()
-        if vendor is None:
-            raise HttpError(400, 'vendor_id: Unknown vendor.')
+        vendor = body_vendor(request, picked)
         return {'vendor': vendor.name, 'vendor_id': vendor.pk}
     return {'vendor': name or ''}
 
@@ -153,7 +155,9 @@ def _vendor_changes(request, changes: dict) -> dict:
 def update_form(request, form_id: UUID, payload: W9FormUpdateSchema):
     """Change the fields of a W-9 (only the keys present; an explicit `null` clears one) and/or
     file it under a vendor. It is `ready` once it has a vendor and a legal name, else
-    `needs_review`. Free: no rate limit and no charge, like the website's Save. 400 for a value
+    `needs_review`. Free, like the website's Save, except that a `vendor` name no vendor of yours
+    has creates a new (vetted) vendor, which spends one hit of `W9_EDIT_USER` (429 over it; a
+    refused request spends none). 400 for a value
     refused (a taxpayer ID longer than 4 digits among them; nothing is kept or echoed), for a W-9
     in the Trash and for `vendor` together with `vendor_id`; 409 while the W-9 is being read (its
     fields are not yours to edit until it settles) or after it changed in another tab."""
@@ -164,6 +168,13 @@ def update_form(request, form_id: UUID, payload: W9FormUpdateSchema):
         data.update(_vendor_changes(request, changes))
     if not data:
         return form_data(form)
+    with mapped_errors():
+        creates_vendor = services.check_update_w9(form, data)
+    if creates_vendor:
+        # A name no vendor has makes a new, vetted vendor, which nothing removes again: a script
+        # renaming in a loop would pile them up, so creating one spends a hit. Everything else is
+        # free, like the website's Save.
+        charge(request, 'W9_EDIT_USER')
     with mapped_errors():
         services.update_w9(form, data)
     return form_response(request, form)
@@ -185,22 +196,26 @@ def restore_form(request, form_id: UUID):
     return form_response(request, form)
 
 
-@router.post('/forms/{form_id}/reprocess', response=W9FormSchema)
+@router.post('/forms/{form_id}/reprocess', response={200: W9FormSchema, 409: W9CostConflictSchema})
 def reprocess_form(request, form_id: UUID, expected_cost: ExpectedCost = None):
     """Read a W-9 again (or read it for the first time, for one that was only stored): it costs
     `price_per_file` credits (`GET /settings`), the fields you typed and the notes are kept, and it
     goes back to `received`: poll `GET /forms/{id}` until it settles. `expected_cost` guards the
-    cost (a 409 naming the real one, nothing charged). 400 for a W-9 in the Trash, one that cannot
+    cost (a 409 `{detail, cost}` naming the real one, nothing charged). 400 for a W-9 in the Trash, one that cannot
     be read again, or reading switched off; 402 for a frozen account or too few credits; 409 while
     it is already being read; 429 over `W9_REPROCESS_USER`, which a refused request does not
     spend."""
     form = owned_form(request, form_id)
-    with mapped_errors():
-        services.check_reprocess(form, expected_cost)
-    charge(request, 'W9_REPROCESS_USER')
-    with mapped_errors():
-        services.reprocess(form, expected_cost)
-    return form_response(request, form)
+    try:
+        with mapped_errors(keep=(ReadingCostChangedError,)):
+            services.check_reprocess(form, expected_cost)
+        charge(request, 'W9_REPROCESS_USER')
+        with mapped_errors(keep=(ReadingCostChangedError,)):
+            services.reprocess(form, expected_cost)
+    except ReadingCostChangedError as exc:
+        # The real cost travels in the body, so a client keys on it and not on the wording.
+        return 409, {'detail': cost_text('reading this W-9', exc.cost), 'cost': exc.cost}
+    return 200, form_response(request, form)
 
 
 @router.post('/forms/{form_id}/fill-in', response=W9FormSchema)
@@ -250,9 +265,11 @@ def form_file_url(request, form_id: UUID, disposition: str = 'attachment'):
     with mapped_errors():
         url = services.preview_url(form) if disposition == 'inline' else services.download_url(form)
     charge(request, 'W9_DOWNLOAD_USER')
+    inline = disposition == 'inline'
     return {
         'url': url,
-        'filename': form.original_filename or 'w9',
+        'filename': services.preview_name(form) if inline else services.download_name(form),
+        'content_type': services.preview_content_type(form) if inline else form.content_type,
         'disposition': disposition,
         'expires_in': GET_URL_EXPIRES_SECONDS,
     }

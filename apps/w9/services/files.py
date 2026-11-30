@@ -5,12 +5,14 @@ deleted by freezing."""
 
 from django.core.exceptions import ValidationError
 
+from apps.core.services.filenames import split_extension
 from apps.core.services.storage import INLINE_CONTENT_TYPES, Disposition
 
 from ..models import W9Form
 from .accounts import is_frozen
 from .errors import AccountFrozenError, StorageNotConfiguredError
 from .storage import get_storage, is_configured
+from .tin import redact_filename
 
 
 def _require_available(form: W9Form) -> None:
@@ -35,11 +37,28 @@ def preview_content_type(form: W9Form) -> str:
     return 'image/jpeg' if form.preview_key else form.content_type
 
 
+def download_name(form: W9Form) -> str:
+    """The name the original downloads as: the stored one with anything shaped like a whole
+    taxpayer ID masked (`tin.redact_filename`; a file name is typed by the owner, an email's sender
+    or a vendor), its extension kept. Never empty."""
+    return redact_filename(form.original_filename) or 'w9'
+
+
+def preview_name(form: W9Form) -> str:
+    """The name of what `preview_url` shows: `download_name`, except that a HEIC is shown through
+    the JPEG made from it, so its extension is `.jpg`."""
+    name = download_name(form)
+    if not form.preview_key:
+        return name
+    stem, _extension = split_extension(name)
+    return f'{stem}.jpg'
+
+
 def download_url(form: W9Form) -> str:
     """A short-lived "Save As" URL for the original file."""
     _require_available(form)
     return get_storage().presigned_get_url(
-        form.file_key, form.original_filename or 'w9', disposition='attachment'
+        form.file_key, download_name(form), disposition='attachment'
     )
 
 
@@ -57,7 +76,7 @@ def preview_url(form: W9Form) -> str:
     key = form.preview_key or form.file_key
     return get_storage().presigned_get_url(
         key,
-        form.original_filename or 'w9',
+        preview_name(form),
         disposition=disposition,
         content_type=preview_content_type(form),
     )

@@ -16,6 +16,7 @@ from apps.core.services.mail.addresses import parse_allowlist
 from ..models import W9Account, W9Form, W9InboundEmail, W9InboundEmailStatus, W9InboxCode
 from .accounts import get_account
 from .inbound import FROZEN_NOTE
+from .tin import redact_full_tin
 
 #: How many of the latest emails the Settings page lists.
 RECENT_EMAILS = 20
@@ -127,6 +128,9 @@ def recent_emails(user: User) -> list[W9InboundEmail]:
         paused = email.status == W9InboundEmailStatus.ACCEPTED and email.note == FROZEN_NOTE
         email.accepted = email.status == W9InboundEmailStatus.ACCEPTED and not paused
         email.outcome = NOTHING_STORED if paused else OUTCOMES.get(email.status, '')
+        # The subject and the note are the sender's words: a whole taxpayer ID in them is masked.
+        email.safe_subject = redact_full_tin(email.subject)
+        email.safe_note = redact_full_tin(email.note)
         forms = email.all_forms
         email.linked_forms = forms[:LINKED_FORMS]
         email.more_forms = max(len(forms) - LINKED_FORMS, 0)

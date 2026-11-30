@@ -210,6 +210,41 @@ class TestRead:
         assert '203.0.113.9' not in response.content.decode()
         assert body['forms'][0]['id'] == str(form.pk)
 
+    def test_the_detail_costs_the_same_queries_whatever_its_size(
+        self, client, auth, funded_user, make_ready
+    ):
+        small_share = make_share(funded_user, [make_ready('One LLC', vendor='One')], ['a@x.org'])
+        W9ShareDownload.objects.create(share=small_share, email='a@x.org', label='One')
+        with CaptureQueriesContext(connection) as small:
+            assert get(client, f'/shares/{small_share.pk}', auth).status_code == 200
+
+        forms = [make_ready(f'V{i} LLC', vendor=f'V{i}') for i in range(6)]
+        big_share = make_share(funded_user, forms, [f'p{i}@x.org' for i in range(5)])
+        for form in forms:
+            W9ShareDownload.objects.create(
+                share=big_share, form=form, email='p0@x.org', label=form.legal_name
+            )
+        with CaptureQueriesContext(connection) as large:
+            body = get(client, f'/shares/{big_share.pk}', auth).json()
+
+        assert (len(body['forms']), len(body['recipients']), len(body['downloads'])) == (6, 5, 6)
+        assert len(large) == len(small)
+
+    def test_a_taxpayer_id_in_a_vendor_name_or_a_log_label_is_masked(
+        self, client, auth, funded_user, make_ready
+    ):
+        form = make_ready('Store LLC', vendor='Store 12-3456789')
+        share = make_share(funded_user, [form], ['a@x.org'])
+        W9ShareDownload.objects.create(
+            share=share, form=form, email='a@x.org', label='w9 123-45-6789.pdf'
+        )
+
+        body = get(client, f'/shares/{share.pk}', auth).json()
+
+        assert body['forms'][0]['label'] == 'Store ••6789 (Store LLC)'
+        assert body['downloads'][0]['label'] == 'w9 ••6789.pdf'
+        assert '3456789' not in str(body) and '45-6789' not in str(body)
+
     def test_another_users_share_is_a_404_everywhere(self, client, other_auth, form, funded_user):
         share = make_share(funded_user, [form])
         person = share.recipients.get()

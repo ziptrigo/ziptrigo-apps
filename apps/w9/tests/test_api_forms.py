@@ -449,6 +449,8 @@ class TestReprocess:
             'now 4 credits' in wrong.json()['detail']
             and 'expected_cost=4' in wrong.json()['detail']
         )
+        assert wrong.json()['cost'] == 4  # a client keys on this, not on the wording
+        assert set(wrong.json()) == {'detail', 'cost'}
         assert W9Form.objects.get(pk=form.pk).status == W9Status.RECEIVED  # the right one went
         assert right.status_code == 200
         assert get_balance(funded_user) == balance  # charged when it is read, not now
@@ -540,7 +542,7 @@ class TestFile:
         attachment = get(client, f'/forms/{form.pk}/file', auth).json()
         inline = get(client, f'/forms/{form.pk}/file', auth, disposition='inline').json()
 
-        assert set(attachment) == {'url', 'filename', 'disposition', 'expires_in'}
+        assert set(attachment) == {'url', 'filename', 'content_type', 'disposition', 'expires_in'}
         assert attachment['filename'] == 'north.pdf' and attachment['disposition'] == 'attachment'
         assert (
             inline['disposition'] == 'inline'
@@ -587,3 +589,124 @@ class TestFile:
         assert get(client, f'/forms/{form.pk}/file', auth).status_code == 200
         limited = get(client, f'/forms/{form.pk}/file', auth)
         assert limited.status_code == 429 and 'Retry-After' in limited
+
+
+HOSTILE_NAME = 'w9_EIN_12-3456789 and 123-45-6789.pdf'
+MASKED_NAME = 'w9_EIN_••6789 and ••6789.pdf'
+
+
+class TestTaxpayerIdInPassThroughText:
+    """A file's name is typed by the owner, an email's sender or a vendor, so a whole taxpayer ID
+    in it is masked wherever the API (and the website) show it; the stored name is untouched."""
+
+    def test_the_w9_shows_the_masked_file_name_with_its_extension(
+        self, client, auth, make_w9, funded_user
+    ):
+        form = make_w9(original_filename=HOSTILE_NAME)
+
+        body = get(client, f'/forms/{form.pk}', auth).json()
+        listed = get(client, '/forms', auth).json()['results'][0]
+
+        assert body['original_filename'] == MASKED_NAME
+        assert listed['original_filename'] == MASKED_NAME
+        assert '3456789' not in str(body) + str(listed) and '45-6789' not in str(body)
+        assert W9Form.objects.get(pk=form.pk).original_filename == HOSTILE_NAME  # as stored
+
+    def test_the_file_url_names_the_download_by_the_masked_name(
+        self, client, auth, make_w9, fake_storage
+    ):
+        form = make_w9(original_filename=HOSTILE_NAME)
+
+        attachment = get(client, f'/forms/{form.pk}/file', auth).json()
+        inline = get(client, f'/forms/{form.pk}/file', auth, disposition='inline').json()
+
+        assert attachment['filename'] == MASKED_NAME and inline['filename'] == MASKED_NAME
+        # The name signed into the URL (what a browser saves it as) is the masked one too.
+        assert [u['filename'] for u in fake_storage.get_urls] == [MASKED_NAME, MASKED_NAME]
+
+    def test_a_vendor_name_with_a_taxpayer_id_is_masked_too(self, client, auth, make_ready):
+        form = make_ready('Store LLC', vendor='Store 123-45-6789')
+
+        body = get(client, f'/forms/{form.pk}', auth).json()
+
+        assert body['vendor']['name'] == 'Store ••6789'
+
+
+class TestHeicInlineUrl:
+    def test_an_inline_url_of_a_heic_names_the_jpeg_made_from_it(
+        self, client, auth, make_w9, fake_storage
+    ):
+        form = make_w9(
+            content_type='image/heic',
+            original_filename='scan 12-3456789.heic',
+            preview_key='w9/users/x/previews/p',
+        )
+
+        inline = get(client, f'/forms/{form.pk}/file', auth, disposition='inline').json()
+        attachment = get(client, f'/forms/{form.pk}/file', auth).json()
+
+        assert inline['filename'] == 'scan ••6789.jpg' and inline['content_type'] == 'image/jpeg'
+        assert fake_storage.get_urls[0]['filename'] == 'scan ••6789.jpg'
+        assert fake_storage.get_urls[0]['content_type'] == 'image/jpeg'
+        # The original is still the original.
+        assert attachment['filename'] == 'scan ••6789.heic'
+        assert attachment['content_type'] == 'image/heic'
+
+    def test_a_pdf_inline_keeps_its_own_name_and_type(self, client, auth, make_w9):
+        form = make_w9(original_filename='north.pdf')
+
+        inline = get(client, f'/forms/{form.pk}/file', auth, disposition='inline').json()
+
+        assert inline['filename'] == 'north.pdf' and inline['content_type'] == 'application/pdf'
+
+
+class TestNewVendorsSpendABudget:
+    def test_only_a_name_no_vendor_has_costs_a_hit(
+        self, client, auth, make_w9, settings, funded_user
+    ):
+        from apps.receipts.tests.factories import create_vendor
+
+        limit_rule(settings, 'W9_EDIT_USER', 2)
+        form = make_w9(legal_name='Acme Inc')
+        create_vendor(funded_user, 'Globex')
+
+        # Free: fields, an existing vendor by name, by id, taking it off.
+        assert patch(client, f'/forms/{form.pk}', auth, {'notes': 'a'}).status_code == 200
+        assert patch(client, f'/forms/{form.pk}', auth, {'vendor': 'globex'}).status_code == 200
+        assert patch(client, f'/forms/{form.pk}', auth, {'vendor': None}).status_code == 200
+        # Two new names are two hits; the third is over the budget and creates nothing.
+        assert patch(client, f'/forms/{form.pk}', auth, {'vendor': 'New One'}).status_code == 200
+        assert patch(client, f'/forms/{form.pk}', auth, {'vendor': 'New Two'}).status_code == 200
+        limited = patch(client, f'/forms/{form.pk}', auth, {'vendor': 'New Three'})
+
+        assert limited.status_code == 429 and 'Retry-After' in limited
+        assert not Vendor.objects.filter(user=funded_user, name='New Three').exists()
+        # The free kinds still work over the budget.
+        assert patch(client, f'/forms/{form.pk}', auth, {'vendor': 'Globex'}).status_code == 200
+
+    def test_a_refused_request_spends_none_of_it(
+        self, client, auth, make_w9, make_ready, settings, other_user, reader
+    ):
+        from apps.receipts.tests.factories import create_vendor
+
+        limit_rule(settings, 'W9_EDIT_USER', 1)
+        form = make_w9(legal_name='Acme Inc')
+        trashed = make_w9(legal_name='Old Inc', deleted_at=timezone.now())
+        theirs = create_vendor(other_user, 'Theirs')
+        reading = make_w9(status=W9Status.RECEIVED, legal_name='')
+
+        refused = [
+            patch(
+                client, f'/forms/{form.pk}', auth, {'vendor': 'Brand New', 'tin_last4': '123456789'}
+            ),
+            patch(
+                client, f'/forms/{form.pk}', auth, {'vendor': 'Brand New', 'vendor_id': theirs.pk}
+            ),
+            patch(client, f'/forms/{trashed.pk}', auth, {'vendor': 'Brand New'}),
+            patch(client, f'/forms/{reading.pk}', auth, {'vendor': 'Brand New', 'legal_name': 'x'}),
+            patch(client, f'/forms/{form.pk}', auth, {'vendor': 'x' * 400}),
+        ]
+
+        assert [r.status_code for r in refused] == [400, 400, 400, 409, 400]
+        assert not Vendor.objects.filter(name='Brand New').exists()
+        assert patch(client, f'/forms/{form.pk}', auth, {'vendor': 'Brand New'}).status_code == 200

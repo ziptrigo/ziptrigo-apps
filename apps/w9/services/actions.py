@@ -254,6 +254,34 @@ def may_take_over(form: W9Form) -> bool:
     )
 
 
+def check_update_w9(form: W9Form, data: Mapping[str, Any]) -> bool:
+    """The refusals of `update_w9` that need no lock and no write (the fields, the vendor, a
+    W-9 in the Trash, one that is being read), for a caller that charges a rate limit in between
+    so that a refused request spends nothing. `update_w9` decides again under its locks.
+
+    Returns whether the save would **create a vendor**: the typed name matches none of the user's
+    (an `update_w9` with a name no vendor has makes a new, vetted one).
+
+    Raises:
+        ValidationError: as `update_w9`.
+    """
+    cleaned = clean_fields(data)
+    if form.deleted_at is not None:
+        raise ValidationError(_TRASH_MESSAGE)
+    if not form.uploaded:
+        raise ValidationError('This W-9 has not finished uploading.')
+    if form.status in IN_PROGRESS_STATUSES and set(cleaned) - {'notes'} and not may_take_over(form):
+        raise BeingReadError(BEING_READ)
+    if 'vendor' not in data or not clean_name(data.get('vendor')):
+        return False
+    try:
+        return resolve_vendor(form.user, data.get('vendor'), data.get('vendor_id')) is None
+    except ValidationError as exc:
+        if hasattr(exc, 'error_dict') and 'vendor_id' in exc.error_dict:
+            raise
+        raise ValidationError({'vendor': exc.messages}) from None
+
+
 def update_w9(form: W9Form, data: Mapping[str, Any]) -> W9Form:
     """Save the fields in `data` (only the keys present; see `FIELDS`, plus `vendor`, the typed
     name, and `vendor_id`, the picked vendor) on `form` and file it under that vendor.

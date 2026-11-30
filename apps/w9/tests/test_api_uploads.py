@@ -199,6 +199,32 @@ class TestComplete:
         assert post(client, f'/uploads/{ticket["form_id"]}/complete', other_auth).status_code == 404
         assert post(client, '/uploads/not-a-uuid/complete', auth).status_code == 422
 
+    @pytest.mark.parametrize('source', [FormSource.REQUEST, FormSource.EMAIL])
+    def test_the_owner_cannot_finish_an_upload_that_is_not_theirs_to_finish(
+        self, client, auth, make_w9, fake_storage, source
+    ):
+        """A vendor's upload through a request link completes through the request (which fulfils
+        it and tells the owner), an email's through the intake: the owner's `complete` is a 404
+        and changes nothing, so the request is never left open behind a finished file."""
+        data = samples.pdf_bytes()
+        form = make_w9(uploaded=False, status=W9Status.RECEIVED, source=source, data=data)
+        fake_storage.seed(form.file_key, data)
+
+        response = post(client, f'/uploads/{form.pk}/complete', auth)
+
+        assert response.status_code == 404
+        form.refresh_from_db()
+        assert form.uploaded is False and form.status == W9Status.RECEIVED
+
+    def test_an_upload_through_the_api_and_one_from_the_page_can_be_finished(
+        self, client, auth, make_w9, fake_storage
+    ):
+        for source in (FormSource.API, FormSource.UPLOAD):
+            data = samples.pdf_bytes()
+            form = make_w9(uploaded=False, status=W9Status.RECEIVED, source=source, data=data)
+
+            assert post(client, f'/uploads/{form.pk}/complete', auth).status_code == 200
+
     def test_storage_not_set_up_is_a_503(self, client, auth, make_w9, unconfigured):
         form = make_w9(uploaded=False, status=W9Status.RECEIVED)
 

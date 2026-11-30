@@ -17,7 +17,8 @@ from ..schemas import (
     W9MissingSchema,
 )
 from ..services.listing import missing_vendors
-from .common import DEFAULT_LIMIT, clamp_page, mapped_errors, owned_vendor
+from ..services.tin import redact_full_tin
+from .common import DEFAULT_LIMIT, body_vendor, clamp_page, mapped_errors
 from .router import router
 
 #: The years the dashboard's year select accepts (a 422 outside them).
@@ -29,7 +30,7 @@ Year = Annotated[int | None, Query(ge=MIN_YEAR, le=MAX_YEAR)]  # ty: ignore[call
 def _decision_data(row: W9Decision) -> dict:
     return {
         'vendor_id': row.vendor_id,
-        'vendor_name': row.vendor.name,
+        'vendor_name': redact_full_tin(row.vendor.name),
         'tax_year': row.tax_year,
         'decision': row.decision,
         'note': row.note,
@@ -69,9 +70,9 @@ def set_decision(request, payload: W9DecisionSetSchema):
     """Record the 1099 decision for a vendor and a tax year (this year or one of the four before
     it, by your time zone's calendar): created or updated. `undecided` removes the row unless a
     `note` is sent, and is answered as an `undecided` decision with no `decided_at`. Free: no
-    rate limit and no charge, like the website. 404 for a vendor that isn't yours; 400 for an
+    rate limit and no charge, like the website. 400 for a `vendor_id` that isn't yours (`vendor_id: Unknown vendor.`), an
     unknown decision, a year that can't be set or a note that is too long or holds a taxpayer ID."""
-    vendor = owned_vendor(request, payload.vendor_id)
+    vendor = body_vendor(request, payload.vendor_id)
     with mapped_errors():
         row = services.set_decision(
             request.auth, vendor, payload.tax_year, payload.decision, payload.note
@@ -79,7 +80,7 @@ def set_decision(request, payload: W9DecisionSetSchema):
     if row is None:
         return {
             'vendor_id': vendor.pk,
-            'vendor_name': vendor.name,
+            'vendor_name': redact_full_tin(vendor.name),
             'tax_year': payload.tax_year,
             'decision': 'undecided',
             'note': '',
@@ -114,7 +115,7 @@ def list_missing(
         'results': [
             {
                 'vendor_id': row.vendor.pk,
-                'vendor_name': row.vendor.name,
+                'vendor_name': redact_full_tin(row.vendor.name),
                 'vetted': row.vendor.vetted,
                 'receipt_count': row.activity.count,
                 'totals': [

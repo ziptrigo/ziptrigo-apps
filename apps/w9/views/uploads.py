@@ -29,6 +29,7 @@ from apps.core.json_numbers import whole_number
 
 from ..models import Vendor, W9Form, W9Settings
 from ..services import (
+    OWNER_UPLOAD_SOURCES,
     AccountFrozenError,
     StorageNotConfiguredError,
     ai,
@@ -155,7 +156,7 @@ def upload_complete(request: AuthenticatedHttpRequest, form_id: str) -> HttpResp
     if not limited.allowed:
         return ratelimit.json_response(limited)
 
-    form = get_object_or_404(W9Form, pk=form_id, user=request.user)
+    form = get_object_or_404(W9Form, pk=form_id, user=request.user, source__in=OWNER_UPLOAD_SOURCES)
     try:
         form = complete_upload(form)
     except StorageNotConfiguredError as exc:

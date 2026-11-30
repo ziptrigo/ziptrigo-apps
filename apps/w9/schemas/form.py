@@ -140,12 +140,27 @@ class W9SentSchema(Schema):
     note: str = ''
 
 
+class W9CostConflictSchema(Schema):
+    """The body of the 409 of `POST /forms/{id}/reprocess` when `expected_cost` is no longer what
+    reading costs: `cost` is the real price in credits (send it as `expected_cost` to confirm), and
+    nothing was charged. A 409 for another reason (the W-9 is being read, or changed in another
+    tab) has only `detail`."""
+
+    detail: str
+    cost: int | None = None
+
+
 class W9FileUrlSchema(Schema):
     """A short-lived presigned URL for the W-9's file: `GET` it (no `Authorization` header)
-    within `expires_in` seconds; it downloads as `filename`. Never cache it; ask again."""
+    within `expires_in` seconds; it downloads as `filename`. Never cache it; ask again.
+
+    `filename` and `content_type` describe what the URL serves: the original, or, for an `inline`
+    URL of a HEIC, the JPEG made from it (`<name>.jpg`, `image/jpeg`). Anything shaped like a whole
+    taxpayer ID in the file's name is masked to `••` and its last 4 digits."""
 
     url: str
     filename: str
+    content_type: str
     disposition: Literal['attachment', 'inline']
     expires_in: int
 

@@ -62,7 +62,7 @@
                 <span class="text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap sm:w-24">{{ email.received_at|default:email.created_at|fdate:'compact' }}</span>
                 <span class="min-w-0 flex-1 text-sm">
                     <span class="block truncate text-gray-900 dark:text-gray-100">{% if email.from_address and not email.sender_authenticated %}<span class="text-xs text-gray-500 dark:text-gray-400">claiming to be from</span> {% endif %}{{ email.from_address|default:'(unknown sender)' }}</span>
-                    {% if email.subject %}<span class="block truncate text-xs text-gray-500 dark:text-gray-400">&ldquo;{{ email.subject }}&rdquo;</span>{% endif %}
+                    {% if email.subject %}<span class="block truncate text-xs text-gray-500 dark:text-gray-400">&ldquo;{{ email.safe_subject }}&rdquo;</span>{% endif %}
                 </span>
                 <span class="text-sm sm:text-right">
                     {% if email.accepted %}
@@ -70,7 +70,7 @@
                     {% else %}
                     <span class="text-red-600 dark:text-red-400"><i class="fas fa-xmark mr-1" aria-hidden="true"></i>{{ email.outcome|default:'not accepted' }}</span>
                     {% endif %}
-                    {% if email.note %}<span class="block text-xs text-gray-500 dark:text-gray-400">{{ email.note }}</span>{% endif %}
+                    {% if email.safe_note %}<span class="block text-xs text-gray-500 dark:text-gray-400">{{ email.safe_note }}</span>{% endif %}
                 </span>
             </li>
             {% endfor %}

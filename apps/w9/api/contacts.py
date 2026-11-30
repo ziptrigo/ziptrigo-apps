@@ -21,9 +21,11 @@ from .common import charge, mapped_errors
 from .router import router
 
 
-def _check(*, name: object = None, email: object = None) -> None:
-    """The cheap checks of the fields given (no lock, no write), every refusal together."""
+def _check(*, name: object = None, email: object = None) -> dict[str, str]:
+    """The cheap checks of the fields given (no lock, no write), every refusal together; the
+    cleaned values."""
     errors: dict[str, list[str]] = {}
+    cleaned: dict[str, str] = {}
     for check, value, field in (
         (contacts.clean_name, name, 'name'),
         (contacts.clean_email, email, 'email'),
@@ -31,12 +33,13 @@ def _check(*, name: object = None, email: object = None) -> None:
         if value is None:
             continue
         try:
-            check(value)
+            cleaned[field] = check(value)
         except ValidationError as exc:
             errors.setdefault(field, []).extend(exc.message_dict[field])
     if errors:
         with mapped_errors():
             raise ValidationError(errors)
+    return cleaned
 
 
 def _owned(request, contact_id: UUID) -> W9Contact:
@@ -52,8 +55,11 @@ def list_contacts(request):
 @router.post('/contacts', response={201: W9ContactSchema})
 def create_contact(request, payload: W9ContactCreateSchema):
     """Add a contact at the end of the list. 400 for a missing name or a bad address, the same
-    address as another contact (ignoring case) or too many contacts."""
-    _check(name=payload.name, email=payload.email)
+    address as another contact (ignoring case) or too many contacts: all of them refused before
+    the budget is charged."""
+    cleaned = _check(name=payload.name, email=payload.email)
+    with mapped_errors():
+        contacts.check_new_contact(request.auth, cleaned['email'])
     charge(request, 'W9_EDIT_USER')
     with mapped_errors():
         return 201, contacts.create_contact(request.auth, payload.name, payload.email)
@@ -74,12 +80,16 @@ def reorder_contacts(request, payload: W9ContactOrderSchema):
 def update_contact(request, contact_id: UUID, payload: W9ContactUpdateSchema):
     """Change a contact's name and/or email (only the keys present; `null` leaves one as it is). A
     link already sent to the old address keeps working: it never pointed at the contact. A body
-    that changes nothing spends nothing."""
+    that changes nothing (or sends the values already stored) spends nothing."""
     contact = _owned(request, contact_id)
-    changes = {k: v for k, v in payload.dict(exclude_unset=True).items() if v is not None}
+    sent = {k: v for k, v in payload.dict(exclude_unset=True).items() if v is not None}
+    cleaned = _check(**sent)
+    # What is already stored is not a change: a body of those values spends nothing.
+    changes = {k: v for k, v in cleaned.items() if v != getattr(contact, k)}
     if not changes:
         return contact
-    _check(**changes)
+    with mapped_errors():
+        contacts.check_update_contact(contact, changes.get('email'))
     charge(request, 'W9_EDIT_USER')
     with mapped_errors():
         return contacts.update_contact(contact, **changes)

@@ -25,6 +25,7 @@ from .export import (
     W9ExportSchema,
 )
 from .form import (
+    W9CostConflictSchema,
     W9FileUrlSchema,
     W9FormListSchema,
     W9FormSchema,
@@ -61,6 +62,7 @@ from .share import (
 
 __all__ = [
     'W9ContactCreateSchema',
+    'W9CostConflictSchema',
     'W9ContactOrderSchema',
     'W9ContactSchema',
     'W9ContactUpdateSchema',

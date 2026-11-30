@@ -54,6 +54,23 @@ class TestCreateAndList:
         assert full.status_code == 400
         assert full.json() == {'detail': 'You have too many contacts. Delete one first.'}
 
+    def test_a_duplicate_address_and_the_cap_are_refused_before_the_budget_is_charged(
+        self, client, auth, settings
+    ):
+        add(client, auth, 'Pat', 'pat@harbor-cpa.com')
+        for index in range(MAX_CONTACTS_PER_USER - 1):
+            add(client, auth, f'C{index}', f'c{index}@x.org')
+        limit_rule(settings, 'W9_EDIT_USER', 1)
+
+        assert add(client, auth, 'Dup', 'PAT@harbor-cpa.com').status_code == 400
+        assert add(client, auth, 'One more', 'more@x.org').status_code == 400  # the cap
+        # The one hit of the budget is still whole: a change that can be made spends it.
+        first = get(client, '/contacts', auth).json()[0]
+        assert (
+            patch(client, f'/contacts/{first["id"]}', auth, {'name': 'Renamed'}).status_code == 200
+        )
+        assert patch(client, f'/contacts/{first["id"]}', auth, {'name': 'Again'}).status_code == 429
+
     def test_unknown_keys_are_a_422(self, client, auth):
         assert (
             post(client, '/contacts', auth, {'name': 'a', 'email': 'a@b.org', 'x': 1}).status_code
@@ -86,6 +103,29 @@ class TestChange:
         assert patch(client, f'/contacts/{contact["id"]}', auth, {'name': None}).status_code == 200
         assert patch(client, f'/contacts/{contact["id"]}', auth, {'name': 'x'}).status_code == 200
         assert patch(client, f'/contacts/{contact["id"]}', auth, {'name': 'y'}).status_code == 429
+
+    def test_sending_the_values_already_stored_spends_nothing(self, client, auth, settings):
+        contact = add(client, auth, 'Pat Ledger', 'pat@harbor-cpa.com').json()
+        limit_rule(settings, 'W9_EDIT_USER', 1)
+        path = f'/contacts/{contact["id"]}'
+
+        same = patch(client, path, auth, {'name': ' Pat  Ledger ', 'email': 'pat@Harbor-CPA.com'})
+        assert same.status_code == 200 and same.json()['name'] == 'Pat Ledger'
+        assert patch(client, path, auth, {'name': 'Pat Ledger'}).status_code == 200
+        # A real change still spends the hit, once.
+        assert patch(client, path, auth, {'name': 'Patricia'}).status_code == 200
+        assert patch(client, path, auth, {'name': 'Pat'}).status_code == 429
+
+    def test_a_clash_is_refused_before_the_budget_is_charged(self, client, auth, settings):
+        first = add(client, auth, 'Pat', 'pat@x.org').json()
+        add(client, auth, 'Sam', 'sam@x.org')
+        limit_rule(settings, 'W9_EDIT_USER', 1)
+
+        assert (
+            patch(client, f'/contacts/{first["id"]}', auth, {'email': 'SAM@x.org'}).status_code
+            == 400
+        )
+        assert patch(client, f'/contacts/{first["id"]}', auth, {'name': 'Patty'}).status_code == 200
 
     def test_a_refused_change_is_a_400_and_a_clash_too(self, client, auth):
         first = add(client, auth, 'Pat', 'pat@x.org').json()

@@ -126,6 +126,9 @@ LLC_CLASSES = {'c': 'C corp', 's': 'S corp', 'p': 'partnership'}
 DECISIONS = {'needed': 'needed', 'not-needed': 'not_needed', 'undecided': 'undecided'}
 DECISION_LABELS = {'needed': '1099 needed', 'not_needed': 'No 1099', 'undecided': 'Not decided'}
 
+#: How many vendors one page of the name lookup asks for (the most the API gives).
+VENDOR_PAGE = 100
+
 #: Shown instead of what a person might type by mistake into `--tin-last4`.
 TIN_TOO_LONG = 'Only the last 4 digits are kept. Enter just the last 4 digits of the number.'
 
@@ -176,6 +179,17 @@ def _error_message(response) -> str:
                     'to make a new one.'
                 )
     return text
+
+
+def _cost_of(response) -> int | None:
+    """The real cost a 409 says reading has now (`cost` in its body), or `None` for any other
+    response."""
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    cost = body.get('cost') if isinstance(body, dict) else None
+    return cost if isinstance(cost, int) else None
 
 
 def _check(response) -> None:
@@ -238,21 +252,34 @@ def _vendor_id(ref: str) -> int:
     text = ref.strip()
     if text.isdecimal():
         return int(text)
-    response = api_request(
-        'get',
-        api_url('/receipts/vendors'),
-        params={'q': text, 'limit': 100},
-        headers=get_headers(CLI),
-    )
-    _check(response)
-    found = [
-        vendor
-        for vendor in response.json()['results']
-        if _norm(vendor['name']) == _norm(text)
-        or any(_norm(alias) == _norm(text) for alias in vendor.get('aliases', []))
-    ]
+    # A short name can be a part of the name of many vendors, so the exact one may be past the
+    # first page: read the pages (`count` says how many results there are) until the end, or until
+    # two vendors already match (ambiguous: no need to read on).
+    found: list[dict] = []
+    offset = 0
+    while True:
+        response = api_request(
+            'get',
+            api_url('/receipts/vendors'),
+            params={'q': text, 'limit': VENDOR_PAGE, 'offset': offset},
+            headers=get_headers(CLI),
+        )
+        _check(response)
+        body = response.json()
+        found.extend(
+            vendor
+            for vendor in body['results']
+            if _norm(vendor['name']) == _norm(text)
+            or any(_norm(alias) == _norm(text) for alias in vendor.get('aliases', []))
+        )
+        offset += len(body['results'])
+        if len(found) > 1 or not body['results'] or offset >= body['count']:
+            break
     if not found:
-        raise _fail(f'No vendor called "{ref}". Use its id, or make it with `request`/`edit`.')
+        raise _fail(
+            f'No vendor called "{ref}". Use its id, or make a new one on purpose with '
+            '`edit --new-vendor NAME` or `request`.'
+        )
     if len(found) > 1:
         listed = ', '.join(f'{vendor["name"]} ({vendor["id"]})' for vendor in found)
         raise _fail(f'More than one vendor is called "{ref}": {listed}. Use an id.')
@@ -661,7 +688,10 @@ def w9_edit(
     legal_name: str | None = typer.Option(None, '--legal-name', help='Line 1 of the form.'),
     business_name: str | None = typer.Option(None, '--business-name', help='Line 2 of the form.'),
     vendor: str | None = typer.Option(
-        None, '--vendor', help='File it under this vendor (id or name; a new name makes a vendor).'
+        None, '--vendor', help='File it under this vendor of yours (its id or name).'
+    ),
+    new_vendor: str | None = typer.Option(
+        None, '--new-vendor', help='Make a new vendor with this name and file it under it.'
     ),
     no_vendor: bool = typer.Option(False, '--no-vendor', help='Take it off its vendor.'),
     classification: str | None = typer.Option(
@@ -697,8 +727,8 @@ def w9_edit(
     """
     select_environment(environment)
     get_headers(CLI)
-    if vendor and no_vendor:
-        raise typer.BadParameter('Use --vendor or --no-vendor, not both.')
+    if sum(bool(option) for option in (vendor, new_vendor, no_vendor)) > 1:
+        raise typer.BadParameter('Use only one of --vendor, --new-vendor and --no-vendor.')
     if signed_on and clear_signed_on:
         raise typer.BadParameter('Use --signed-on or --clear-signed-on, not both.')
     if tin_last4 is not None and sum(ch.isdigit() for ch in tin_last4) > 4:
@@ -728,11 +758,11 @@ def w9_edit(
         changes['signed_on'] = None
     if no_vendor:
         changes['vendor'] = None
+    elif new_vendor:
+        changes['vendor'] = new_vendor  # on purpose: a name no vendor has makes a new one
     elif vendor:
-        if vendor.strip().isdecimal():
-            changes['vendor_id'] = int(vendor.strip())
-        else:
-            changes['vendor'] = vendor
+        # Strictly, like every other command: a typo is an error, never a new vendor.
+        changes['vendor_id'] = _vendor_id(vendor)
     if not changes:
         raise typer.BadParameter('Nothing to change: pass at least one option.')
 
@@ -876,7 +906,7 @@ def w9_read(
         params = {'expected_cost': price}
 
     response = _request('post', f'/forms/{form_id}/reprocess', params=params)
-    if response.status_code == 409 and 'The cost changed' in api_error_text(response):
+    if response.status_code == 409 and _cost_of(response) is not None:
         raise _fail(
             'The cost changed since it was shown, so nothing was charged. Run the command again '
             'to see the new price.'
@@ -1195,6 +1225,7 @@ def w9_send(
     get_headers(CLI)
     contact_ids: list[str] = []
     emails: list[str] = []
+    named: list[str] = []
     known: list[dict] | None = None
     for ref in to:
         if '@' in ref:
@@ -1202,9 +1233,11 @@ def w9_send(
         else:
             if known is None:
                 known = _call('get', '/contacts')
-            contact_ids.append(_match_contact(known, ref)['id'])
+            found = _match_contact(known, ref)
+            contact_ids.append(found['id'])
+            named.append(f'{found["name"]} <{found["email"]}>')
     count = len(form_ids)
-    people = ', '.join(emails + [f'contact {i}' for i in contact_ids])
+    people = ', '.join(emails + named)
     _confirm(
         f'Email {count} W-9{"" if count == 1 else "s"} to {people}? They get a link, not the files.',
         yes,

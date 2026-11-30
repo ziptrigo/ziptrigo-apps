@@ -47,6 +47,12 @@ logger = logging.getLogger(__name__)
 #: How long an upload may stay un-completed before `cleanup_uploads` removes it.
 ABANDONED_AFTER = timedelta(hours=24)
 
+#: The sources of a W-9 whose upload the **owner** finishes (the upload page, the API). A vendor's
+#: upload through a request link is finished by the vendor (`vendor_requests.complete_request_upload`,
+#: which fulfils the request and tells the owner), and an email's by the intake: the owner's
+#: `complete` must not reach those rows, or it would mark one uploaded behind the request's back.
+OWNER_UPLOAD_SOURCES = (FormSource.UPLOAD, FormSource.API)
+
 _EXTENSION_TYPES = {
     '.pdf': sniff.PDF,
     '.jpg': sniff.JPEG,

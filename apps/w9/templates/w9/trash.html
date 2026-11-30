@@ -22,7 +22,7 @@
                     <a href="{% url 'w9:detail' w9.pk %}"
                        class="block truncate text-sm font-medium text-sage-600 dark:text-sage-300 hover:underline">{{ row.label }}</a>
                     <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                        {% if w9.classification_text %}{{ w9.classification_text }} &middot; {% endif %}{% if w9.vendor %}{{ w9.vendor.name }} &middot; {% endif %}{% if row.days_left %}deleted in {{ row.days_left }} day{{ row.days_left|pluralize }}{% else %}deleted soon{% endif %}
+                        {% if w9.classification_text %}{{ w9.classification_text }} &middot; {% endif %}{% if w9.vendor %}{{ w9.safe_vendor_name }} &middot; {% endif %}{% if row.days_left %}deleted in {{ row.days_left }} day{{ row.days_left|pluralize }}{% else %}deleted soon{% endif %}
                     </p>
                 </div>
                 <div class="flex items-center gap-3">

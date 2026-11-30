@@ -7,6 +7,7 @@ hooks and the vendor pages), `metering` (storage billing and what waits for cred
 from .accounts import add_stored_bytes, get_account, is_frozen
 from .actions import (
     check_reprocess,
+    check_update_w9,
     clean_fields,
     clean_tin_last4,
     fill_in_myself,
@@ -34,11 +35,26 @@ from .errors import (
     StorageNotConfiguredError,
     UnknownVendorError,
 )
-from .files import can_preview, download_url, preview_url
+from .files import (
+    can_preview,
+    download_name,
+    download_url,
+    preview_content_type,
+    preview_name,
+    preview_url,
+)
 from .lifecycle import purge_form, purge_trash
-from .uploads import UploadTicket, abandon_upload, check_upload, complete_upload, start_upload
+from .uploads import (
+    OWNER_UPLOAD_SOURCES,
+    UploadTicket,
+    abandon_upload,
+    check_upload,
+    complete_upload,
+    start_upload,
+)
 
 __all__ = [
+    'OWNER_UPLOAD_SOURCES',
     'AccountFrozenError',
     'BeingReadError',
     'ChangedElsewhereError',
@@ -51,6 +67,7 @@ __all__ = [
     'add_stored_bytes',
     'can_preview',
     'check_reprocess',
+    'check_update_w9',
     'check_upload',
     'clean_fields',
     'clean_tin_last4',
@@ -58,6 +75,7 @@ __all__ = [
     'current_tax_year',
     'decision_years',
     'decisions_for',
+    'download_name',
     'download_url',
     'fill_in_myself',
     'get_account',
@@ -65,6 +83,8 @@ __all__ = [
     'mark_many_sent',
     'mark_sent',
     'mark_unsent',
+    'preview_content_type',
+    'preview_name',
     'preview_url',
     'reprocess',
     'purge_form',

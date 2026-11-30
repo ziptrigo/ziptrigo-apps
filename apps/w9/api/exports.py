@@ -20,12 +20,12 @@ before `W9_EXPORT_FILES_USER` is charged.
 
 from uuid import UUID
 
-from django.core.exceptions import ValidationError
 from django.http import StreamingHttpResponse
 from ninja.errors import HttpError
 
 from apps.accounts.services.timezones import user_today
 from apps.core import ratelimit
+from apps.core.services.export_errors import ExportStillBuildingError
 from apps.core.services.storage import GET_URL_EXPIRES_SECONDS
 
 from ..models import ExportStatus, W9Export
@@ -186,6 +186,6 @@ def delete_export(request, export_id: UUID):
     export = owned_export(request, export_id)
     try:
         services.delete_export(export)
-    except ValidationError as exc:
+    except ExportStillBuildingError as exc:
         raise HttpError(409, exc.messages[0]) from exc
     return 204, None

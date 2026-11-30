@@ -65,7 +65,7 @@ from django.utils import timezone
 from apps.core.datetime_format import PUBLIC, format_date
 from apps.core.models.exports import ExportStatus
 from apps.core.services import notifications
-from apps.core.services.export_errors import ExportPartMissingError
+from apps.core.services.export_errors import ExportPartMissingError, ExportStillBuildingError
 from apps.core.services.export_names import part_file_name
 from apps.core.services.queue import enqueue_after_commit
 from apps.core.services.zip_stream import S3MultipartWriter, copy_stream
@@ -605,7 +605,7 @@ def delete_export(kind: ExportKind, export: ExportRecord) -> bool:
     """The user deletes an export: its files go now. No refund. Idempotent (returns whether this
     call did it). An export still being prepared can't be deleted."""
     if export.status == ExportStatus.BUILDING:
-        raise ValidationError('This export is still being prepared.')
+        raise ExportStillBuildingError()
     if export.status == ExportStatus.DELETED:
         return False
     return end(kind, export, to=ExportStatus.DELETED)
