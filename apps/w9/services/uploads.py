@@ -100,7 +100,7 @@ def _validate_checksum(checksum_sha256: str) -> str:
     raise ValidationError('The file checksum must be a base64-encoded SHA-256.')
 
 
-def start_upload(
+def check_upload(
     user: User,
     filename: str,
     size: int,
@@ -108,16 +108,16 @@ def start_upload(
     checksum_sha256: str,
     *,
     vendor: Vendor | None = None,
-) -> UploadTicket:
-    """Register a new upload and presign its PUT. `vendor` (one of the user's, from the vendor page
-    or the "Missing W-9" list) is the one the W-9 is for: it is filed under it from the start,
-    though nothing confirms the vendor until the user saves the form.
+) -> tuple[str, str, str]:
+    """Every refusal `start_upload` can make, with no writes: the view runs it *before* it charges
+    the user's upload budget, so a refused request spends none of it. Returns the cleaned
+    `(filename, declared content type, checksum)`.
 
     Raises:
         StorageNotConfiguredError: W-9 storage is not set up on this site.
         AccountFrozenError: the account's storage is unpaid.
-        ValidationError: the vendor isn't the user's, the size is not between 1 byte and `max_file_bytes`, the type is not an
-            allowed one, or the checksum is malformed.
+        ValidationError: the vendor isn't the user's, the size is not between 1 byte and
+            `max_file_bytes`, the type is not an allowed one, or the checksum is malformed.
     """
     if not is_configured():
         raise StorageNotConfiguredError()
@@ -139,7 +139,32 @@ def start_upload(
         raise ValidationError(
             f'This file type is not supported. Use {config.allowed_types_text()}.'
         )
-    checksum_sha256 = _validate_checksum(checksum_sha256)
+    return filename, declared, _validate_checksum(checksum_sha256)
+
+
+def start_upload(
+    user: User,
+    filename: str,
+    size: int,
+    content_type: str,
+    checksum_sha256: str,
+    *,
+    vendor: Vendor | None = None,
+) -> UploadTicket:
+    """Register a new upload and presign its PUT. `vendor` (one of the user's, from the vendor page
+    or the "Missing W-9" list) is the one the W-9 is for: it is filed under it from the start,
+    though nothing confirms the vendor until the user saves the form.
+
+    Raises:
+        StorageNotConfiguredError: W-9 storage is not set up on this site.
+        AccountFrozenError: the account's storage is unpaid.
+        ValidationError: the vendor isn't the user's, the size is not between 1 byte and
+            `max_file_bytes`, the type is not an allowed one, or the checksum is malformed
+            (see `check_upload`).
+    """
+    filename, declared, checksum_sha256 = check_upload(
+        user, filename, size, content_type, checksum_sha256, vendor=vendor
+    )
 
     form = W9Form(
         user=user,

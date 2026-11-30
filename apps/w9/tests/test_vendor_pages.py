@@ -196,7 +196,7 @@ class TestVendorPage:
 
         content = web.get(reverse('vendors:detail', args=[vendor.pk])).content.decode()
 
-        assert 'Only a vendor with no receipts or W-9s can be deleted' in content
+        assert 'Only a vendor with no receipts or W-9 records can be deleted' in content
 
     def test_aliases_from_a_w9_are_labelled(self, web, funded_user, make_w9):
         from ..services import update_w9

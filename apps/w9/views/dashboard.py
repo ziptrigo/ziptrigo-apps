@@ -32,6 +32,7 @@ from ..services.listing import (
     activity_for,
     filter_forms,
     form_counts,
+    missing_count,
     missing_vendors,
     year_choices,
 )
@@ -64,8 +65,14 @@ def list_context(
     this_year = current_tax_year(user)
     year = parsed.year or this_year
     counts = form_counts(user)
-    missing_rows = missing_vendors(user, year, vetted_only=parsed.vetted_only)
-    tab_counts = _tab_counts(counts, len(missing_rows))
+    # The rows (and their totals) only for the Missing tab; the others need just the number.
+    missing_rows: list = []
+    if parsed.tab == TAB_MISSING:
+        missing_rows = missing_vendors(user, year, vetted_only=parsed.vetted_only)
+        missing_total = len(missing_rows)
+    else:
+        missing_total = missing_count(user, year, vetted_only=parsed.vetted_only)
+    tab_counts = _tab_counts(counts, missing_total)
 
     context: dict = {
         'parsed': parsed,

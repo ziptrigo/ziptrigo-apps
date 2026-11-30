@@ -19,6 +19,7 @@ from django.http import HttpResponse
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.views.decorators.csrf import ensure_csrf_cookie
+from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from apps.accounts.http import AuthenticatedHttpRequest
@@ -36,6 +37,7 @@ from ..models import (
     TinType,
     W9Form,
     W9Settings,
+    W9Status,
 )
 from ..services import (
     AccountFrozenError,
@@ -52,6 +54,7 @@ from ..services import (
     update_w9,
 )
 from ..services.listing import live_forms
+from ..services.storage import is_configured
 from .common import form_error_lines, message_response, owned_form, render_page
 
 logger = logging.getLogger(__name__)
@@ -118,7 +121,6 @@ def detail_context(request: AuthenticatedHttpRequest, form: W9Form) -> dict:
     user = request.user
     account = get_account(user)
     frozen = account.is_frozen
-    from ..services.storage import is_configured
 
     unconfigured = not is_configured()
     year = current_tax_year(user)
@@ -153,8 +155,9 @@ def detail_context(request: AuthenticatedHttpRequest, form: W9Form) -> dict:
         'dashboard_url': reverse('w9:dashboard'),
         'self_url': reverse('w9:detail', args=[form.pk]),
         'notes_max': MAX_NOTES_LENGTH,
-        'missing': form.missing_required_fields if form.status != 'failed' else [],
+        'missing': form.missing_required_fields if form.status != W9Status.FAILED else [],
         'trash_days': W9Settings.load().trash_days,
+        'can_mark_sent': form.status == W9Status.READY,
         'show_other': form.tax_classification == TaxClassification.OTHER,
         'show_llc': form.tax_classification == TaxClassification.LLC,
     }
@@ -163,11 +166,17 @@ def detail_context(request: AuthenticatedHttpRequest, form: W9Form) -> dict:
 @login_required
 @require_http_methods(['GET', 'POST'])
 @ensure_csrf_cookie
+@sensitive_post_parameters('tin_last4')  # a refused whole number never reaches an error report
 def detail(request: AuthenticatedHttpRequest, form_id: str) -> HttpResponse:
     form = owned_form(request, form_id)
     if request.method == 'POST':
-        return _save(request, form)
-    return render_page(request, 'w9/detail.html', detail_context(request, form))
+        response = _save(request, form)
+    else:
+        response = render_page(request, 'w9/detail.html', detail_context(request, form))
+    # The page embeds a presigned URL of a document that carries a taxpayer ID, and the typed
+    # details: no shared or back-button cache keeps it.
+    response['Cache-Control'] = 'private, no-store'
+    return response
 
 
 def _fail(

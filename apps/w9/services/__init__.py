@@ -21,18 +21,20 @@ from .decisions import (
     decisions_for,
     set_decision,
 )
-from .errors import AccountFrozenError, StorageNotConfiguredError
+from .errors import AccountFrozenError, StorageNotConfiguredError, UnknownVendorError
 from .files import can_preview, download_url, preview_url
 from .lifecycle import purge_form, purge_trash
-from .uploads import UploadTicket, abandon_upload, complete_upload, start_upload
+from .uploads import UploadTicket, abandon_upload, check_upload, complete_upload, start_upload
 
 __all__ = [
     'AccountFrozenError',
     'StorageNotConfiguredError',
+    'UnknownVendorError',
     'UploadTicket',
     'abandon_upload',
     'add_stored_bytes',
     'can_preview',
+    'check_upload',
     'clean_fields',
     'clean_tin_last4',
     'complete_upload',

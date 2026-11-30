@@ -5,9 +5,13 @@
 Trash, an unfinished upload) and a `W9Decision`. `count` / `exists` are those guards; `annotate`
 (`w9_count`) is the number the user sees: finished uploads that are not in the Trash.
 
+**Wording**: what a vendor has is "W-9 records" (a W-9 or a 1099 decision, either one blocks a
+delete), so the refusals read "still has W-9 records" even for a vendor with only a decision.
+
 **Merge** (`reassign_w9`): the W-9s of the merged vendors move to the one kept. A decision for the
 same tax year on both: the kept vendor's stays unless it says nothing ("not decided", a note
-aside) and the other one does, in which case the decided one is taken; the rest are dropped.
+aside) and the other one does, in which case the decided one is taken; the rest are dropped. The
+note of the row that is dropped is joined to the winner's (`join_notes`), never lost.
 
 **On the pages**: the "W-9" column of the list (`vendor_column`), the card on a vendor's page
 (`vendor_section`: the current W-9, the decisions by year, earlier W-9s) and the "No W-9" tab.
@@ -26,7 +30,7 @@ from apps.accounts.models import User
 from apps.vendors import registry
 from apps.vendors.registry import VendorColumn, VendorSection, VendorTab
 
-from ..models import Decision, Vendor, W9Decision, W9Form, W9Status
+from ..models import MAX_DECISION_NOTE_LENGTH, Decision, Vendor, W9Decision, W9Form, W9Status
 from .decisions import current_tax_year, decision_years, decisions_for
 from .listing import live_forms, without_live_form
 
@@ -70,6 +74,18 @@ def annotate_w9_count(queryset: QuerySet) -> QuerySet:
     )
 
 
+def join_notes(winner: str, other: str) -> str:
+    """`winner`'s note with `other`'s after it (a blank line between), for the two rows of one tax
+    year a merge brings together. Nothing is added when `other` is empty or already in `winner`;
+    the result is cut to the note's limit."""
+    winner, other = winner.strip(), other.strip()
+    if not other or other in winner:
+        return winner
+    if not winner:
+        return other[:MAX_DECISION_NOTE_LENGTH]
+    return f'{winner}\n\n{other}'[:MAX_DECISION_NOTE_LENGTH]
+
+
 def reassign_w9(keep: Vendor, others: Sequence[Vendor]) -> list[Any]:
     """Merge (`VendorUse.reassign`): the W-9s of `others` move to `keep`, and so do their decisions
     where `keep` has none for that year (see the module docstring for a clash)."""
@@ -87,10 +103,16 @@ def reassign_w9(keep: Vendor, others: Sequence[Vendor]) -> list[Any]:
             W9Decision.objects.filter(pk=row.pk).update(vendor=keep)
             kept[row.tax_year] = row
         elif existing.decision == Decision.UNDECIDED and row.decision != Decision.UNDECIDED:
+            # The decided row wins; the note of the "not decided" one it replaces comes along.
+            row.note = join_notes(row.note, existing.note)
             existing.delete()
-            W9Decision.objects.filter(pk=row.pk).update(vendor=keep)
+            W9Decision.objects.filter(pk=row.pk).update(vendor=keep, note=row.note)
             kept[row.tax_year] = row
         else:
+            joined = join_notes(existing.note, row.note)
+            if joined != existing.note:
+                existing.note = joined
+                W9Decision.objects.filter(pk=existing.pk).update(note=joined)
             row.delete()
     return []
 
@@ -197,8 +219,8 @@ def no_w9_tab(user: User) -> list[VendorTab]:
 
 VENDOR_USE = registry.VendorUse(
     label='w9',
-    noun='W-9s',
-    singular='W-9',
+    noun='W-9 records',
+    singular='W-9 record',
     count=count_by_vendor,
     exists=exists_for_vendor,
     annotate=annotate_w9_count,

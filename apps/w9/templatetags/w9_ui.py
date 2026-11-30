@@ -35,7 +35,8 @@ def w9_status_pill(form: W9Form) -> SafeString:
     if form.sent_at is not None:
         return pill_html(
             'green',
-            f'Sent {format_date(form.sent_at.date(), "full")}',
+            # The datetime itself, not `.date()` (the UTC day): it is converted to the user's zone.
+            f'Sent {format_date(form.sent_at, "full")}',
             icon='fas fa-check',
         )
     label, icon, tone = _STATUS_PILLS.get(

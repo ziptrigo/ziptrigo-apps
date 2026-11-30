@@ -8,7 +8,7 @@ Not rate limited, like the other single-row owner writes (one `UPDATE` or `DELET
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
-from django.http import HttpResponse
+from django.http import Http404, HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -20,7 +20,7 @@ from apps.core.htmx import is_htmx
 
 from ..forms import DecisionForm
 from ..models import Decision, Vendor
-from ..services import current_tax_year, decisions_for, set_decision
+from ..services import UnknownVendorError, current_tax_year, decisions_for, set_decision
 from ..services.vendors import section_context
 from .common import message_response, owned_vendor
 
@@ -56,6 +56,9 @@ def decision_set(request: AuthenticatedHttpRequest) -> HttpResponse:
             form.cleaned_data['decision'],
             form.cleaned_data['note'],
         )
+    except UnknownVendorError:
+        # Merged away or deleted in another tab since the page was drawn.
+        raise Http404('Vendor not found') from None
     except ValidationError as exc:
         lines = validation_lines(exc, _LABELS)
         if is_htmx(request):

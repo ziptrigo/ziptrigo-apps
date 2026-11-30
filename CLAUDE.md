@@ -3737,7 +3737,7 @@ moved the Vendors page out of Receipts into `/vendors/` and added the vendor pag
   release's container recreates during that same deploy is as harmless as before and goes the next time the function runs.
 - **Services** (`services/`: `names.py` (`clean_name`, `normalize_key`, `check_name`), `aliases.py`,
   `matching.py` (`find_vendor`, `create_with_alias`, `match_vendor`, `vet_vendor`), `editing.py`
-  (`rename_vendor`, `set_vetted`, `merge_vendors`, `delete_vendor`, `drop_if_orphan`, `lock_vendor`, which Receipts' `lock_vendor_for_assignment` calls),
+  (`rename_vendor`, `set_vetted`, `merge_vendors`, `delete_vendor`, `drop_if_orphan`, `lock_vendor`, which Receipts' `lock_vendor_for_assignment` calls and which returns the row read under the lock, or `None` when it is gone),
   `listing.py` (`list_vendors`, `filter_by_name`, `vendor_counts`, `suggest_vendors`, `with_alias_names`), `errors.py`
   (`VendorNameTaken`), all re-exported from `__init__.py`, whose docstring is the long version). The rules, messages and lock order are
   exactly those described under "Receipts" > "Vendors". What used to touch `Receipt` goes through the
@@ -8670,7 +8670,12 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
   (`services.actions.clean_tin_last4`: `4417`, and the masks people copy, `••4417`, `xx4417`, `***-4417`); a number
   with **more than four digits** is refused with "Only the last 4 digits are kept." (and anything else not four
   digits with "Enter the last 4 digits of the number.") before anything is written, and the typed value is not put
-  back in the error. The rest of the number stays only inside the file. The admin shows `EIN ••4417` and never a
+  back in the error. **The free-text fields `notes` and `address` refuse a whole number too** (`contains_full_tin`:
+  nine digits in a row, or the `NNN-NN-NNNN` / `NN-NNNNNNN` shapes with a hyphen or spaces, never across a line) with "Only
+  the last 4 digits are kept. Remove the full number." keyed to the field and never echoing the value; a ZIP or ZIP+4
+  (`12345-6789`), a ten digit phone number and the common phone formats pass. A save that is refused writes nothing, and the
+  detail view is `@sensitive_post_parameters('tin_last4')`, so a typed number never reaches an error report. The rest of the
+  number stays only inside the file. The admin shows `EIN ••4417` and never a
   file key, SHA-256 or checksum (`W9FormAdmin.exclude`).
 - **Storage** (`services/storage.py`): the shared app bucket, keys `w9/users/<user_id>/files/<form_id>` (id only, never the
   name; everything of a user under one prefix, so deleting an account is one `delete_prefix`), `signature_version='s3v4'`.
@@ -8696,7 +8701,9 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
   **a rejected upload deletes the object and the row** and raises, since there is nothing to review; success is one
   conditional `UPDATE ... WHERE uploaded=false`, `stored_bytes` + the size, status `needs_review`). `abandon_upload`
   and the hourly `w9.cleanup_uploads` job remove uploads not completed within 24 h. `POST /w9/upload/start/` (422
-  rejected or an unknown / foreign vendor, 402 frozen, 503 not configured, 429) and `POST /w9/upload/<id>/complete/`
+  rejected or an unknown / foreign vendor, 402 frozen, 503 not configured, 429; **validated first, charged after**:
+  `uploads.check_upload` makes every refusal -- storage, frozen, vendor, size, type, checksum -- with no writes before
+  `W9_UPLOAD_USER` is spent, so a refused request spends none of it) and `POST /w9/upload/<id>/complete/`
   (422, 503, 429, 404 another user's); `whole_number` for the size. Rate limits `W9_UPLOAD_USER` (60/hour),
   `W9_UPLOAD_COMPLETE_USER` (240/min, charged **first**, like Receipts') and `W9_DOWNLOAD_USER` (60/min).
   `static/w9/js/upload.js` is Receipts' script with the vendor id and W-9 wording (products can't share a static
@@ -8712,7 +8719,12 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
   key another vendor holds is not taken. The status is `ready` with a vendor **and** a legal name, else `needs_review`
   (a W-9 being read, `received`/`processing`, keeps its status). The vendor it leaves goes through `drop_if_orphan`. The
   fields the user changed are added to `user_edited_fields`. **Lock order**: the vendor first (`lock_vendor`,
-  `FOR NO KEY UPDATE`), then the W-9 row (`select_for_update(of=('self',))`), as everywhere vendors are involved. A trashed
+  `FOR NO KEY UPDATE`), then the W-9 row (`select_for_update(of=('self',))`), as everywhere vendors are involved. **The vendor
+  is read again under its lock** (`lock_vendor` now returns the row, or `None` when it is gone): one merged away or deleted in
+  another tab since it was looked up is `vendor_id: That vendor no longer exists. Reload the page and try again.` (a 422), never
+  a foreign key to a deleted row. A save with **no `vendor` key** still locks the W-9's own vendor first (the aliases are written
+  for it), reading its id just before and checking under the W-9's lock that it did not change (a merge in between: "This W-9 was
+  changed in another tab. ..."). A trashed
   W-9 ("Restore the W-9 before changing it.") and an unfinished upload cannot be saved. `forms.W9Form` is the page's
   form (Receipts' `ReceiptForm` shape: it runs the services' checks to report every problem at once; the date is ISO
   only, what the date field sends). The view (`POST /w9/<id>/`, htmx or plain) answers a 422 with `Label: message` lines
@@ -8732,13 +8744,17 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
   are paused until you add credits." and a site with no storage "W-9 files can't be shown until the site's storage is set
   up."), "Earlier W-9s from this vendor", and on the right the form and the **Accounting** box: **Mark as sent** (an
   optional note, `POST /w9/<id>/sent/`, stamps `sent_at` with a conditional `UPDATE`, never twice; `Mark as not sent` clears it;
-  both refused on a trashed W-9), and the **1099 decision for the current tax year** (see below). **Move to trash**
+  both refused on a trashed W-9; **marking needs a ready W-9** (a vendor and a legal name): otherwise "Finish the W-9 (vendor
+  and legal name) before marking it as sent." as a 422 / flash, the button is replaced by that line, and the bulk action
+  ignores W-9s that aren't ready; the "Sent <date>" pill converts the datetime to the user's zone like the page's date). The
+  page is `Cache-Control: private, no-store` (it embeds a presigned URL), and the **1099 decision for the current tax year** (see below). **Move to trash**
   (confirmation modal, `POST /w9/<id>/trash/`) and a trashed W-9 opens read-only (`<fieldset disabled>`) with **Restore**.
   Another user's W-9, or one with `uploaded=False`, is a **404** on every endpoint.
 - **1099 decisions** (`services/decisions.py`, `views/decisions.py`, `POST /w9/decisions/`: `vendor`, `tax_year`, `decision`,
   `note`, `ctx` = `page` or `vendor`). A year with no row is "not decided"; setting it back to "not decided" **deletes the
   row unless it has a note**; the years that can be set are the current one **by the user's own calendar**
   (`current_tax_year`, `user_today`) and the four before it (`decision_years`); `set_decision` takes the vendor lock first
+  (and reads the vendor again under it: one that is gone is `UnknownVendorError`, a 404 in the view)
   and uses `update_or_create`. htmx answers `partials/decision_box.html` (the W-9's page, this year only, the radios
   save on `change`) or `partials/vendor_section.html` (the vendor page's card, five years of radios); a refusal is a 422
   into `#w9-decision-msg` / `#w9-vendor-msg`; without htmx a flash and a redirect to the same-site `next` (else the vendor's
@@ -8759,13 +8775,16 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
   added)**, the last date and **Upload W-9** (`?vendor=<id>`); the year select offers this year and the four before, "Vetted
   vendors only" is ticked by default (`filters_posted` marks a submitted form so an unticked box means "off"; the URL
   carries `vetted=0` only then), and the select and the box refresh the list with their own `hx-get` + `hx-include`
-  (inside the swapped partial, so the usual `from:` listeners would be lost). Three queries however many vendors.
+  (inside the swapped partial, so the usual `from:` listeners would be lost). Three queries however many vendors. **The rows
+  are built only on the Missing tab**: the other tabs' number is `listing.missing_count` (the apps' activity, the heavy part,
+  and one `COUNT`, no vendor rows, totals or sort).
 - **On the shared Vendors pages** (`services/vendors.py`, registered from `W9Config.ready()` as `VENDOR_USE`, label
-  `w9`, `noun='W-9s'`): `count` / `exists` (the guards: **W-9s of any state, the Trash and unfinished uploads included, and
+  `w9`, `noun='W-9 records'`, `singular='W-9 record'`: a W-9 or a decision, either blocks a delete): `count` / `exists` (the guards: **W-9s of any state, the Trash and unfinished uploads included, and
   decisions**), `annotate` (`w9_count`, the display number: finished uploads not in the Trash, so a vendor with only a trashed
-  W-9 or a decision still can't be deleted and the refusal says "still has W-9s"), `reassign` (a merge moves the W-9s; a
+  W-9 or a decision still can't be deleted and the refusal says "still has W-9 records"), `reassign` (a merge moves the W-9s; a
   **decision clash** on one tax year keeps the kept vendor's unless it is "not decided" and the other one is decided, then
-  the decided one is taken; among several merged vendors the one updated last wins; the rest are dropped), no `renamed` or
+  the decided one is taken; among several merged vendors the one updated last wins; the rest are dropped; **the dropped row's
+  note is joined to the winner's** (`join_notes`, a blank line between, not repeated, cut to the note's limit), never lost), no `renamed` or
   `merged` (the legal name is the form's own), `column` (**W-9**: "On file, sent" / "On file, to send" / "On file, needs review"
   linking to the current W-9 (the live one **signed last**, undated last), **Missing** (amber, links to
   `/w9/upload/?vendor=<id>`) for a vendor with no W-9 and activity this year, else a dash; one query for the forms plus the
@@ -8804,7 +8823,9 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
   list of what the user can delete; `terms.md` names the product. `TERMS_VERSION` and `EFFECTIVE_DATE` are **`2026-11-29`**
   (every signed-in user is asked to accept again).
 - **Tests**: `apps/w9/tests/` (`test_uploads.py`, `test_actions.py` (the taxpayer-ID rules, the vendor rules, sent, trash),
-  `test_decisions.py`, `test_listing.py` (tabs, the Missing query and its query count), `test_vendor_hooks.py` (the guards, merge
+  `test_decisions.py`, `test_listing.py` (tabs, the Missing query and its query count), `test_review_fixes.py` (the review of
+  #367: a vendor gone before its lock, the lock order, the sent pill in a non-UTC zone, taxpayer IDs in free text, refusals that
+  spend no upload budget, the cheap Missing count, notes through a merge, mark as sent needing a ready W-9), `test_vendor_hooks.py` (the guards, merge
   with a decision clash, the column states, the tab, the card, query counts), `test_vendor_pages.py` (the pages with the real
   registry), the `test_views_*` files (every view: 404s for another user's rows, 422s, 402/503, rate limits, htmx and plain),
   `test_metering.py`, `test_lifecycle.py`, `test_wiring.py` (product, checks, jobs, admin, costs, database defaults), with

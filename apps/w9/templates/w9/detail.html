@@ -91,7 +91,7 @@
                     {% csrf_token %}
                     <button type="submit" class="btn inline-flex items-center rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-sm hover:bg-gray-50 dark:hover:bg-gray-700">Mark as not sent</button>
                 </form>
-                {% else %}
+                {% elif can_mark_sent %}
                 <button type="button" x-show="!noting" @click="noting = true"
                         class="btn inline-flex items-center rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-sm hover:bg-gray-50 dark:hover:bg-gray-700">
                     <i class="fas fa-check mr-2" aria-hidden="true"></i>Mark as sent
@@ -105,6 +105,8 @@
                     <button type="submit" class="btn inline-flex items-center rounded-lg bg-brand-primary px-3 py-1.5 text-sm font-medium text-gray-900 hover:bg-sage-400">Mark as sent</button>
                     <button type="button" @click="noting = false" class="text-sm text-gray-500 dark:text-gray-400 hover:underline">Cancel</button>
                 </form>
+                {% else %}
+                <p class="text-sm text-gray-500 dark:text-gray-400" data-w9-not-ready>Finish the W-9 (vendor and legal name) before marking it as sent.</p>
                 {% endif %}
             </div>
             <div id="w9-sent-msg" class="mt-1 text-sm"></div>

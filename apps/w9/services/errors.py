@@ -18,3 +18,13 @@ class StorageNotConfiguredError(ValidationError):
 
     def __init__(self) -> None:
         super().__init__(self.MESSAGE)
+
+
+class UnknownVendorError(ValidationError):
+    """The vendor is not the user's, or is gone (merged away or deleted in another tab since it was
+    looked up). The decision view answers a 404; a form save shows it under the vendor field."""
+
+    MESSAGE = 'Unknown vendor.'
+
+    def __init__(self, message: str = MESSAGE) -> None:
+        super().__init__(message)

@@ -40,7 +40,7 @@ class TestRegistration:
         use = next(use for use in registry.uses() if use.label == 'w9')
 
         assert use is VENDOR_USE
-        assert (use.noun, use.singular) == ('W-9s', 'W-9')
+        assert (use.noun, use.singular) == ('W-9 records', 'W-9 record')
         assert use.count_field == 'w9_count'
         assert None not in (use.column, use.section, use.tabs, use.annotate, use.exists)
         assert use.activity is None  # W-9 Tracker has no receipts of its own
@@ -104,9 +104,9 @@ class TestGuards:
         with_decision = make_vendor(funded_user, 'WithDecision')
         decision(funded_user, with_decision, 2025, Decision.NEEDED)
 
-        with pytest.raises(ValidationError, match='still has W-9s'):
+        with pytest.raises(ValidationError, match='still has W-9 records'):
             delete_vendor(with_form)
-        with pytest.raises(ValidationError, match='still has W-9s'):
+        with pytest.raises(ValidationError, match='still has W-9 records'):
             delete_vendor(with_decision)
 
         assert Vendor.objects.filter(pk__in=[with_form.pk, with_decision.pk]).count() == 2
@@ -115,7 +115,7 @@ class TestGuards:
         vendor = make_vendor(funded_user, 'ACME')
         make_w9(vendor=vendor, deleted_at=timezone.now())
 
-        with pytest.raises(ValidationError, match='still has W-9s'):
+        with pytest.raises(ValidationError, match='still has W-9 records'):
             delete_vendor(vendor)
 
     def test_an_unvetted_vendor_with_a_w9_is_not_dropped_as_an_orphan(self, funded_user, make_w9):
@@ -183,7 +183,7 @@ class TestMerge:
         merge_vendors(keep, [other])
 
         row = W9Decision.objects.get()
-        assert (row.vendor_id, row.note) == (keep.pk, 'a')
+        assert (row.vendor_id, row.note) == (keep.pk, 'a\n\nb')
 
     def test_merging_several_at_once(self, funded_user, make_w9):
         keep = make_vendor(funded_user, 'ACME')

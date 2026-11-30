@@ -92,18 +92,24 @@ def year_choices(current: int) -> list[int]:
     return [current - back for back in range(YEAR_CHOICES)]
 
 
-def missing_vendors(user: User, year: int, *, vetted_only: bool = True) -> list[MissingRow]:
-    """The vendors with activity in `year` (any app: `registry.activity_of`) and no W-9 on file,
-    by name; `vetted_only` leaves out the ones the user never confirmed (a vendor the pipeline
-    created from a receipt). Three queries however many vendors there are."""
-    active = registry.activity_of(user, year)
-    if not active:
-        return []
+def _missing_queryset(user: User, active: dict[int, Activity], *, vetted_only: bool) -> QuerySet:
     vendors = without_live_form(Vendor.objects.filter(user=user, pk__in=list(active)))
     if vetted_only:
         vendors = vendors.filter(vetted_at__isnull=False)
+    return vendors
+
+
+def missing_vendors(user: User, year: int, *, vetted_only: bool = True) -> list[MissingRow]:
+    """The vendors with activity in `year` (any app: `registry.activity_of`) and no W-9 on file,
+    by name; `vetted_only` leaves out the ones the user never confirmed (a vendor the pipeline
+    created from a receipt). Two queries per app that reports activity plus one for the vendors,
+    however many vendors there are. Only the Missing W-9 tab needs the rows: the other tabs ask
+    for `missing_count`."""
+    active = registry.activity_of(user, year)
+    if not active:
+        return []
     rows = []
-    for vendor in vendors.order_by('name', 'pk'):
+    for vendor in _missing_queryset(user, active, vetted_only=vetted_only).order_by('name', 'pk'):
         item = active[vendor.pk]
         totals = sorted(item.totals.items(), key=lambda pair: (pair[0] == '', pair[0]))
         rows.append(MissingRow(vendor=vendor, activity=item, totals=totals))
@@ -112,7 +118,13 @@ def missing_vendors(user: User, year: int, *, vetted_only: bool = True) -> list[
 
 
 def missing_count(user: User, year: int, *, vetted_only: bool = True) -> int:
-    return len(missing_vendors(user, year, vetted_only=vetted_only))
+    """How many vendors `missing_vendors` would list, for the tab's number: the apps' activity
+    (the heavy part: it aggregates the year) and then one `COUNT`, without loading the vendors,
+    ordering them or building their totals."""
+    active = registry.activity_of(user, year)
+    if not active:
+        return 0
+    return _missing_queryset(user, active, vetted_only=vetted_only).count()
 
 
 def activity_for(user: User, year: int, vendor_ids: list[int]) -> dict[int, Activity]:

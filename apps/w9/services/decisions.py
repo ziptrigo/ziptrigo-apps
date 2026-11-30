@@ -16,6 +16,7 @@ from apps.vendors.models import Vendor
 from apps.vendors.services import lock_vendor
 
 from ..models import MAX_DECISION_NOTE_LENGTH, Decision, W9Decision
+from .errors import UnknownVendorError
 
 #: How many tax years back (besides the current one) a decision can be set for.
 YEARS_BACK = 4
@@ -46,11 +47,12 @@ def set_decision(
     `None` when the year went back to "not decided" with no note (its row is removed).
 
     Raises:
-        ValidationError: an unknown decision, a year that can't be set, a note that is too long, or
-            a vendor that isn't the user's.
+        UnknownVendorError: the vendor isn't the user's, or is gone (merged away or deleted since
+            it was looked up: it is read again under its lock).
+        ValidationError: an unknown decision, a year that can't be set, or a note that is too long.
     """
     if vendor.user_id != user.pk:
-        raise ValidationError('Unknown vendor.')
+        raise UnknownVendorError()
     if decision not in Decision.values:
         raise ValidationError({'decision': 'Choose 1099 needed, No 1099 or Not decided.'})
     if tax_year not in decision_years(current_tax_year(user)):
@@ -62,7 +64,9 @@ def set_decision(
         )
     with transaction.atomic():
         # Vendor first, then this app's rows: the order a merge of the vendor takes too.
-        lock_vendor(vendor.pk)
+        locked = lock_vendor(vendor.pk)
+        if locked is None or locked.user_id != user.pk:
+            raise UnknownVendorError()
         if decision == Decision.UNDECIDED and not note:
             W9Decision.objects.filter(user=user, vendor=vendor, tax_year=tax_year).delete()
             return None

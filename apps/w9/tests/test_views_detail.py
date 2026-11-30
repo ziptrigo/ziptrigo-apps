@@ -385,7 +385,7 @@ class TestSave:
 
 class TestSentAndTrash:
     def test_mark_as_sent_with_a_note(self, web, make_w9):
-        form = make_w9()
+        form = make_w9(status=W9Status.READY)
 
         response = web.post(url(form, 'w9:mark-sent'), {'sent_note': 'emailed to Sam'})
 
@@ -394,7 +394,7 @@ class TestSentAndTrash:
         assert form.sent_at is not None and form.sent_note == 'emailed to Sam'
 
     def test_mark_as_sent_flash(self, web, make_w9):
-        form = make_w9()
+        form = make_w9(status=W9Status.READY)
 
         response = web.post(url(form, 'w9:mark-sent'), follow=True)
 

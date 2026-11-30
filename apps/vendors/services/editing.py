@@ -29,11 +29,15 @@ from .errors import VendorNameTaken
 from .names import check_name, normalize_key
 
 
-def lock_vendor(vendor_id: int) -> None:
+def lock_vendor(vendor_id: int) -> Vendor | None:
     """Take the vendor row lock a rename or merge takes (`FOR NO KEY UPDATE`), for a caller that
     is about to update the vendor while holding one of its own rows' locks and so must take the
-    vendor first. Call it inside the transaction the lock should last for."""
-    Vendor.objects.select_for_update(no_key=True).filter(pk=vendor_id).first()
+    vendor first. Call it inside the transaction the lock should last for.
+
+    Returns the row as it is **now, under the lock**, or `None` when it is gone (merged away or
+    deleted since the caller looked it up): the lock alone fails for nothing, so a caller that
+    looked the vendor up earlier must use this answer, not its stale copy."""
+    return Vendor.objects.select_for_update(no_key=True).filter(pk=vendor_id).first()
 
 
 def drop_if_orphan(vendor_id: int | None) -> bool:

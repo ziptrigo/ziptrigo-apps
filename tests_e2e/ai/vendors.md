@@ -228,14 +228,14 @@ Out of scope: the JWT API for vendors (`/api/receipts/vendors`, covered by the u
 ### VEND-16 Merge and delete with W-9s
 
 **Purpose:** merging moves W-9s and decisions, and a vendor with a W-9 or a decision cannot be deleted.
-**Preconditions:** two vendors **A** and **B** with a W-9 each (`w9.md`), and a decision for the same year on both: A "1099 needed", B "No 1099"; another year decided only on B.
+**Preconditions:** two vendors **A** and **B** with a W-9 each (`w9.md`), and a decision for the same year on both: A "1099 needed" with the note `contractor`, B "No 1099" with the note `under the limit`; another year decided only on B.
 
 | # | Action | Expected result |
 |---|---|---|
-| 1 | On `/vendors/` open B's row menu. | **Delete** is grayed (it has W-9s) with "Only a vendor with no receipts or W-9s can be deleted. Merge it into another vendor instead." |
-| 2 | Open the page of a vendor whose only W-9 is in the Trash, click **Delete** and confirm. | A red flash "<name> still has W-9s. Merge it into another vendor instead of deleting it." (a trashed W-9 still blocks the delete: the page cannot tell, since it counts only W-9s outside the Trash; delete the W-9 forever first). |
-| 3 | Merge B into A (B's menu > **Merge into…** > A). | The dialog's vendor list shows each vendor's usage ("· 1 W-9") and the merge succeeds with the usual flash. |
-| 4 | Open A's page. | Both W-9s are in the card (the newest signed is current, the other under **Earlier W-9s**). The year both had decided shows A's decision (**1099 needed**); the year only B had decided now shows B's decision. |
+| 1 | On `/vendors/` open B's row menu. | **Delete** is grayed (it has W-9 records) with "Only a vendor with no receipts or W-9 records can be deleted. Merge it into another vendor instead." |
+| 2 | Open the page of a vendor whose only W-9 is in the Trash, click **Delete** and confirm. | A red flash "<name> still has W-9 records. Merge it into another vendor instead of deleting it." (a trashed W-9 still blocks the delete: the page cannot tell, since it counts only W-9s outside the Trash; delete the W-9 forever first). |
+| 3 | Merge B into A (B's menu > **Merge into…** > A). | The dialog's vendor list shows each vendor's usage ("· 1 W-9 record") and the merge succeeds with the usual flash. |
+| 4 | Open A's page. | Both W-9s are in the card (the newest signed is current, the other under **Earlier W-9s**). The year both had decided shows A's decision (**1099 needed**); the year only B had decided now shows B's decision. The shared year's note reads `contractor`, a blank line, then `under the limit` (the dropped decision's note is kept, not lost). |
 | 5 | Open the W-9 that was B's. | It is filed under A. |
 | 6 | Rename A on its page. | The W-9 pages, the W-9 list rows and the card show the new name; the legal names on the forms are unchanged. |
 

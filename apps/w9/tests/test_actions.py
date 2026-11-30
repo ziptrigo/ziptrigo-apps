@@ -280,7 +280,7 @@ class TestUpdateW9:
 
 class TestSent:
     def test_marks_with_a_note_once(self, make_w9):
-        form = make_w9()
+        form = make_w9(status=W9Status.READY)
 
         assert actions.mark_sent(form, '  emailed  to Sam ') is True
         again = actions.mark_sent(form, 'later')
@@ -290,9 +290,33 @@ class TestSent:
         assert form.sent_at is not None
         assert form.sent_note == 'emailed to Sam'
 
+    def test_a_w9_that_is_not_ready_cannot_be_marked(self, make_w9):
+        form = make_w9()  # needs review: no vendor and legal name yet
+
+        with pytest.raises(ValidationError, match='Finish the W-9'):
+            actions.mark_sent(form)
+
+        form.refresh_from_db()
+        assert form.sent_at is None
+
+    def test_a_w9_that_stopped_being_ready_since_it_was_read_is_refused(self, make_w9):
+        form = make_w9(status=W9Status.READY)
+        W9Form.objects.filter(pk=form.pk).update(status=W9Status.NEEDS_REVIEW)
+
+        with pytest.raises(ValidationError, match='Finish the W-9'):
+            actions.mark_sent(form)  # `form` still says ready
+
+        assert W9Form.objects.get(pk=form.pk).sent_at is None
+
+    def test_many_at_once_ignores_a_w9_that_is_not_ready(self, funded_user, make_w9):
+        ready, review = make_w9(status=W9Status.READY), make_w9()
+
+        assert actions.mark_many_sent(funded_user, [ready.pk, review.pk]) == 1
+        assert W9Form.objects.get(pk=review.pk).sent_at is None
+
     def test_the_note_is_limited(self, make_w9):
         with pytest.raises(ValidationError) as caught:
-            actions.mark_sent(make_w9(), 'x' * 256)
+            actions.mark_sent(make_w9(status=W9Status.READY), 'x' * 256)
 
         assert 'sent_note' in caught.value.message_dict
 
@@ -307,7 +331,7 @@ class TestSent:
             actions.mark_unsent(form)
 
     def test_marking_not_sent(self, make_w9):
-        form = make_w9()
+        form = make_w9(status=W9Status.READY)
         actions.mark_sent(form, 'x')
 
         assert actions.mark_unsent(form) is True
@@ -324,10 +348,13 @@ class TestSent:
 
         from .conftest import create_w9
 
-        a, b, trashed, done = make_w9(), make_w9(), make_w9(deleted_at=timezone.now()), make_w9()
+        ready = {'status': W9Status.READY}
+        a, b = make_w9(**ready), make_w9(**ready)
+        trashed = make_w9(deleted_at=timezone.now(), **ready)
+        done = make_w9(**ready)
         actions.mark_sent(done)
-        theirs = create_w9(other_user, fake_storage)
-        pending = make_w9(uploaded=False)
+        theirs = create_w9(other_user, fake_storage, status=W9Status.READY)
+        pending = make_w9(uploaded=False, **ready)
 
         count = actions.mark_many_sent(
             funded_user,
@@ -340,7 +367,7 @@ class TestSent:
         assert W9Form.objects.get(pk=pending.pk).sent_at is None
 
     def test_many_is_one_query_for_the_write(self, funded_user, make_w9):
-        forms = [make_w9() for _ in range(5)]
+        forms = [make_w9(status=W9Status.READY) for _ in range(5)]
 
         with CaptureQueriesContext(connection) as queries:
             actions.mark_many_sent(funded_user, [f.pk for f in forms])

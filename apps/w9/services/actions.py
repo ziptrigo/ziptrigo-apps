@@ -67,10 +67,30 @@ FIELDS = (
 
 TIN_TOO_LONG = 'Only the last 4 digits are kept.'
 TIN_MALFORMED = 'Enter the last 4 digits of the number.'
+TIN_IN_TEXT = 'Only the last 4 digits are kept. Remove the full number.'
+VENDOR_GONE = 'That vendor no longer exists. Reload the page and try again.'
+CHANGED_ELSEWHERE = 'This W-9 was changed in another tab. Reload the page and try again.'
+NOT_READY = 'Finish the W-9 (vendor and legal name) before marking it as sent.'
 
 _TRASH_MESSAGE = 'Restore the W-9 before changing it.'
 _ASCII_DIGITS = frozenset('0123456789')
 _LAST4 = re.compile(r'[\s•*xX.\-]*([0-9]{4})')
+
+# A whole taxpayer ID typed into free text: nine digits in a row, or the SSN (3-2-4) and EIN (2-7)
+# shapes with a hyphen or spaces between the groups. At least one separator is required (without
+# one, `12345-6789` -- a ZIP+4 -- would read as 3-2-4), a digit may not touch the match (a ten
+# digit phone number is not nine), and a separator never crosses a line.
+_SEP = r'(?:[ \t\u00a0]+[-\u2010-\u2015]?[ \t\u00a0]*|[-\u2010-\u2015][ \t\u00a0]*)'
+_FULL_TIN = re.compile(
+    rf'(?<![0-9])(?:[0-9]{{9}}|[0-9]{{3}}{_SEP}[0-9]{{2}}{_SEP}[0-9]{{4}}|[0-9]{{2}}{_SEP}[0-9]{{7}})'
+    r'(?![0-9])'
+)
+
+
+def contains_full_tin(text: str) -> bool:
+    """Whether free text holds what looks like a whole taxpayer ID (`123456789`, `123-45-6789`,
+    `12-3456789`, also with spaces). ZIP+4 codes and ordinary phone numbers are not."""
+    return _FULL_TIN.search(text) is not None
 
 
 def clean_tin_last4(value: object) -> str:
@@ -120,6 +140,8 @@ def clean_fields(data: Mapping[str, Any]) -> dict[str, Any]:
     if 'address' in data:
         lines = [' '.join(line.split()) for line in str(data.get('address') or '').splitlines()]
         address = '\n'.join(line for line in lines if line)
+        if contains_full_tin(address):
+            raise ValidationError({'address': TIN_IN_TEXT})
         if len(address) > MAX_ADDRESS_LENGTH:
             raise ValidationError(
                 {'address': f'Keep the address to {MAX_ADDRESS_LENGTH} characters or fewer.'}
@@ -148,6 +170,8 @@ def clean_fields(data: Mapping[str, Any]) -> dict[str, Any]:
             raise ValidationError(
                 {'notes': f'Keep the notes to {MAX_NOTES_LENGTH} characters or fewer.'}
             )
+        if contains_full_tin(notes):
+            raise ValidationError({'notes': TIN_IN_TEXT})
         cleaned['notes'] = notes
     # What only makes sense with the classification it belongs to is cleared with it.
     classification = cleaned.get('tax_classification')
@@ -212,13 +236,32 @@ def update_w9(form: W9Form, data: Mapping[str, Any]) -> W9Form:
 
     old_vendor_id = form.vendor_id
     with transaction.atomic():
-        if vendor is not None:
-            lock_vendor(vendor.pk)  # the vendor first, then the form: a merge takes them so too
+        # The vendor first, then the form: a merge takes them in that order too. The vendor is
+        # read again under its lock (a lookup made before the transaction can be stale: merged
+        # away or deleted in another tab, which would leave a foreign key to nothing).
+        expected_vendor_id: int | None = None
+        if has_vendor_key:
+            vendor_pk = vendor.pk if vendor is not None else None
+        else:
+            # No `vendor` sent: the W-9 keeps its vendor, and the aliases below are written for
+            # it, so it is the one to lock. Read now and checked again once the form is locked.
+            expected_vendor_id = (
+                W9Form.objects.filter(pk=form.pk, user=user)
+                .values_list('vendor_id', flat=True)
+                .first()
+            )
+            vendor_pk = expected_vendor_id
+        if vendor_pk is not None:
+            vendor = lock_vendor(vendor_pk)
+            if vendor is None or vendor.user_id != user.pk:
+                raise ValidationError({'vendor_id': VENDOR_GONE})
         locked = W9Form.objects.select_for_update(of=('self',)).get(pk=form.pk, user=user)
         if locked.deleted_at is not None:
             raise ValidationError(_TRASH_MESSAGE)
         if not locked.uploaded:
             raise ValidationError('This W-9 has not finished uploading.')
+        if not has_vendor_key and locked.vendor_id != expected_vendor_id:
+            raise ValidationError(CHANGED_ELSEWHERE)  # merged between the read and the lock
 
         if has_vendor_key:
             if typed and vendor is None:
@@ -230,7 +273,6 @@ def update_w9(form: W9Form, data: Mapping[str, Any]) -> W9Form:
             new_vendor_id = vendor.pk if vendor is not None else None
         else:
             new_vendor_id = locked.vendor_id
-            vendor = locked.vendor
 
         changed = [name for name, value in cleaned.items() if getattr(locked, name) != value]
         for name, value in cleaned.items():
@@ -259,24 +301,39 @@ def mark_sent(form: W9Form, note: str = '') -> bool:
     """Say accounting has this W-9 (it was sent another way): stamps `sent_at`, with an optional
     note. Returns whether this call did it (a W-9 that was already sent is left as it is).
 
+    Only a *ready* W-9 (a vendor and a legal name) can be marked: one that needs review is not
+    finished, so accounting would be told about a form nobody has read.
+
     Raises:
-        ValidationError: the W-9 is in the Trash, or the note is too long.
+        ValidationError: the W-9 is in the Trash or isn't ready, or the note is too long.
     """
     note = ' '.join(note.split())
     if len(note) > 255:
         raise ValidationError({'sent_note': 'Keep the note to 255 characters or fewer.'})
     if form.deleted_at is not None:
         raise ValidationError(_TRASH_MESSAGE)
+    if form.status != W9Status.READY:
+        raise ValidationError(NOT_READY)
     now = timezone.now()
     won = W9Form.objects.filter(
         pk=form.pk,
         user_id=form.user_id,
         uploaded=True,
+        status=W9Status.READY,
         deleted_at__isnull=True,
         sent_at__isnull=True,
     ).update(sent_at=now, sent_note=note, updated_at=now)
     if won:
         form.sent_at, form.sent_note = now, note
+    else:
+        # Lost to a change since `form` was read: say why when it is that it stopped being ready.
+        current = (
+            W9Form.objects.filter(pk=form.pk, user_id=form.user_id, sent_at__isnull=True)
+            .values_list('status', flat=True)
+            .first()
+        )
+        if current is not None and current != W9Status.READY:
+            raise ValidationError(NOT_READY)
     return bool(won)
 
 
@@ -294,7 +351,8 @@ def mark_unsent(form: W9Form) -> bool:
 
 def mark_many_sent(user: User, ids: list[Any]) -> int:
     """Mark the user's live W-9s with these ids as sent (the bulk bar). Ids that aren't theirs, are
-    in the Trash or are already sent are ignored. Returns how many were marked."""
+    in the Trash, are already sent or aren't ready (only ready ones are listed on To send) are
+    ignored. Returns how many were marked."""
     wanted: set[UUID] = set()
     for value in ids:
         try:
@@ -305,7 +363,12 @@ def mark_many_sent(user: User, ids: list[Any]) -> int:
         return 0
     now = timezone.now()
     return W9Form.objects.filter(
-        user=user, pk__in=wanted, uploaded=True, deleted_at__isnull=True, sent_at__isnull=True
+        user=user,
+        pk__in=wanted,
+        uploaded=True,
+        status=W9Status.READY,
+        deleted_at__isnull=True,
+        sent_at__isnull=True,
     ).update(sent_at=now, updated_at=now)
 
 

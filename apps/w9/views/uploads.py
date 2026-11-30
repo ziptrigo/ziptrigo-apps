@@ -28,7 +28,13 @@ from apps.core import ratelimit
 from apps.core.json_numbers import whole_number
 
 from ..models import Vendor, W9Form, W9Settings
-from ..services import AccountFrozenError, StorageNotConfiguredError, complete_upload, start_upload
+from ..services import (
+    AccountFrozenError,
+    StorageNotConfiguredError,
+    check_upload,
+    complete_upload,
+    start_upload,
+)
 from .common import credits_url, json_body, render_page
 
 
@@ -74,13 +80,22 @@ def _parse_size(raw: object) -> int | None:
     return size if size is not None and size >= 0 else None
 
 
+def _start_refused(exc: ValidationError | AccountFrozenError) -> HttpResponse:
+    """The JSON answer to a refused `start`: 503 storage not set up, 402 frozen, else 422."""
+    if isinstance(exc, StorageNotConfiguredError):
+        return JsonResponse({'error': exc.messages[0], 'unavailable': True}, status=503)
+    if isinstance(exc, AccountFrozenError):
+        return JsonResponse(
+            {'error': exc.message, 'frozen': True, 'top_up_url': credits_url()}, status=402
+        )
+    return JsonResponse({'error': exc.messages[0]}, status=422)
+
+
 @login_required
 @require_POST
 def upload_start(request: AuthenticatedHttpRequest) -> HttpResponse:
-    limited = ratelimit.hit_user(request.user, 'W9_UPLOAD_USER')
-    if not limited.allowed:
-        return ratelimit.json_response(limited)
-
+    # Validated first, charged after: a refused request (storage not set up, a frozen account, a
+    # bad vendor, size, type or checksum) spends none of the user's upload budget.
     body = json_body(request)
     name = str(body.get('name', ''))
     content_type = str(body.get('content_type', ''))
@@ -104,15 +119,18 @@ def upload_start(request: AuthenticatedHttpRequest) -> HttpResponse:
             return JsonResponse({'error': 'Unknown vendor.'}, status=422)
 
     try:
+        check_upload(request.user, name, size, content_type, checksum, vendor=vendor)
+    except (StorageNotConfiguredError, AccountFrozenError, ValidationError) as exc:
+        return _start_refused(exc)
+
+    limited = ratelimit.hit_user(request.user, 'W9_UPLOAD_USER')
+    if not limited.allowed:
+        return ratelimit.json_response(limited)
+
+    try:
         ticket = start_upload(request.user, name, size, content_type, checksum, vendor=vendor)
-    except StorageNotConfiguredError as exc:
-        return JsonResponse({'error': exc.messages[0], 'unavailable': True}, status=503)
-    except AccountFrozenError as exc:
-        return JsonResponse(
-            {'error': exc.message, 'frozen': True, 'top_up_url': credits_url()}, status=402
-        )
-    except ValidationError as exc:
-        return JsonResponse({'error': exc.messages[0]}, status=422)
+    except (StorageNotConfiguredError, AccountFrozenError, ValidationError) as exc:
+        return _start_refused(exc)
 
     return JsonResponse(
         {
