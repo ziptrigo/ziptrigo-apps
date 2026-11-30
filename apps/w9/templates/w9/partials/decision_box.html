@@ -1,0 +1,28 @@
+{% load w9_ui %}
+{% comment %} The 1099 decision of a vendor for the current tax year, on a W-9's page: three radios that save on change
+   (htmx, answered with this box again). Needs `vendor`, `decision` (the row or None) and `decision_year`. {% endcomment %}
+<div id="w9-decision">
+    <form method="post" action="{% url 'w9:decision' %}" hx-post="{% url 'w9:decision' %}" hx-trigger="change"
+          hx-target="#w9-decision" hx-swap="outerHTML" hx-sync="this:queue last" hx-disabled-elt="unset">
+        {% csrf_token %}
+        <input type="hidden" name="vendor" value="{{ vendor.pk }}">
+        <input type="hidden" name="tax_year" value="{{ decision_year }}">
+        <input type="hidden" name="ctx" value="page">
+        <input type="hidden" name="next" value="{% url 'w9:dashboard' %}">
+        <fieldset>
+            <legend class="mb-1 text-sm font-medium">1099 for {{ decision_year }} <span class="font-normal text-gray-500 dark:text-gray-400">(accounting's decision)</span></legend>
+            <div role="radiogroup" class="flex flex-wrap gap-x-5 gap-y-1">
+                {% for value, label in decision_choices %}
+                <label class="inline-flex items-center gap-2 text-sm">
+                    <input type="radio" name="decision" value="{{ value }}"
+                           {% if decision.decision == value or not decision and value == 'undecided' %}checked{% endif %}
+                           class="h-4 w-4 border-gray-300 accent-sage-500">{{ label }}
+                </label>
+                {% endfor %}
+            </div>
+        </fieldset>
+        <noscript><button type="submit" class="btn mt-2 rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1 text-sm">Save decision</button></noscript>
+    </form>
+    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Other years are on <a href="{% url 'vendors:detail' vendor.pk %}?from=w9" class="text-sage-600 dark:text-sage-300 hover:underline">the vendor's page</a>.</p>
+    <div id="w9-decision-msg" class="mt-1 text-sm" aria-live="polite"></div>
+</div>

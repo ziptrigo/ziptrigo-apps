@@ -112,7 +112,7 @@ def test_sections_follow_the_users_order_and_include_hidden_apps(page, user):
     user.hidden_apps = [labels[0]]
     user.save()
     html = page().content.decode()
-    found = re.findall(r'<section id="costs-([a-z_]+)"', html)
+    found = re.findall(r'<section id="costs-([a-z0-9_]+)"', html)
     assert found == ['shared', *reversed(labels)]
 
 

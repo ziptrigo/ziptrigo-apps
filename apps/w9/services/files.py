@@ -1,0 +1,54 @@
+"""Serving a W-9's stored file: presigned GET URLs. A W-9 carries a taxpayer ID, so every one is
+short-lived, made on request for the signed-in owner, and refused while the account is frozen
+(`AccountFrozenError`): no previews or downloads until the storage is paid for. Nothing is ever
+deleted by freezing."""
+
+from django.core.exceptions import ValidationError
+
+from apps.core.services.storage import INLINE_CONTENT_TYPES, Disposition
+
+from ..models import W9Form
+from .accounts import is_frozen
+from .errors import AccountFrozenError, StorageNotConfiguredError
+from .storage import get_storage, is_configured
+
+
+def _require_available(form: W9Form) -> None:
+    if is_frozen(form.user):
+        raise AccountFrozenError()
+    if not form.uploaded or not form.file_key:
+        raise ValidationError('There is no file for this W-9.')
+    if not is_configured():
+        raise StorageNotConfiguredError()
+
+
+def can_preview(form: W9Form) -> bool:
+    """Whether a browser can show the file inline (a PDF or a JPEG/PNG/WebP image; HEIC is not
+    shown: download it)."""
+    return bool(form.file_key and form.uploaded and form.content_type in INLINE_CONTENT_TYPES)
+
+
+def download_url(form: W9Form) -> str:
+    """A short-lived "Save As" URL for the original file."""
+    _require_available(form)
+    return get_storage().presigned_get_url(
+        form.file_key, form.original_filename or 'w9', disposition='attachment'
+    )
+
+
+def preview_url(form: W9Form) -> str:
+    """A short-lived URL to show the W-9 inline in the browser.
+
+    Raises:
+        ValidationError: there is nothing a browser can show inline (a HEIC file).
+    """
+    _require_available(form)
+    if form.content_type not in INLINE_CONTENT_TYPES:
+        raise ValidationError('There is no preview for this kind of file. Download it to open it.')
+    disposition: Disposition = 'inline'
+    return get_storage().presigned_get_url(
+        form.file_key,
+        form.original_filename or 'w9',
+        disposition=disposition,
+        content_type=form.content_type,
+    )

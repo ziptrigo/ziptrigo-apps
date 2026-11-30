@@ -23,6 +23,7 @@ SOURCE_WORDS = {
     'extracted': 'read on a receipt',
     'user': 'set by you',
     'merge': 'merged',
+    'w9': 'from a W-9',
 }
 
 

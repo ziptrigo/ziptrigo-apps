@@ -62,6 +62,7 @@ from .matching import (
     NEAR_RATIO,
     create_with_alias,
     find_vendor,
+    lookup_vendor,
     match_vendor,
     vet_vendor,
 )
@@ -85,6 +86,7 @@ __all__ = [
     'is_own_name_key',
     'list_vendors',
     'lock_vendor',
+    'lookup_vendor',
     'match_vendor',
     'merge_vendors',
     'normalize_key',

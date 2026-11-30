@@ -1,0 +1,54 @@
+{% load datetime_format %}
+{% load w9_ui %}
+{% comment %} W-9 Tracker's card on a vendor's page (`VendorSection`): the current W-9, the 1099 decision per tax year
+   (each a three-way choice that saves on change) and the earlier W-9s. Also the answer of the decision form
+   (`ctx=vendor`), which swaps this block. Needs `vendor`, `current`, `earlier`, `decisions`, `choices`, `this_year`
+   and `upload_url`. {% endcomment %}
+<div id="w9-vendor-section">
+    {% if current %}
+    <p class="text-sm"><a href="{% url 'w9:detail' current.pk %}" class="font-medium text-sage-600 dark:text-sage-300 hover:underline">{{ current.display_name }}</a>
+        <span class="text-gray-600 dark:text-gray-400">{% if current.classification_text %}&middot; {{ current.classification_text }}{% endif %}{% if current.tin_text %} &middot; {{ current.tin_text }}{% endif %}</span></p>
+    <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">{% if current.signed_on %}Signed {{ current.signed_on|fdate }} &middot; {% endif %}{% w9_status_pill current %}</p>
+    {% else %}
+    <p class="text-sm text-gray-600 dark:text-gray-400">No W-9 on file for this vendor. <a href="{{ upload_url }}" class="text-sage-600 dark:text-sage-300 hover:underline">Upload one</a>.</p>
+    {% endif %}
+
+    <h3 class="mt-4 mb-1 text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">1099 decisions</h3>
+    <ul class="divide-y divide-gray-100 dark:divide-gray-700">
+        {% for row in decisions %}
+        <li class="py-1.5" data-decision-year="{{ row.year }}">
+            <form method="post" action="{% url 'w9:decision' %}" hx-post="{% url 'w9:decision' %}" hx-trigger="change"
+                  hx-target="#w9-vendor-section" hx-swap="outerHTML" hx-sync="this:queue last" hx-disabled-elt="unset"
+                  class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                {% csrf_token %}
+                <input type="hidden" name="vendor" value="{{ vendor.pk }}">
+                <input type="hidden" name="tax_year" value="{{ row.year }}">
+                <input type="hidden" name="ctx" value="vendor">
+                <input type="hidden" name="note" value="{{ row.note }}">
+                <input type="hidden" name="next" value="{% url 'vendors:detail' vendor.pk %}?from=w9">
+                <span class="text-sm font-medium tabular-nums">{{ row.year }}</span>
+                <span role="radiogroup" aria-label="1099 for {{ row.year }}" class="flex flex-wrap gap-x-3 gap-y-1">
+                    {% for value, label in choices %}
+                    <label class="inline-flex items-center gap-1.5 text-xs">
+                        <input type="radio" name="decision" value="{{ value }}" {% if row.decision == value %}checked{% endif %}
+                               class="h-3.5 w-3.5 border-gray-300 accent-sage-500">{{ label }}
+                    </label>
+                    {% endfor %}
+                </span>
+                <noscript><button type="submit" class="btn rounded-lg border border-gray-300 dark:border-gray-600 px-2 py-0.5 text-xs">Save</button></noscript>
+            </form>
+        </li>
+        {% endfor %}
+    </ul>
+    <div id="w9-vendor-msg" class="mt-1 text-sm" aria-live="polite"></div>
+
+    {% if earlier %}
+    <h3 class="mt-4 mb-1 text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">Earlier W-9s</h3>
+    <ul class="space-y-1 text-sm">
+        {% for old in earlier %}
+        <li><a href="{% url 'w9:detail' old.pk %}" class="text-sage-600 dark:text-sage-300 hover:underline">{{ old.display_name }}</a>
+            <span class="text-gray-600 dark:text-gray-400">{% if old.signed_on %}signed {{ old.signed_on|fdate }}{% else %}no signing date{% endif %}{% if old.sent_at %} &middot; sent {{ old.sent_at|fdate }}{% endif %}</span></li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+</div>

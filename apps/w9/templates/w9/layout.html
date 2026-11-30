@@ -1,0 +1,24 @@
+{% extends 'core/base.html' %}
+{% load static %}
+
+{% comment %} Shared by every W-9 Tracker page: the page container (override `page_width`) and the banners shown
+   while the account's storage is paused or W-9 uploads aren't set up on the site. {% endcomment %}
+{% block content %}
+<div class="container mx-auto px-4 py-8 {% block page_width %}max-w-5xl{% endblock %}">
+    {% if w9_frozen %}
+    {% include 'w9/partials/frozen_banner.html' %}
+    {% endif %}
+    {% if w9_unconfigured %}
+    {% include 'w9/partials/unconfigured_banner.html' %}
+    {% endif %}
+    {% block w9_content %}{% endblock %}
+</div>
+{% endblock %}
+
+{% comment %} Classic (non-deferred) scripts, so their `alpine:init` listeners are registered before Alpine
+   starts. {% endcomment %}
+{% block extra_js %}
+<script src="{% static 'core/js/fragment_modal.js' %}"></script>
+<script src="{% static 'w9/js/w9.js' %}"></script>
+{% block w9_js %}{% endblock %}
+{% endblock %}

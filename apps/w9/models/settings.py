@@ -1,0 +1,153 @@
+from typing import ClassVar, cast
+
+from django.core.exceptions import ObjectDoesNotExist, ValidationError
+from django.core.validators import MinValueValidator
+from django.db import models
+
+from apps.core.models.singleton import load_singleton
+
+_MB = 1024**2
+
+#: Content types the sniffer (`apps.w9.services.sniff.sniff_content_type`) can produce. HEIC and
+#: HEIF share `image/heic`.
+DEFAULT_ALLOWED_TYPES = 'application/pdf,image/jpeg,image/png,image/webp,image/heic'
+SUPPORTED_TYPES = frozenset(DEFAULT_ALLOWED_TYPES.split(','))
+#: How each supported type is named to a person, in the order the pages list them, and the
+#: extensions and browser-reported types a file of it may come with (the upload page's `accept`).
+TYPE_LABELS = {
+    'application/pdf': 'PDF',
+    'image/jpeg': 'JPG',
+    'image/png': 'PNG',
+    'image/heic': 'HEIC',
+    'image/webp': 'WebP',
+}
+TYPE_EXTENSIONS = {
+    'application/pdf': ('.pdf',),
+    'image/jpeg': ('.jpg', '.jpeg'),
+    'image/png': ('.png',),
+    'image/heic': ('.heic', '.heif'),
+    'image/webp': ('.webp',),
+}
+TYPE_BROWSER_TYPES = {'image/heic': ('image/heic', 'image/heif')}
+
+
+class W9Settings(models.Model):
+    """Singleton admin-editable settings for W-9 Tracker (issue #360). Always the row with `pk=1`;
+    use `W9Settings.load()`. The per-GB-per-day *storage* price is not here: it is shared by every
+    product and lives in `apps.billing.models.BillingSettings`.
+    """
+
+    objects: ClassVar['models.Manager']
+    DoesNotExist: ClassVar[type[ObjectDoesNotExist]]
+
+    # `ty` types `pk` as the primary key field object itself, not the value it holds.
+    pk: int
+
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+
+    price_per_file = cast(
+        int,
+        models.PositiveIntegerField(
+            default=1,
+            db_default=1,
+            verbose_name='Price per file (credits)',
+            help_text='Credits charged each time a W-9 is read automatically (a later release: '
+            'until then the fields are typed in and nothing is charged). 0 makes it free.',
+        ),
+    )
+    max_file_bytes = cast(
+        int,
+        models.PositiveBigIntegerField(
+            default=15 * _MB,
+            db_default=15 * _MB,
+            validators=[MinValueValidator(1)],
+            verbose_name='Max file size (bytes)',
+        ),
+    )
+    allowed_types = cast(
+        str,
+        models.CharField(
+            max_length=255,
+            default=DEFAULT_ALLOWED_TYPES,
+            db_default=DEFAULT_ALLOWED_TYPES,
+            help_text='Comma-separated content types accepted for uploads, as detected from the '
+            'file contents (not the name or claimed type). Supported: application/pdf, '
+            'image/jpeg, image/png, image/webp, image/heic.',
+        ),
+    )
+    trash_days = cast(
+        int,
+        models.PositiveIntegerField(
+            default=30,
+            db_default=30,
+            help_text='Days a trashed W-9 is kept (and billed) before it is deleted forever.',
+        ),
+    )
+    share_days = cast(
+        int,
+        models.PositiveIntegerField(
+            default=14,
+            db_default=14,
+            validators=[MinValueValidator(1)],
+            help_text='Days the link that sends W-9s to accounting keeps working (used by a '
+            'later release).',
+        ),
+    )
+
+    class Meta:
+        verbose_name = 'W-9 Tracker settings'
+        verbose_name_plural = 'W-9 Tracker settings'
+
+    def __str__(self) -> str:
+        return 'W-9 Tracker settings'
+
+    def save(self, *args, **kwargs) -> None:
+        self.pk = 1
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def load(cls) -> 'W9Settings':
+        """Return the singleton row, creating it with defaults on first use."""
+        return load_singleton(cls)
+
+    def clean(self) -> None:
+        # Free text in the admin: a typo (`image/jpg`) would silently refuse every such file.
+        types = self.allowed_types_list()
+        unknown = [value for value in types if value not in SUPPORTED_TYPES]
+        if unknown or not types:
+            raise ValidationError(
+                {
+                    'allowed_types': (
+                        f'Unsupported type(s): {", ".join(unknown)}. ' if unknown else ''
+                    )
+                    + 'Use a comma-separated list of: '
+                    + ', '.join(sorted(SUPPORTED_TYPES))
+                    + '.'
+                }
+            )
+
+    def allowed_types_list(self) -> list[str]:
+        return [value.strip().lower() for value in self.allowed_types.split(',') if value.strip()]
+
+    def allowed_type_labels(self) -> list[str]:
+        """The allowed types as a person reads them (`PDF`, `JPG`, ...), in the usual order."""
+        allowed = set(self.allowed_types_list())
+        return [label for content_type, label in TYPE_LABELS.items() if content_type in allowed]
+
+    def allowed_types_text(self) -> str:
+        """`PDF, JPG, PNG, HEIC or WebP`, for "Use ..." messages."""
+        labels = self.allowed_type_labels()
+        if len(labels) < 2:
+            return ''.join(labels)
+        return f'{", ".join(labels[:-1])} or {labels[-1]}'
+
+    def allowed_extensions(self) -> list[str]:
+        allowed = set(self.allowed_types_list())
+        return [ext for t, exts in TYPE_EXTENSIONS.items() if t in allowed for ext in exts]
+
+    def allowed_browser_types(self) -> list[str]:
+        allowed = set(self.allowed_types_list())
+        return [b for t in TYPE_LABELS if t in allowed for b in TYPE_BROWSER_TYPES.get(t, (t,))]
+
+    def is_type_allowed(self, content_type: str) -> bool:
+        return content_type.strip().lower() in self.allowed_types_list()

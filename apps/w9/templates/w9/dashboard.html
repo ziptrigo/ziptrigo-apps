@@ -1,0 +1,58 @@
+{% extends 'w9/layout.html' %}
+{% load static %}
+
+{% block title %}W-9 Tracker - ZipTrigo{% endblock %}
+
+{% block w9_content %}
+<div x-data="confirmModal">
+<div class="mb-6 flex flex-wrap items-start justify-between gap-4">
+    <div>
+        <h1 class="text-3xl font-semibold tracking-tight text-gray-900 dark:text-gray-100">W-9 Tracker</h1>
+        <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">The W-9s your vendors sent you, and which ones accounting has.</p>
+    </div>
+    <div class="flex flex-wrap items-center gap-3">
+        <a href="{% url 'vendors:list' %}?from=w9"
+           class="btn inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"><i class="fas fa-store mr-2" aria-hidden="true"></i>Vendors</a>
+        <a href="{% url 'w9:trash' %}"
+           class="btn inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"><i class="fas fa-trash mr-2" aria-hidden="true"></i>Trash</a>
+        <a href="{{ upload_url }}"
+           class="btn inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg text-gray-900 bg-brand-primary hover:bg-sage-400"><i class="fas fa-arrow-up-from-bracket mr-2" aria-hidden="true"></i>Upload W-9</a>
+    </div>
+</div>
+
+{% include 'w9/partials/tabs.html' %}
+
+{% comment %} Collects the ticked rows: their checkboxes name this form with their `form` attribute, so the filter
+   form below (which sends the search) never sends them. {% endcomment %}
+<form id="w9-bulk" onsubmit="return false"></form>
+
+<form id="w9-filters" method="get" action="{% url 'w9:dashboard' %}"
+      hx-get="{% url 'w9:list' %}" hx-target="#w9-list" hx-swap="innerHTML"
+      hx-sync="this:replace"
+      hx-trigger="input changed delay:300ms from:#w9-q, change from:#w9-year, change from:#w9-vetted, submit">
+    <input type="hidden" name="filters_posted" value="1">
+    <div class="relative mb-4" data-has-value="{{ parsed.params.q|yesno:'true,false' }}"
+         x-data="{ hasValue: $el.dataset.hasValue === 'true' }">
+        <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+            <i class="fas fa-magnifying-glass text-gray-400" aria-hidden="true"></i>
+        </div>
+        <input type="text" name="q" id="w9-q" x-ref="q" value="{{ parsed.params.q }}" maxlength="200"
+               autocomplete="off" enterkeyhint="search" @input="hasValue = $event.target.value !== ''"
+               placeholder="Search names, vendors or files" aria-label="Search names, vendors or files"
+               class="block w-full pl-10 pr-10 py-2 border border-gray-300 rounded-lg leading-5 bg-white placeholder-gray-500 focus:placeholder-gray-400 sm:text-sm dark:bg-gray-700 dark:border-gray-600 dark:text-white">
+        <button type="button" x-show="hasValue" {% if not parsed.params.q %}style="display: none"{% endif %}
+                @click="$refs.q.value = ''; hasValue = false; $refs.q.dispatchEvent(new Event('input', { bubbles: true })); $refs.q.focus()"
+                class="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
+                aria-label="Clear search">
+            <i class="fas fa-times" aria-hidden="true"></i>
+        </button>
+    </div>
+
+    <div id="w9-list" data-list>
+        {% include 'w9/partials/w9_list.html' %}
+    </div>
+</form>
+
+{% include 'core/partials/confirm_modal.html' %}
+</div>
+{% endblock %}

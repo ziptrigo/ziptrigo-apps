@@ -63,6 +63,7 @@ Subjects are quoted from the code; `<...>` is filled in at send time.
 | 29 | `Your receipts export is ready` | A Receipts "Download files" export finishes (issue #315) | The owner, if confirmed | MAIL-29 |
 | 30 | `Your to-do export is ready` | A To-do "Download files" export finishes (issue #326) | The owner, if confirmed | MAIL-30 |
 | 31 | `A QR code was shared with you` | **Send by email** or **Resend** on a QR code's share link (issue #5) | Each address typed, from a confirmed owner | MAIL-31 |
+| 32 | `Your W-9 Tracker storage is paused` | W-9 Tracker storage can't be paid (shell step; issue #360) | The owner, if confirmed | MAIL-32 |
 
 Out of scope (see the end of the file): the Google / Microsoft wording of email 2, delivery
 failures, and rate-limited sends.
@@ -617,10 +618,26 @@ two paid notes; the admin spends the balance down to exactly 7; shell access.
 | 9 | Revoke the link right after sending (QR-40 step 4). | No email arrives for a link that no longer works. |
 | 10 | Report the code from the public page (QR-41) and take it down in the admin (ADM-69 step 4), without the notify option (there is none). | The owner gets **no email** about either; no email is sent to the reporter even when they typed an address. A link that was emailed earlier now gives the neutral page, and a replayed send is refused (QR-42 step 5). |
 
+### MAIL-32 W-9 Tracker: "Your W-9 Tracker storage is paused"
+
+**Purpose:** freezing W-9 Tracker's storage emails the owner once, with working links and no W-9 data in it; a top-up resumes without an email (issue #360).
+**Preconditions:** MAIL-20 done (`MAIL_USER` has the Receipts and To-do emails); `MAIL_USER` has opened `/w9/` once; Main window; Admin window.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | (shell step) `python tests_e2e/ai/manage.py shell -c "from apps.w9.models import W9Account; from apps.w9.services.metering import freeze_account; freeze_account(W9Account.objects.get(user__email='<MAIL_USER>'))"` | No traceback. |
+| 2 | `/__e2e__/mail/?to=<MAIL_USER>` (reload until it arrives). | One new email, subject exactly `Your W-9 Tracker storage is paused` (nothing from the user's W-9s anywhere in it). |
+| 3 | Text body. | "Your credit balance couldn't cover the storage for your W-9s.", "Your W-9s are safe, nothing was deleted. Until you add credits, uploads and downloads are paused.", `Add credits: <BASE>/billing/credits/` and `Your W-9s: <BASE>/w9/`. |
+| 4 | HTML source. | The same two sentences in `<p>` elements and two links "Add credits" and "Your W-9s" with those URLs; no raw `<script>`. |
+| 5 | Click both links (Main window). | The credits history, and `/w9/` with the amber "Storage is paused." banner. The bell has "W-9 Tracker storage is paused" (NOTIF-37). |
+| 6 | (shell step) Run step 1 again, wait a minute. | No new email (an account already frozen is not frozen again). |
+| 7 | Admin window: add 1 credit to `MAIL_USER` (`/admin/billing/credittransaction/adjust/`). Main window: reload `/w9/`; check the mailbox after a minute. | The banner and the bell notice are gone; no email about resuming. |
+| 8 | Un-confirm `MAIL_USER` (shell, as MAIL-28 step 8), run step 1 again. | The account freezes (banner, bell notice) but **no email** is sent. Re-confirm and unfreeze afterwards. |
+
 ### MAIL-23 Every email of the run follows the rules
 
 **Purpose:** a final sweep over everything this file made the site send.
-**Preconditions:** MAIL-01 to MAIL-31 have run.
+**Preconditions:** MAIL-01 to MAIL-32 have run.
 
 | # | Action | Expected result |
 |---|---|---|

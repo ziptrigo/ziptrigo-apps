@@ -608,6 +608,20 @@ owner's session in another context; the bell empty of `Shared note` notices.
 | 2 | Delete the failed export from its page, then reopen the notice. | The notice stays (a record); its link is now a 404 page. |
 | 3 | A free export (price 0) that fails. | The body has no refund sentence. |
 
+### NOTIF-37 W-9 Tracker: storage paused, and the notice removed on unfreeze
+
+**Purpose:** a W-9 Tracker account frozen for unpaid storage notifies its owner once, and unfreezing deletes the notice (issue #360).
+**Preconditions:** NOTIF-14 done; signed in as `<NOTIF_B>`.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Open `/w9/` once (the first visit creates the account). | The W-9 Tracker dashboard, empty. |
+| 2 | **(shell step)** `python tests_e2e/ai/manage.py shell -c "from apps.w9.models import W9Account; from apps.w9.services.metering import freeze_account; a = W9Account.objects.get(user__email='<NOTIF_B>'); freeze_account(a); freeze_account(a); print(a.frozen_at)"` | Prints a timestamp (the second call changes nothing). |
+| 3 | Reload `/w9/` and open the bell. | The amber "Storage is paused." banner with **Top up**. In the bell **one** notice: `W-9 Tracker storage is paused`, source `w9`, body "Your credit balance couldn't cover your W-9s' storage. Nothing was deleted; uploads and downloads are paused until you add credits." Clicking it opens `/w9/`. |
+| 4 | `/__e2e__/mail/?to=<NOTIF_B>`. | `Your W-9 Tracker storage is paused` (MAIL-32). |
+| 5 | As `qa.admin`, add 1 credit to `<NOTIF_B>` (NOTIF-13 step 8). | Success message. |
+| 6 | As `<NOTIF_B>` reload `/w9/` and `/notifications/`. | The banner is gone; the notice is gone from the page and the bell. |
+
 ## Out of scope
 
 - Real inbound email to `todo+` addresses through SES (NOTIF-18 runs the same ingest on a local

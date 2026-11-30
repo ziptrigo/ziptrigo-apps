@@ -1,0 +1,28 @@
+{% load datetime_format %}
+{% load w9_ui %}
+{% comment %} One row of the dashboard: a checkbox for the bulk bar (owned by #w9-bulk through `form`; only on the To
+   send tab, the only place the bulk action is offered), the legal name linking to the W-9 with its kind, taxpayer
+   ID (last 4 only) and vendor, when it was signed, this year's receipts total from the apps that know (`w9.activity`)
+   and the status. Needs `w9` (with `activity` and `decision` set by the view) and `year`. {% endcomment %}
+<li id="w9-{{ w9.pk }}"
+    class="grid grid-cols-[1.5rem_minmax(0,1fr)_auto] md:grid-cols-[1.5rem_minmax(0,1fr)_6.5rem_8rem_9rem] gap-x-4 gap-y-1 px-4 py-3 items-center has-[:checked]:bg-sage-50/60 dark:has-[:checked]:bg-gray-800/60">
+    {% if parsed.tab == 'to_send' %}
+    <input type="checkbox" name="ids" value="{{ w9.pk }}" form="w9-bulk" aria-label="Select {{ w9.display_name }}"
+           class="h-4 w-4 rounded border-gray-300 accent-sage-500">
+    {% else %}<span></span>{% endif %}
+    <div class="min-w-0">
+        <a href="{% url 'w9:detail' w9.pk %}" class="block truncate text-sm font-medium text-sage-600 dark:text-sage-300 hover:underline rounded-md">{{ w9.display_name }}</a>
+        <p class="truncate text-xs text-gray-500 dark:text-gray-400">
+            {% if w9.classification_text %}{{ w9.classification_text }}{% else %}Not filled in yet{% endif %}
+            {% if w9.tin_text %}&middot; {{ w9.tin_text }}{% endif %}
+            {% if w9.vendor %}&middot; vendor <a href="{% url 'vendors:detail' w9.vendor.pk %}?from=w9" class="text-sage-600 dark:text-sage-300 hover:underline">{{ w9.vendor.name }}</a>{% endif %}
+        </p>
+    </div>
+    <span class="hidden md:block text-sm tabular-nums text-gray-700 dark:text-gray-300">{{ w9.signed_on|fdate|default:'—' }}</span>
+    <span class="hidden md:block text-right text-sm tabular-nums text-gray-700 dark:text-gray-300">
+        {% if w9.activity %}{% for currency, amount in w9.activity.totals|money_lines %}{{ amount }} <span class="text-xs text-gray-500 dark:text-gray-400">{{ currency|default:'' }}</span>{% if not forloop.last %}<br>{% endif %}{% endfor %}{% elif w9.vendor %}<span class="text-gray-500 dark:text-gray-400">no receipts</span>{% else %}&mdash;{% endif %}
+    </span>
+    <span class="justify-self-end md:justify-self-start flex flex-wrap items-center gap-1">
+        {% w9_status_pill w9 %}{% if w9.decision %}{% decision_pill w9.decision.decision %}{% endif %}
+    </span>
+</li>

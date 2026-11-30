@@ -1,0 +1,33 @@
+"""What W-9 Tracker costs, for the Costs page (`apps.core.costs`)."""
+
+from apps.accounts.models import User
+from apps.billing.services import get_storage_price_per_gb_per_day
+from apps.core.costs import CostSection, free, storage, storage_usage
+
+from ..models import W9Account
+
+
+def cost_section(user: User) -> CostSection:
+    lines = [
+        storage(
+            'Store W-9s',
+            'The W-9 files you upload, W-9s in the Trash included.',
+            unit='per day',
+        ),
+        free('Fill in the details, track what accounting has, 1099 decisions and vendors'),
+    ]
+
+    # Read only: opening the Costs page must not create a W-9 Tracker account.
+    account = W9Account.objects.filter(user=user).only('stored_bytes', 'frozen_at').first()
+    usage = []
+    if account is not None and account.stored_bytes:
+        usage.append(storage_usage(account.stored_bytes, get_storage_price_per_gb_per_day()))
+    if account is not None and account.frozen_at is not None:
+        usage.append('Storage is paused until you top up.')
+
+    return CostSection(
+        lines=lines,
+        usage=usage,
+        footnote='Out of credits: storage pauses and nothing is deleted. You can still read, edit '
+        'and track your W-9s; uploads and downloads wait until you top up.',
+    )

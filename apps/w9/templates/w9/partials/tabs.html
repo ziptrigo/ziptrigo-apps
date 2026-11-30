@@ -1,0 +1,16 @@
+{% load core_ui %}{# The dashboard's tabs with counts. Sent again, out of band, with every list refresh. #}
+<div id="w9-tabs"{% if oob %} hx-swap-oob="true"{% endif %}
+     class="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-gray-200 dark:border-gray-700">
+    <nav data-tabs aria-label="W-9 status" class="-mb-px flex flex-wrap gap-x-1">
+        {% for tab in tabs %}
+        <a href="{{ tab.href }}"
+           hx-get="{{ tab.list_url }}" hx-target="#w9-list" hx-swap="innerHTML"
+           hx-sync="#w9-filters:replace"
+           {% if tab.active %}aria-current="page"{% endif %}
+           class="inline-flex items-center border-b-2 px-3 py-2 text-sm font-medium {% if tab.active %}border-brand-primary text-gray-900 dark:text-gray-100{% else %}border-transparent text-gray-500 dark:text-gray-400 hover:border-gray-300 dark:hover:border-gray-600 hover:text-gray-700 dark:hover:text-gray-200{% endif %}">
+            {{ tab.label }}
+            {% if tab.count %}{% if tab.key == 'missing' %}{% pill 'amber' tab.count extra='ml-1.5 tabular-nums' %}{% else %}{% pill 'gray' tab.count extra='ml-1.5 tabular-nums' %}{% endif %}{% endif %}
+        </a>
+        {% endfor %}
+    </nav>
+</div>

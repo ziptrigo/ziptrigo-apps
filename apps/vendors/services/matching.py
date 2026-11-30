@@ -106,3 +106,24 @@ def vet_vendor(vendor: Vendor) -> None:
             vetted_at=now, updated_at=now
         )
         vendor.vetted_at = now
+
+
+def lookup_vendor(user: User, name: str | None) -> Vendor | None:
+    """The vendor `name` would be matched to (`match_vendor`'s order: a vetted vendor by key or
+    name, then a near match on a vetted vendor, then an unvetted one by key or name), or `None`
+    when nothing matches -- **without creating or changing anything**, for an app that wants to
+    *suggest* a vendor to the user rather than file under one (W-9 Tracker's vendor field)."""
+    cleaned = clean_name(name)[:MAX_VENDOR_NAME_LENGTH]
+    if not cleaned:
+        return None
+    key = normalize_key(cleaned)
+    by_key = vendor_for_key(user, key)
+    by_name = Vendor.objects.filter(user=user, name__iexact=cleaned).first()
+    exact = by_key if by_key is not None else by_name
+    if by_key is not None and by_name is not None and by_name.pk != by_key.pk:
+        if by_name.vetted_at is not None and by_key.vetted_at is None:
+            exact = by_name
+    if exact is not None and exact.vetted_at is not None:
+        return exact
+    near = _near_vetted_match(user, key)
+    return near if near is not None else exact

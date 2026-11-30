@@ -2,7 +2,7 @@
 
 **Effective date:** {{ effective_date }}
 
-These Terms of Use ("**Terms**") govern your use of the ZipTrigo website and services at `ziptrigo.com` and its subdomains, and of the ZipTrigo mobile app, including QR codes, file transfer, receipts, short links, to-do lists, notes and a world clock (the "**Service**").
+These Terms of Use ("**Terms**") govern your use of the ZipTrigo website and services at `ziptrigo.com` and its subdomains, and of the ZipTrigo mobile app, including QR codes, file transfer, receipts, a W-9 tracker, short links, to-do lists, notes and a world clock (the "**Service**").
 
 The Service is operated by **{{ operator_name }}**, an individual based in the {{ operator_country }} ("**ZipTrigo**", "**we**", "**us**"). It is not operated by a company.
 
@@ -27,7 +27,7 @@ You must be at least **16 years old**, and able to form a binding contract, to u
 
 ## 4. Your content
 
-- **You own your content.** The QR codes and short links you create, the files, receipts, tasks and notes you add, the places you save on the world clock, and the messages you send remain yours.
+- **You own your content.** The QR codes and short links you create, the files, receipts, W-9s, tasks and notes you add, the places you save on the world clock, and the messages you send remain yours.
 - **License to us:** you give ZipTrigo a worldwide, non-exclusive, royalty-free license to host, store, copy, transmit, display and process your content only as needed to operate the Service. Examples: storing a file and delivering it to your recipients, serving a QR code or a short link, showing a note or a time you chose to share to anyone who has its link, and sending a receipt to an AI model to read its details. This license ends when your content is deleted from the Service, except for copies kept in backups for a limited time or as required by law.
 - **Your responsibility:** you confirm that you have all the rights needed to upload and share your content, and that doing so does not break any law or anyone else's rights. This includes emails and documents written by other people that you forward to the Service.
 - **Sharing:** a shared note or a shared World Time event can be opened by anyone who has its link, without signing in, until you revoke or delete it. A file request link lets the people it allows (anyone with the link, anyone signed in, or only the people you invited) upload files to you; you are responsible for what you ask for and accept, and files someone uploads to your request are their content, which they must have the right to share. If you let others edit a note through a link, they can change its content, and a change made while signed in is shown to you with that person's account name. Share only what you are willing to show to everyone who may get the link.

@@ -23,7 +23,7 @@ The custom Django admin site at `/admin/` (`apps/core/admin_site.py`, themed wit
   code, validation, read-only fields once claimed, delete only while unredeemed, Duplicate, Export
   CSV, Create many with a prefix and the campaign CSV, the state filter, the redemptions inline and
   list);
-- the seven singleton settings pages (Core, Billing, File transfer, Receipts, Short URL, To-do, Notes) with
+- the eight singleton settings pages (Core, Billing, File transfer, Receipts, Short URL, To-do, Notes, W-9 Tracker) with
   their validation;
 - file transfer moderation: transfers (read-only plus the take down / release hold / block sender
   actions), abuse reports (dismiss, take down, block sender with "also take down" and "also
@@ -33,6 +33,7 @@ The custom Django admin site at `/admin/` (`apps/core/admin_site.py`, themed wit
   "Deactivate the owner's account", the blocked domains list;
 - Notes moderation: share links (read-only list that never shows a full code), note reports (dismiss) and the
   **Take down** actions on notes and reports behind `notes.takedown_note`;
+- the read-only W-9 Tracker admins (W-9s without any file location, decisions, accounts) and its settings (ADM-71);
 - the History entries the admin actions write, feedback triage, notifications, scheduled jobs
   after a scheduler run, the read-only Receipts and To-do admins with their filters and search,
   both apps' inbound message "retry" action, and the other read-only admins (email verifications,
@@ -960,7 +961,7 @@ push configured (NOTIF-20's preconditions).
 
 | # | Action | Expected result |
 |---|---|---|
-| 1 | `/admin/accounts/user/`, open `qa.user@example.com`. | Under **Status**, after the email confirmation fields: **Terms version** `2026-11-18` and **Terms accepted at** (`-` for the seeded accounts, which were marked accepted without a date; a date and time for an account registered during the run, see ACC-49). Neither is an input. |
+| 1 | `/admin/accounts/user/`, open `qa.user@example.com`. | Under **Status**, after the email confirmation fields: **Terms version** `2026-11-29` and **Terms accepted at** (`-` for the seeded accounts, which were marked accepted without a date; a date and time for an account registered during the run, see ACC-49). Neither is an input. |
 | 2 | Change **Name**, save, reopen. | Saved; the two terms values are unchanged. Restore the name. |
 
 ### ADM-56 Blockers: the links
@@ -1185,6 +1186,23 @@ ADM-40, or ones made in the shell).
 | 3 | `/admin/qr_code/qrsharereport/`, `/admin/notes/notereport/`, `/admin/short_url/linkreport/`. | The aged report of each list shows an empty **Reporter ip** (its reason, details, email and status unchanged); the other reports still show their IP. |
 | 4 | `/admin/core/scheduledjob/` once the scheduler ran (ADM-49). | `qr_code.purge_report_ips`, `notes.purge_report_ips` and `short_url.purge_report_ips` are listed (daily), each described as removing the IP address from reports older than 90 days. |
 | 5 | Open `/privacy/`. | The shared QR codes, abuse prevention and retention sections say a report's IP address is removed after 90 days. |
+
+### ADM-71 W-9 Tracker admins and settings
+
+**Purpose:** the W-9 Tracker admins are read-only, never show where a file is stored, and the settings singleton validates (issue #360).
+**Preconditions:** Session A (`qa.admin`); `w9.md` W9-03 done as `qa.user@example.com` (a filled-in W-9 with a taxpayer ID's last 4, a 1099 decision).
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | `/admin/`, find the **W-9 Tracker** group. | **W-9 Tracker settings** (Change only, never Add), **W-9s** (View), **1099 decisions** (View), **W-9 Tracker accounts** (View). |
+| 2 | `/admin/w9/w9form/`. | A list with the id, **User**, **Legal name**, **Vendor**, **Tax classification**, **Status**, **Taxpayer ID** (`EIN ••4417`: the last 4 digits only), **Signed on**, **Sent at**, **Size bytes**, **Created at**, **Deleted at**; no **Add**; filters Status, Tax classification, Deleted at (has a value / empty), Sent at, Created at; the search finds a legal name, a business name, the vendor's name and `qa.user@example.com`. |
+| 3 | Open a W-9. | Read-only: no Save or Delete. **No file key, SHA-256 or checksum anywhere on the page** (a `w9/users/...` string would be a **FAIL**), and no full taxpayer ID (none is stored). `/admin/w9/w9form/add/` is 403 and posting a change or delete is 403. |
+| 4 | `/admin/w9/w9decision/` and `/admin/w9/w9account/`. | Decisions: user, vendor, tax year, decision, decided at, filters by decision and year, search by vendor name or owner. Accounts: user, stored bytes, frozen (empty or a date), last billed, billed days; read-only. |
+| 5 | `/admin/w9/w9settings/`. | Straight to the form: Price per file (credits) 1, Max file size (bytes) 15728640, Allowed types `application/pdf,image/jpeg,image/png,image/webp,image/heic`, Trash days 30, Share days 14, each with a help text. Set Allowed types to `image/jpg` and **Save**: "Unsupported type(s): image/jpg. Use a comma-separated list of: application/pdf, image/heic, image/jpeg, image/png, image/webp."; clear it: the same list without the first sentence. Set Share days to `0`: "Ensure this value is greater than or equal to 1." Restore and save. |
+| 6 | Set **Trash days** to `1`, **Save**; trash a W-9 as `qa.user` (`w9.md` W9-11) and read its Trash page. | "Items are deleted forever 1 days after being trashed." Restore the setting (30). |
+| 7 | As a **staff** user without permissions (ADM-51's user), open `/admin/w9/w9settings/`. | 403 / not shown (singletons are superuser-only). |
+| 8 | `/admin/core/scheduledjob/` after the scheduler ran (ADM-49). | `w9.meter_storage` and `w9.purge_trash` (daily) and `w9.cleanup_uploads` (hourly) are listed, each with its plain-words description on its page. |
+| 9 | Delete a throwaway user who has W-9s and a decision from `/admin/accounts/user/`. | The confirmation lists their W-9 Tracker account, W-9s, decisions and vendors; the delete succeeds, and the user's files under `w9/users/<id>/` leave the bucket shortly after (a background task). |
 
 ## Out of scope
 

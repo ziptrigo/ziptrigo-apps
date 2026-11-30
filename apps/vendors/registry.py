@@ -46,6 +46,15 @@ optional hooks that are **read-only and caught**: a provider that raises is logg
 out, and the page stays up (like the account page's App actions). The apps are shown in the user's
 app order (`apps.core.products.products_for`), a switched-off app included: its data is still there.
 
+``activity(user, year, vendor_ids) -> {vendor id: Activity}``
+    Optional. What the app did with each vendor in a calendar `year` (Receipts: the processed receipts
+    dated in it): how many, the totals by currency and the latest date, for the vendors that have
+    any (`vendor_ids=None` means every vendor of the user that does), in **one query**. It lets an
+    app that does not use receipts (W-9 Tracker's "Missing W-9" tab and its "Receipts 2026" column)
+    read "what do we do with this vendor?" without importing the app that knows: `activity_of` asks
+    every app that has the hook and adds the answers up. Read-only and caught, like `column`: an app
+    that raises is logged and counts as having none.
+
 ``column(user, vendors) -> VendorColumn | None``
     One column on the list, for the page's `vendors` (at most 50) in **one or two queries in all**,
     never one per row. `VendorColumn` is a heading, an icon, a template rendered once per vendor
@@ -75,6 +84,8 @@ import operator
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal
 from functools import reduce
 from typing import Any
 from uuid import UUID
@@ -103,6 +114,23 @@ def _ignore_rename(vendor: Vendor, old_name: str) -> None:
 
 def _ignore_merge(keep: Vendor, moved: list[Any]) -> None:
     return None
+
+
+@dataclass(frozen=True, slots=True)
+class Activity:
+    """What the apps did with one vendor in a year (see `VendorUse.activity`)."""
+
+    count: int = 0
+    totals: Mapping[str, Decimal] = field(default_factory=dict)
+    """The amount per currency (`''` for none); currencies are never added together."""
+    last_date: date | None = None
+
+    def plus(self, other: 'Activity') -> 'Activity':
+        totals = dict(self.totals)
+        for currency, amount in other.totals.items():
+            totals[currency] = totals.get(currency, Decimal('0')) + amount
+        dates = [d for d in (self.last_date, other.last_date) if d is not None]
+        return Activity(self.count + other.count, totals, max(dates) if dates else None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,6 +193,7 @@ class VendorUse:
     column: Callable[[User, Sequence[Vendor]], VendorColumn | None] | None = None
     section: Callable[[User, Vendor], VendorSection | None] | None = None
     tabs: Callable[[User], Sequence[VendorTab]] | None = None
+    activity: Callable[[User, int, Sequence[int] | None], Mapping[int, Activity]] | None = None
 
     @property
     def count_field(self) -> str:
@@ -323,3 +352,24 @@ def visible_uses(user: User) -> list[VendorUse]:
     return [
         by_label[p.label] for p, visible in products_for(user) if visible and p.label in by_label
     ]
+
+
+def activity_of(
+    user: User, year: int, vendor_ids: Sequence[int] | None = None
+) -> dict[int, Activity]:
+    """What every app that has the `activity` hook did with each vendor in `year`, added up (one
+    query per such app). Only vendors with activity are in the answer; `vendor_ids=None` asks for
+    all of the user's. An app that raises is logged and counts as having none."""
+    found: dict[int, Activity] = {}
+    for use in uses():
+        if use.activity is None:
+            continue
+        try:
+            answered = use.activity(user, year, vendor_ids)
+        except Exception:
+            logger.exception('Vendor activity of %s failed', use.label)
+            continue
+        for vendor_id, item in answered.items():
+            if item.count:
+                found[vendor_id] = found[vendor_id].plus(item) if vendor_id in found else item
+    return found

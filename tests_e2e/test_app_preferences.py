@@ -39,6 +39,7 @@ def test_switch_an_app_off_and_reorder_with_the_keyboard(
             'To-do',
             'Notes',
             'World Time',
+            'W-9 Tracker',
         ]
 
         # Switching an app off saves at once and drops it from the header.
@@ -53,6 +54,7 @@ def test_switch_an_app_off_and_reorder_with_the_keyboard(
             'To-do',
             'Notes',
             'World Time',
+            'W-9 Tracker',
         ]
 
         # The arrow keys on a tile's handle move it; focus stays on the handle.
@@ -64,7 +66,7 @@ def test_switch_an_app_off_and_reorder_with_the_keyboard(
                 page.keyboard.press('ArrowUp')
         assert moved.value.status == 200
         expect(handle).to_be_focused()
-        expect(page.locator('[data-apps-live]')).to_contain_text('To-do moved to position 1 of 7.')
+        expect(page.locator('[data-apps-live]')).to_contain_text('To-do moved to position 1 of 8.')
         assert _nav_names(page) == [
             'To-do',
             'QR Codes',
@@ -72,6 +74,7 @@ def test_switch_an_app_off_and_reorder_with_the_keyboard(
             'Short URLs',
             'Notes',
             'World Time',
+            'W-9 Tracker',
         ]
         assert page.evaluate('window.__noReload') is True
 
@@ -84,6 +87,7 @@ def test_switch_an_app_off_and_reorder_with_the_keyboard(
             'Short URLs',
             'Notes',
             'World Time',
+            'W-9 Tracker',
         ]
         expect(page.get_by_role('checkbox', name='Receipts')).not_to_be_checked()
         expect(page.get_by_role('checkbox', name='To-do')).to_be_checked()
@@ -102,6 +106,7 @@ def test_switch_an_app_off_and_reorder_with_the_keyboard(
             'Short URLs',
             'Notes',
             'World Time',
+            'W-9 Tracker',
         ]
     finally:
         receipts_server.shell(RESET)
@@ -180,9 +185,9 @@ def test_arrow_keys_announce_the_ends_of_the_list(page: Page, receipts_server: R
         handle.focus()
         page.keyboard.press('ArrowUp')
         expect(page.locator('[data-apps-live]')).to_have_text('QR Codes is already first.')
-        page.get_by_role('button', name='Reorder World Time').focus()
+        page.get_by_role('button', name='Reorder W-9 Tracker').focus()
         page.keyboard.press('ArrowDown')
-        expect(page.locator('[data-apps-live]')).to_have_text('World Time is already last.')
+        expect(page.locator('[data-apps-live]')).to_have_text('W-9 Tracker is already last.')
     finally:
         receipts_server.shell(RESET)
 
@@ -195,6 +200,6 @@ def test_the_apps_are_one_column(page: Page, receipts_server: ReceiptsServer):
     boxes = page.locator('[data-app]').evaluate_all(
         'tiles => tiles.map(tile => { const r = tile.getBoundingClientRect(); return [r.left, r.top]; })'
     )
-    assert len(boxes) == 7  # one tile per product
+    assert len(boxes) == 8  # one tile per product
     assert len({left for left, _ in boxes}) == 1  # all the same left edge
     assert [top for _, top in boxes] == sorted(top for _, top in boxes)
