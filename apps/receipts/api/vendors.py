@@ -1,4 +1,9 @@
-"""The vendor endpoints (`/api/receipts/vendors`): the user's own vendor list, which the AI's
+"""**Superseded by the shared vendors API (`/api/vendors/`, `apps.vendors.api`), which does all of
+this for every app that uses vendors, with the usage of each app instead of Receipts' receipt
+fields. These endpoints keep working unchanged and are to be removed in a later major version of
+the API; new clients use `/api/vendors/`.**
+
+The vendor endpoints (`/api/receipts/vendors`): the user's own vendor list, which the AI's
 vendor names are matched against. List, read, rename or vet, merge and delete, each calling the
 service the Vendors page uses (`apps.receipts.services.vendors`), so the same rules apply.
 
