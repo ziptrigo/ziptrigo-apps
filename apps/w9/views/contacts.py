@@ -23,9 +23,10 @@ from apps.core.field_errors import validation_lines
 from apps.core.htmx import hx_redirect, is_htmx
 
 from ..limits import MAX_CONTACTS_PER_USER, MAX_FORMS_PER_SHARE
-from ..models import W9Contact
+from ..models import W9Contact, W9Settings
 from ..services import contacts
 from .common import message_response, render_page
+from .inbox import inbox_context
 
 SLOT = '#w9-contact-msg'
 _LABELS = {'name': 'Name', 'email': 'Email'}
@@ -93,7 +94,12 @@ def settings_page(request: AuthenticatedHttpRequest) -> HttpResponse:
     return render_page(
         request,
         'w9/settings.html',
-        _context(request, share_max=MAX_FORMS_PER_SHARE),
+        _context(
+            request,
+            share_max=MAX_FORMS_PER_SHARE,
+            max_per_day=W9Settings.load().max_files_per_user_per_day,
+            **inbox_context(request.user),
+        ),
     )
 
 

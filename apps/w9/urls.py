@@ -17,6 +17,8 @@ urlpatterns = [
     path('trash/', views.trash_page, name='trash'),
     # Accounting contacts, and sending W-9s to them (issue #360, phase 4).
     path('settings/', views.settings_page, name='settings'),
+    path('settings/inbox/', views.inbox_update, name='inbox-update'),
+    path('settings/regenerate/', views.inbox_regenerate, name='inbox-regenerate'),
     path('settings/contacts/reorder/', views.contact_reorder, name='contact-reorder'),
     path('settings/contacts/<uuid:contact_id>/edit/', views.contact_edit, name='contact-edit'),
     path(

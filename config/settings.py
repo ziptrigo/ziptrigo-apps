@@ -630,6 +630,9 @@ RATELIMIT_RULES: dict[str, tuple[int, int]] = {
     # Changing the accounting contacts (add, edit, delete, reorder), `/w9/settings/`: per user,
     # session bound, charged after the form validated so a refused one spends nothing.
     'W9_EDIT_USER': (240, 60),
+    # Regenerating the address W-9s can be emailed to, `POST /w9/settings/regenerate/`: per user
+    # (To-do's `TODO_REGENERATE_USER`), charged before anything changes.
+    'W9_REGENERATE_USER': (5, 60 * 60),
     # Sending W-9s to accounting, `POST /w9/shares/new/` and a resend: per user, **one hit per
     # email queued** (like `QR_SHARE_EMAIL_USER`). 30 an hour is the most such emails an account
     # sends, not requests. Charged only once every other refusal has been made, and peeked first,
@@ -1127,6 +1130,12 @@ W9_S3_REGION = os.getenv('W9_S3_REGION', AWS_REGION)
 W9_S3_ENDPOINT_URL = os.getenv('W9_S3_ENDPOINT_URL') or None
 W9_AWS_ACCESS_KEY_ID = os.getenv('W9_AWS_ACCESS_KEY_ID', '')
 W9_AWS_SECRET_ACCESS_KEY = os.getenv('W9_AWS_SECRET_ACCESS_KEY', '')
+# The address W-9s can be emailed to (issue #360, phase 5a): each user's is `w9+<code>@<this domain>`,
+# and SES drops those messages under `w9/inbound/` in the bucket above (the SES rule and the IAM scope
+# for `w9/inbound/*` and `w9/failed/*`: the `infra` repo). `w9@ziptrigo.com` in production,
+# `w9-staging@ziptrigo.com` on staging. Not a required secret: the default is the production address.
+# Everything about it is off while the storage above isn't set up.
+W9_INBOUND_ADDRESS = os.getenv('W9_INBOUND_ADDRESS', 'w9@ziptrigo.com')
 # The address tasks can be emailed to (issue #186): each user's is `todo+<code>@<this domain>`, and
 # SES drops those messages under `todo/inbound/` in the bucket above (the SES rule: the `infra`
 # repo, issue #185). `todo@ziptrigo.com` in production, `todo-staging@ziptrigo.com` on staging. Not

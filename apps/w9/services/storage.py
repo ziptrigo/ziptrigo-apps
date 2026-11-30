@@ -11,6 +11,11 @@ under `w9/` (the IAM user behind `W9_AWS_*` is scoped to that prefix, the `infra
 - `w9/users/<user_id>/previews/<form_id>.jpg`: the JPEG made from a HEIC original (a browser can't
   show HEIC), written when the W-9 is read.
 
+- `w9/inbound/<message id>`: the raw messages SES drops for the email intake (issue #360, phase 5a),
+  read by the poller (`services.inbound`); a message that fails to ingest is parked under
+  `w9/failed/` so a pile of failures cannot crowd new mail out of the listing. SES writes under
+  `w9/inbound/`; the bucket's lifecycle rule expires that prefix (the `infra` repo).
+
 Putting the user id in the path is what lets deleting an account delete all of its objects with one
 `delete_prefix` (`user_prefix`).
 
@@ -40,9 +45,12 @@ from .errors import StorageNotConfiguredError
 __all__ = [
     'GET_URL_EXPIRES_SECONDS',
     'PUT_URL_EXPIRES_SECONDS',
+    'FAILED_PREFIX',
+    'INBOUND_PREFIX',
     'USERS_PREFIX',
     'ObjectInfo',
     'S3Storage',
+    'failed_key_for',
     'file_key',
     'preview_key',
     'get_storage',
@@ -52,6 +60,19 @@ __all__ = [
 ]
 
 USERS_PREFIX = 'w9/users/'
+
+#: Where SES drops the raw messages sent to `w9+<code>@...`.
+INBOUND_PREFIX = 'w9/inbound/'
+
+#: Where messages that failed to ingest are parked.
+FAILED_PREFIX = 'w9/failed/'
+
+
+def failed_key_for(inbound_key: str) -> str:
+    """Where the object at `inbound_key` is parked when its message fails: the same name under
+    `FAILED_PREFIX`."""
+    name = inbound_key[len(INBOUND_PREFIX) :] if inbound_key.startswith(INBOUND_PREFIX) else None
+    return f'{FAILED_PREFIX}{name if name else inbound_key.replace("/", "_")}'
 
 
 def user_prefix(user_id: object) -> str:

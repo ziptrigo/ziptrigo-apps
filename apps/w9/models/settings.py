@@ -108,6 +108,30 @@ class W9Settings(models.Model):
             'image/jpeg, image/png, image/webp, image/heic.',
         ),
     )
+    max_files_per_user_per_day = cast(
+        int,
+        models.PositiveIntegerField(
+            default=50,
+            db_default=50,
+            validators=[MinValueValidator(1)],
+            verbose_name='W-9s per user per day',
+            help_text='How many W-9s one user can add in 24 hours, uploads and emails together. '
+            'Deleting W-9s does not give a slot back.',
+        ),
+    )
+    max_inbound_rows_per_day = cast(
+        int,
+        models.PositiveIntegerField(
+            default=500,
+            db_default=500,
+            validators=[MinValueValidator(1)],
+            verbose_name='Inbound emails listed per user per day',
+            help_text='Emails that create no W-9 (rejected, nothing attached) are listed on the '
+            'Settings page only while the user has fewer than this many rows from the last 24 '
+            'hours, so a flood of junk cannot fill the list or the database. Accepted emails '
+            'are never dropped by it.',
+        ),
+    )
     trash_days = cast(
         int,
         models.PositiveIntegerField(

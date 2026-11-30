@@ -16,11 +16,19 @@ from .form import (
     MAX_NOTES_LENGTH,
     NOT_REPROCESSABLE,
     FailureReason,
+    FormSource,
     LlcTaxClass,
     TaxClassification,
     TinType,
     W9Form,
     W9Status,
+)
+from .inbox import (
+    W9InboundEmail,
+    W9InboundEmailStatus,
+    W9InboundMessage,
+    W9InboundMessageStatus,
+    W9InboxCode,
 )
 from .settings import DEFAULT_ALLOWED_TYPES, W9Settings
 from .share import W9Share, W9ShareDownload, W9ShareRecipient, ZipStatus
@@ -37,6 +45,7 @@ __all__ = [
     'NOT_REPROCESSABLE',
     'Decision',
     'FailureReason',
+    'FormSource',
     'LlcTaxClass',
     'TaxClassification',
     'TinType',
@@ -47,6 +56,11 @@ __all__ = [
     'W9Contact',
     'W9Decision',
     'W9Form',
+    'W9InboundEmail',
+    'W9InboundEmailStatus',
+    'W9InboundMessage',
+    'W9InboundMessageStatus',
+    'W9InboxCode',
     'W9Settings',
     'W9Share',
     'W9ShareDownload',

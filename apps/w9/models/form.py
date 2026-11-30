@@ -13,6 +13,8 @@ from apps.vendors.models import Vendor
 if TYPE_CHECKING:
     from django.db.models import Manager
 
+    from .inbox import W9InboundEmail
+
 MAX_NOTES_LENGTH = 5000
 MAX_NAME_LENGTH = 255
 MAX_ADDRESS_LENGTH = 500
@@ -41,6 +43,13 @@ IN_PROGRESS_STATUSES = (
     W9Status.PROCESSING,
     W9Status.WAITING_FOR_CREDITS,
 )
+
+
+class FormSource(models.TextChoices):
+    """How a W-9 came in."""
+
+    UPLOAD = 'upload', 'Uploaded'
+    EMAIL = 'email', 'Emailed'
 
 
 class FailureReason(models.TextChoices):
@@ -183,6 +192,47 @@ class W9Form(models.Model):
         int,
         models.PositiveBigIntegerField(
             default=0, db_default=0, help_text='What the preview adds to the stored bytes.'
+        ),
+    )
+
+    source = cast(
+        str,
+        models.CharField(
+            max_length=16,
+            choices=FormSource.choices,
+            default=FormSource.UPLOAD,
+            db_default=FormSource.UPLOAD,
+        ),
+    )
+    inbound_email = cast(
+        'W9InboundEmail | None',
+        models.ForeignKey(
+            'w9.W9InboundEmail',
+            null=True,
+            blank=True,
+            on_delete=models.SET_NULL,
+            related_name='forms',
+            help_text='The email this W-9 arrived in (kept as a line of the Settings page).',
+        ),
+    )
+    inbound_email_id: UUID | None
+    email_from = cast(
+        str,
+        models.CharField(
+            max_length=320,
+            blank=True,
+            default='',
+            db_default='',
+            help_text='The From address of the email it came in, as written there.',
+        ),
+    )
+    email_from_authenticated = cast(
+        bool,
+        models.BooleanField(
+            default=False,
+            db_default=False,
+            help_text='Whether SES authenticated that From address. A page must not present an '
+            'unproven one as who sent the W-9.',
         ),
     )
 
@@ -400,6 +450,10 @@ class W9Form(models.Model):
         if self.vendor_id is not None and self.vendor is not None:
             return self.vendor.name
         return self.original_filename or 'W-9'
+
+    @property
+    def is_from_email(self) -> bool:
+        return self.source == FormSource.EMAIL
 
     @property
     def in_progress(self) -> bool:

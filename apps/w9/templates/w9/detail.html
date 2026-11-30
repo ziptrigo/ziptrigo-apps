@@ -57,6 +57,9 @@
         <div class="mt-4 space-y-1 text-sm text-gray-500 dark:text-gray-400">
             {% if w9.original_filename %}<p>File: <span class="text-gray-700 dark:text-gray-300 break-all">{{ w9.original_filename }}</span> ({{ w9.size_bytes|human_size }})</p>{% endif %}
             <p id="w9-added">Added {% local_time w9.created_at 'short' %}</p>
+            {% if w9.is_from_email %}
+            <p id="w9-from-email"><i class="fas fa-envelope mr-1" aria-hidden="true"></i>{% if w9.email_from_authenticated %}Received by email from {{ w9.email_from }}{% elif w9.email_from %}Received by email, claiming to be from {{ w9.email_from }}{% else %}Received by email{% endif %}</p>
+            {% endif %}
         </div>
 
         {% if earlier %}

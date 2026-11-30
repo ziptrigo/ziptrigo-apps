@@ -255,7 +255,9 @@ class TestPage:
         for index in range(10):
             contacts.create_contact(funded_user, f'C{index}', f'c{index}@x.org')
 
-        with django_assert_max_num_queries(15):
+        # (The email section adds the settings, the address and the recent emails: see
+        # `test_inbox_settings.py` for its own count.)
+        with django_assert_max_num_queries(22):
             assert web.get(reverse('w9:settings')).status_code == 200
 
     def test_a_logged_out_client_cannot_post(self, funded_user):

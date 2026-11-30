@@ -35,6 +35,36 @@ class W9Account(models.Model):
     )
     user_id: UUID
 
+    sender_allowlist = cast(
+        list[str],
+        models.JSONField(
+            default=list,
+            db_default=[],
+            blank=True,
+            help_text='Accepted senders for W-9s sent by email: exact addresses and `*@domain` '
+            'wildcards, lowercase. Empty accepts anyone.',
+        ),
+    )
+    intake_window_started_at = cast(
+        datetime | None,
+        models.DateTimeField(
+            null=True,
+            blank=True,
+            help_text='Start of the current 24-hour window of the daily file cap; see '
+            '`apps.w9.services.accounts.take_intake_slot`.',
+        ),
+    )
+    intake_count = cast(
+        int,
+        models.PositiveIntegerField(
+            default=0,
+            db_default=0,
+            help_text='W-9s started (uploaded or received by email) in the current 24-hour '
+            'window. A counter on the account, not a count of W-9 rows, so deleting W-9s does '
+            'not free up the cap.',
+        ),
+    )
+
     stored_bytes = cast(
         int,
         models.PositiveBigIntegerField(

@@ -1,6 +1,8 @@
 """A user's W-9 Tracker account: creating it, the lock every counting write takes, and the
 stored-bytes counter that storage billing reads."""
 
+from datetime import timedelta
+
 from django.db import IntegrityError, transaction
 from django.db.models import F, Value
 from django.db.models.functions import Greatest
@@ -9,6 +11,10 @@ from django.utils import timezone
 from apps.accounts.models import User
 
 from ..models import W9Account
+from .errors import DailyLimitExceededError
+
+#: The window the daily cap counts over.
+INTAKE_WINDOW = timedelta(hours=24)
 
 
 def get_account(user: User) -> W9Account:
@@ -49,3 +55,39 @@ def add_stored_bytes(user_id: object, delta: int) -> None:
     W9Account.objects.filter(pk=user_id).update(
         stored_bytes=Greatest(F('stored_bytes') + delta, Value(0))
     )
+
+
+def intake_slots_remaining(user: User, limit: int) -> int:
+    """How many more W-9s the account may add right now, by an unlocked read -- a plan, not a
+    reservation (`take_intake_slot` is the one that counts, under the row lock)."""
+    account = get_account(user)
+    started = account.intake_window_started_at
+    if started is None or timezone.now() - started >= INTAKE_WINDOW:
+        return limit
+    return max(limit - account.intake_count, 0)
+
+
+def take_intake_slot(user: User, limit: int) -> None:
+    """Count one more W-9 against the account's daily cap, or raise `DailyLimitExceededError`.
+
+    Receipts' cap, for both ways a W-9 comes in (a web upload and an email: one budget). It is a
+    counter on the account (`intake_count`, over a 24-hour window that starts with the first
+    W-9: `intake_window_started_at`), read and incremented under a row lock on the account, not a
+    count of `W9Form` rows. So two concurrent starts can't both take the last slot, and deleting a
+    W-9 (forever, even) doesn't hand its slot back. Like any fixed window it allows up to twice
+    the cap across a window boundary. Call it in the same transaction that creates the W-9, so a
+    failed creation gives the slot back.
+    """
+    now = timezone.now()
+    with transaction.atomic():
+        account = W9Account.objects.select_for_update().get(pk=get_account(user).pk)
+        started = account.intake_window_started_at
+        if started is None or now - started >= INTAKE_WINDOW:
+            started, count = now, 0
+        else:
+            count = account.intake_count
+        if count >= limit:
+            raise DailyLimitExceededError(f'You can add up to {limit} W-9s per day.')
+        W9Account.objects.filter(pk=account.pk).update(
+            intake_window_started_at=started, intake_count=count + 1
+        )
