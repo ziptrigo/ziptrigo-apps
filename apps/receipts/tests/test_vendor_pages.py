@@ -83,7 +83,8 @@ def test_the_section_totals_processed_receipts_per_year_and_currency(funded_user
     assert rows[3][0] is None  # the receipt with no date comes last
     assert context['last'] == date(2026, 2, 2)
     assert (
-        section.link_url.endswith(f'?vendor={vendor.pk}') and section.link_label == 'View receipts'
+        section.link_url.endswith(f'?vendor={vendor.pk}&date_range=any')
+        and section.link_label == 'View receipts'
     )
 
 

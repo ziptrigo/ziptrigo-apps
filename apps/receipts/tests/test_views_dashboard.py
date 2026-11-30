@@ -19,7 +19,7 @@ from ..services.accounts import get_account
 from ..services.filters import CSV_COLUMNS
 from .factories import create_receipt
 
-pytestmark = [pytest.mark.django_db, pytest.mark.unit]
+pytestmark = [pytest.mark.django_db, pytest.mark.unit, pytest.mark.usefixtures('all_dates')]
 
 HX = {'HTTP_HX_REQUEST': 'true'}
 MDY = DisplayFormats('mdy', '12h')
@@ -175,9 +175,11 @@ class TestList:
     def test_the_active_sort_link_flips_direction(self, web, make):
         make()
 
-        default = web.get(reverse('receipts:dashboard')).content.decode()
+        default = web.get(reverse('receipts:dashboard'), {'date_range': ''}).content.decode()
         assert 'hx-get="/receipts/list/?sort=receipt_date"' in default
-        flipped = web.get(reverse('receipts:dashboard'), {'sort': 'receipt_date'}).content.decode()
+        flipped = web.get(
+            reverse('receipts:dashboard'), {'sort': 'receipt_date', 'date_range': ''}
+        ).content.decode()
         assert 'hx-get="/receipts/list/"' in flipped  # back to the default (newest first)
 
     def test_the_sort_links_say_the_current_order_to_screen_readers(self, web, make):
@@ -295,6 +297,27 @@ class TestFilters:
 
         assert ids == {str(library[name].pk) for name in expected}
 
+    def test_it_opens_on_the_last_30_days_and_all_is_explicit(
+        self, web, library, make, monkeypatch
+    ):
+        monkeypatch.setattr(timezone, 'localdate', lambda: date(2026, 10, 12))
+        library['Old'] = make(vendor='Old', receipt_date=date(2025, 12, 31))
+        old = str(library['Old'].pk)
+
+        default = web.get(reverse('receipts:dashboard'), {'date_range': ''})
+        everything = web.get(reverse('receipts:dashboard'), {'date_range': 'any'})
+
+        assert old not in titles(default)
+        assert old in titles(everything)
+        assert '<option value="" selected' in default.content.decode()
+        assert '<option value="any" selected' in everything.content.decode()
+
+    def test_links_that_mean_every_receipt_say_so(self, web, make):
+        make()
+        content = web.get(reverse('receipts:dashboard'), {'date_range': 'any', 'q': 'x'})
+
+        assert 'date_range=any' in content.content.decode()
+
     @pytest.mark.parametrize(
         ('params', 'pushed'),
         [
@@ -307,13 +330,18 @@ class TestFilters:
                 {'date_range': 'custom', 'date_from': '2026-10-05'},
                 '/receipts/?date_from=2026-10-05',
             ),
-            ({'date_range': 'custom'}, '/receipts/'),
+            # A custom range with no dates is every date, which a bare URL no longer means.
+            ({'date_range': 'custom'}, '/receipts/?date_range=any'),
+            # Spelled out only when it was chosen explicitly: that one excludes undated receipts.
+            ({'date_range': 'last_30_days'}, '/receipts/?date_range=last_30_days'),
+            ({'date_range': ''}, '/receipts/'),
             ({'date_range': '', 'date_from': '2026-10-05'}, '/receipts/?date_from=2026-10-05'),
             # "All" picked after a custom range: the dates still arrive with it (E2E #152).
             (
                 {'date_range': 'any', 'date_from': '2026-10-05', 'date_to': '2026-10-31'},
-                '/receipts/',
+                '/receipts/?date_range=any',
             ),
+            ({'date_range': 'any'}, '/receipts/?date_range=any'),
             ({'date_range': 'bogus'}, '/receipts/'),
         ],
     )
@@ -325,11 +353,9 @@ class TestFilters:
     def test_a_preset_shows_the_dropdown_with_the_dates_hidden(self, web, make):
         make()
 
-        content = web.get(
-            reverse('receipts:dashboard'), {'date_range': 'last_30_days'}
-        ).content.decode()
+        content = web.get(reverse('receipts:dashboard'), {'date_range': ''}).content.decode()
 
-        assert '<option value="last_30_days" selected>Last 30 days</option>' in content
+        assert '<option value="" selected>Last 30 days</option>' in content
         date_from = input_tag(content, 'date_from')
         assert ' disabled' in date_from
 
@@ -395,7 +421,11 @@ class TestListPartial:
     def test_an_htmx_refresh_pushes_the_dashboard_url_not_its_own(self, web, make):
         make()
 
-        response = web.get(reverse('receipts:list'), {'status': 'failed', 'q': 'a b'}, **HX)
+        response = web.get(
+            reverse('receipts:list'),
+            {'status': 'failed', 'q': 'a b', 'date_range': ''},
+            **HX,
+        )
 
         assert response.status_code == 200
         assert response['HX-Push-Url'] == '/receipts/?status=failed&q=a+b'
@@ -403,7 +433,10 @@ class TestListPartial:
     def test_the_default_view_pushes_the_bare_dashboard_url(self, web, make):
         make()
 
-        assert web.get(reverse('receipts:list'), **HX)['HX-Push-Url'] == '/receipts/'
+        assert (
+            web.get(reverse('receipts:list'), {'date_range': ''}, **HX)['HX-Push-Url']
+            == '/receipts/'
+        )
 
     def test_it_resends_the_tabs_out_of_band(self, web, make):
         make()
@@ -424,7 +457,9 @@ class TestListPartial:
         assert 'hx-swap-oob' not in content
 
     def test_opened_directly_it_redirects_to_the_full_page(self, web):
-        response = web.get(reverse('receipts:list'), {'status': 'failed', 'page': 2})
+        response = web.get(
+            reverse('receipts:list'), {'status': 'failed', 'page': 2, 'date_range': ''}
+        )
 
         assert response.status_code == 302
         assert response['Location'] == '/receipts/?status=failed&page=2'
@@ -436,8 +471,11 @@ class TestListPartial:
         later = web.get(reverse('receipts:list'), {'polls': 5}, **HX).content.decode()
         capped = web.get(reverse('receipts:list'), {'polls': 40}, **HX).content.decode()
 
-        assert 'hx-trigger="every 3s"' in first and 'hx-get="/receipts/list/?polls=1"' in first
-        assert 'hx-get="/receipts/list/?polls=6"' in later
+        assert (
+            'hx-trigger="every 3s"' in first
+            and 'hx-get="/receipts/list/?date_range=any&amp;polls=1"' in first
+        )
+        assert 'hx-get="/receipts/list/?date_range=any&amp;polls=6"' in later
         assert 'every 3s' not in capped
 
     def test_a_row_waiting_for_a_retry_says_so_and_does_not_poll(self, web, make):
@@ -457,12 +495,14 @@ class TestListPartial:
             make(status=ReceiptStatus.PROCESSING, vendor=f'V{index}')
 
         response = web.get(
-            reverse('receipts:list'), {'status': 'processing', 'page': 2, 'polls': 1}, **HX
+            reverse('receipts:list'),
+            {'status': 'processing', 'page': 2, 'polls': 1},
+            **HX,
         )
 
         assert 'HX-Push-Url' not in response
         assert (
-            'hx-get="/receipts/list/?status=processing&amp;page=2&amp;polls=2"'
+            'hx-get="/receipts/list/?status=processing&amp;date_range=any&amp;page=2&amp;polls=2"'
             in response.content.decode()
         )
 

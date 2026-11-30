@@ -328,7 +328,10 @@ class TestParsing:
 
     def test_the_dashboard_query_carries_the_dates(self):
         assert parse('').dashboard_query(vendor='3') == 'date_range=this_year&vendor=3'
-        assert parse('date_range=any').dashboard_query(category='none') == 'category=none'
+        assert (
+            parse('date_range=any').dashboard_query(category='none')
+            == 'date_range=any&category=none'
+        )
         custom = parse('date_from=2026-01-01&date_to=2026-02-01').dashboard_query(vendor='3')
         assert custom == 'date_from=2026-01-01&date_to=2026-02-01&vendor=3'
 

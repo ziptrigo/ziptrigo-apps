@@ -45,7 +45,7 @@ def test_download_files_confirm_the_cost_download_the_zip_and_delete_it(
     expect(page.locator('body')).to_contain_text('Saved.')
 
     # The buttons live on the account page (App actions), not on the dashboard.
-    page.goto(f'{url}/receipts/')
+    page.goto(f'{url}/receipts/?date_range=any')
     expect(page.locator('#receipts-export-files')).to_have_count(0)
     expect(page.locator('#receipts-export-csv')).to_have_count(0)
     page.goto(f'{url}/account/')

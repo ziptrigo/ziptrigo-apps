@@ -16,6 +16,7 @@ count it: it references the vendor, and the database refuses to delete a vendor 
 from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
+from urllib.parse import urlencode
 
 from django.db.models import Count, Max, Q, Sum
 from django.db.models.functions import ExtractYear
@@ -127,6 +128,6 @@ def vendor_section(user: User, vendor: Vendor) -> VendorSection:
             'live_count': counts['live'],
             'trashed_count': counts['trashed'],
         },
-        link_url=f'{reverse("receipts:dashboard")}?vendor={vendor.pk}',
+        link_url=f'{reverse("receipts:dashboard")}?{urlencode({"vendor": vendor.pk, "date_range": "any"})}',
         link_label='View receipts',
     )

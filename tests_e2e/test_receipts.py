@@ -80,7 +80,7 @@ def test_upload_review_edit_trash_and_restore(
     page.click('button:has-text("Restore")')
     expect(page.locator('main')).to_contain_text('The trash is empty.')
 
-    page.goto(f'{url}/receipts/')
+    page.goto(f'{url}/receipts/?date_range=any')
     expect(page.locator('#receipt-list li', has_text='Staples Office Supply')).to_contain_text(
         'Processed'
     )
@@ -106,7 +106,7 @@ def test_the_dashboard_filters_and_the_search_update_the_list_and_the_url(
     page.goto(f'{url}/receipts/upload/')
     page.set_input_files('#file-input', _receipt_photo(tmp_path / 'one.jpg'))
     expect(page.locator('#upload-list')).to_contain_text('Uploaded')
-    page.goto(f'{url}/receipts/')
+    page.goto(f'{url}/receipts/?date_range=any')
 
     page.fill('#q', 'no such vendor')
     expect(page.locator('#receipt-list')).to_contain_text('No receipts found')
@@ -313,7 +313,7 @@ def test_a_new_vendor_is_vetted_and_renamed_from_the_receipt_page(
 ):
     _seed_vendor(receipts_server, 'Zed Widgets Inc', read='ZED WIDGETS, INC.')
     receipts_server.login(page)
-    page.goto(f'{receipts_server.url}/receipts/')
+    page.goto(f'{receipts_server.url}/receipts/?date_range=any')
     page.locator('#receipt-list li', has_text='Zed Widgets Inc').click()
     field = page.locator('#vendor-field')
     expect(field).to_contain_text('New vendor')
@@ -348,7 +348,7 @@ def test_the_vendor_field_suggests_vendors_and_teaches_the_one_picked(
     _seed_vendor(receipts_server, 'Combo Beta', vetted=True)
     _seed_vendor(receipts_server, 'Combo Gamma')
     receipts_server.login(page)
-    page.goto(f'{receipts_server.url}/receipts/')
+    page.goto(f'{receipts_server.url}/receipts/?date_range=any')
     page.locator('#receipt-list li', has_text='Combo Alpha').click()
 
     field = page.locator('#vendor-field')

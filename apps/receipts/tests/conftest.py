@@ -83,6 +83,30 @@ def web(client, funded_user):
 
 
 @pytest.fixture
+def all_dates(client):
+    """Make `client` ask the dashboard for every date unless the request names a date range.
+
+    The dashboard opens on the last 30 days and never shows an undated receipt then, which most
+    tests of the list are not about. A request that passes its own `date_range` (even an empty
+    one, which means "none given") is left as it is.
+    """
+    from django.urls import reverse
+
+    paths = {reverse('receipts:dashboard'), reverse('receipts:list')}
+    original = client.get
+
+    def get(path, data=None, *args, **extra):
+        if path in paths:
+            data = dict(data or {})
+            if not {'date_range', 'date_from', 'date_to'} & data.keys():
+                data['date_range'] = 'any'
+        return original(path, data, *args, **extra)
+
+    client.get = get
+    return client
+
+
+@pytest.fixture
 def other_user(db):
     from .factories import make_user
 
