@@ -9,9 +9,12 @@ from .account import W9Account
 from .decision import MAX_DECISION_NOTE_LENGTH, Decision, W9Decision
 from .form import (
     CLASSIFICATION_SHORT,
+    IN_PROGRESS_STATUSES,
     MAX_ADDRESS_LENGTH,
     MAX_NAME_LENGTH,
     MAX_NOTES_LENGTH,
+    NOT_REPROCESSABLE,
+    FailureReason,
     LlcTaxClass,
     TaxClassification,
     TinType,
@@ -23,12 +26,15 @@ from .settings import DEFAULT_ALLOWED_TYPES, W9Settings
 __all__ = [
     'CLASSIFICATION_SHORT',
     'DEFAULT_ALLOWED_TYPES',
+    'IN_PROGRESS_STATUSES',
     'MAX_ADDRESS_LENGTH',
     'MAX_DECISION_NOTE_LENGTH',
     'MAX_NAME_LENGTH',
     'MAX_NOTES_LENGTH',
     'MAX_VENDOR_NAME_LENGTH',
+    'NOT_REPROCESSABLE',
     'Decision',
+    'FailureReason',
     'LlcTaxClass',
     'TaxClassification',
     'TinType',

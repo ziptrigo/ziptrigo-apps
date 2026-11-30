@@ -252,9 +252,23 @@ class TestUpdateW9:
     def test_a_w9_that_is_being_read_keeps_its_status(self, make_w9):
         form = make_w9(status=W9Status.PROCESSING)
 
-        saved = update_w9(form, self.fields(vendor='ACME'))
+        saved = update_w9(form, {'vendor': 'ACME', 'notes': 'asked for a new one'})
 
         assert saved.status == W9Status.PROCESSING
+        assert saved.vendor is not None and saved.vendor.name == 'ACME'
+        assert saved.notes == 'asked for a new one'
+
+    @pytest.mark.parametrize(
+        'status', [W9Status.RECEIVED, W9Status.PROCESSING, W9Status.WAITING_FOR_CREDITS]
+    )
+    def test_the_fields_of_a_w9_being_read_are_not_editable(self, make_w9, status):
+        form = make_w9(status=status)
+
+        with pytest.raises(ValidationError, match='is being read'):
+            update_w9(form, {'legal_name': 'ACME'})
+
+        form.refresh_from_db()
+        assert form.legal_name == ''
 
     def test_a_long_taxpayer_number_is_refused_and_nothing_is_saved(self, make_w9):
         form = make_w9()

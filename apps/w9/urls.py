@@ -18,6 +18,7 @@ urlpatterns = [
     # One W-9: the page (GET) and its form (POST), then the actions on it.
     path('<uuid:form_id>/', views.detail, name='detail'),
     path('<uuid:form_id>/download/', views.download, name='download'),
+    path('<uuid:form_id>/reprocess/', views.reprocess_form, name='reprocess'),
     path('<uuid:form_id>/sent/', views.send_mark, name='mark-sent'),
     path('<uuid:form_id>/unsent/', views.send_unmark, name='mark-unsent'),
     path('<uuid:form_id>/trash/', views.trash_form, name='trash-form'),

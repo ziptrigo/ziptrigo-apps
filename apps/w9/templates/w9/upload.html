@@ -16,6 +16,13 @@
     </p>
 </div>
 
+{% if reading_on %}
+<p class="mb-4 text-sm text-gray-600 dark:text-gray-400" data-w9-reading-price>
+    {% if price_per_file %}Reading each W-9 costs {{ price_per_file }} credit{{ price_per_file|pluralize }}.{% else %}Reading each W-9 is free.{% endif %}
+    It fills in the details for you to check; if a W-9 can't be read, you get the credits back.
+</p>
+{% endif %}
+
 {% if vendor %}
 <p class="mb-4 rounded-xl border border-sage-200 dark:border-sage-700 bg-sage-50 dark:bg-gray-800 px-4 py-3 text-sm text-gray-700 dark:text-gray-300" data-w9-for-vendor>
     <i class="fas fa-store mr-1.5 text-sage-500" aria-hidden="true"></i>This W-9 is for <a href="{% url 'vendors:detail' vendor.pk %}?from=w9" class="font-medium text-sage-600 dark:text-sage-300 hover:underline">{{ vendor.name }}</a>.
@@ -30,6 +37,7 @@
      data-types="{{ allowed_browser_types|join:',' }}"
      data-types-text="{{ allowed_types_text }}"
      data-vendor-id="{{ vendor.pk|default_if_none:'' }}"
+     data-reading="{% if reading_on %}true{% else %}false{% endif %}"
      data-frozen="{% if w9_frozen or w9_unconfigured %}true{% else %}false{% endif %}">
     <div id="drop-zone"
          class="flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed border-gray-300 dark:border-gray-600 px-4 py-10 text-center transition-colors">
@@ -52,7 +60,7 @@
         </div>
         {% if not w9_frozen and not w9_unconfigured %}{% include 'core/partials/paste_hint.html' with id='paste-hint' %}{% endif %}
         <p class="text-xs text-gray-500 dark:text-gray-400">
-            {{ allowed_labels|join:', ' }} &middot; up to {{ max_file_bytes|human_size }} &middot; you fill in the details yourself, then storage is billed per day
+            {{ allowed_labels|join:', ' }} &middot; up to {{ max_file_bytes|human_size }} &middot; {% if reading_on %}each W-9 is read for you{% else %}you fill in the details yourself{% endif %}, then storage is billed per day
         </p>
         {% if w9_frozen %}
         <p class="text-sm text-amber-700 dark:text-amber-400">Uploads are paused until you add credits.</p>

@@ -1,15 +1,18 @@
 """W-9 Tracker's services: the one place its rules live (the web views, and later an API, call
 these). See each module's docstring: `uploads` (direct-to-S3), `actions` (fill in a W-9, file it
-under a vendor, mark it sent, the Trash), `decisions` (1099 decisions), `listing` (the dashboard's
-lists), `vendors` (the apps' vendor hooks and the vendor pages), `metering` (storage billing)."""
+under a vendor, mark it sent, the Trash, read it again), `ai`, `documents` and `processing` (reading a W-9
+with the AI), `decisions` (1099 decisions), `listing` (the dashboard's lists), `vendors` (the apps' vendor
+hooks and the vendor pages), `metering` (storage billing and what waits for credits)."""
 
 from .accounts import add_stored_bytes, get_account, is_frozen
 from .actions import (
+    check_reprocess,
     clean_fields,
     clean_tin_last4,
     mark_many_sent,
     mark_sent,
     mark_unsent,
+    reprocess,
     resolve_vendor,
     restore,
     trash,
@@ -34,6 +37,7 @@ __all__ = [
     'abandon_upload',
     'add_stored_bytes',
     'can_preview',
+    'check_reprocess',
     'check_upload',
     'clean_fields',
     'clean_tin_last4',
@@ -48,6 +52,7 @@ __all__ = [
     'mark_sent',
     'mark_unsent',
     'preview_url',
+    'reprocess',
     'purge_form',
     'purge_trash',
     'resolve_vendor',

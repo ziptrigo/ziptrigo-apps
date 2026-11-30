@@ -1,0 +1,11 @@
+{% comment %} The "read again" button: opens the page's confirmation modal (`show($el)`) naming the cost. {% endcomment %}
+<button type="button" @click="show($el)"
+        data-url="{% url 'w9:reprocess' w9.pk %}"
+        data-title="Read this W-9 again?"
+        data-body="{% if price_per_file %}This costs {{ price_per_file }} credit{{ price_per_file|pluralize }}.{% else %}This is free.{% endif %} The W-9 is read again from the original file; anything you typed and your notes are kept."
+        data-label="Read again{% if price_per_file %} ({{ price_per_file }} credit{{ price_per_file|pluralize }}){% endif %}"
+        data-tone="primary"
+        id="w9-reprocess"
+        class="btn inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700">
+    <i class="fas fa-rotate mr-2" aria-hidden="true"></i>Read again ({% if price_per_file %}{{ price_per_file }} credit{{ price_per_file|pluralize }}{% else %}free{% endif %})
+</button>

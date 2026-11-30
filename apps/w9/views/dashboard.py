@@ -25,6 +25,7 @@ from apps.accounts.http import AuthenticatedHttpRequest
 from apps.core.htmx import is_htmx
 
 from ..forms import PAGE_SIZE, ParsedFilters, parse_filters
+from ..models import W9Status
 from ..services import current_tax_year, decisions_for, mark_many_sent
 from ..services.listing import (
     TAB_MISSING,
@@ -41,6 +42,9 @@ from .common import message_response, render_page
 
 #: The most W-9s one bulk action takes (the page shows at most `PAGE_SIZE`).
 MAX_BULK = 200
+
+#: How many times the list asks again (every 3 s) while a W-9 on the page is still being read.
+_MAX_AUTO_POLLS = 40
 
 
 def _with_query(url: str, query: str) -> str:
@@ -114,8 +118,22 @@ def list_context(
             }
         )
     page_query = parsed.query(page=page_obj.number if page_obj.number > 1 else None)
+    try:
+        polls = max(int(request.GET.get('polls', '0')), 0)
+    except ValueError:
+        polls = 0
+    poll_url = ''
+    if polls < _MAX_AUTO_POLLS and any(
+        f.status in (W9Status.RECEIVED, W9Status.PROCESSING) and not f.retry_scheduled
+        for f in context['forms']
+    ):
+        poll_url = _with_query(
+            reverse('w9:list'),
+            parsed.query(page=page_obj.number if page_obj.number > 1 else None, polls=polls + 1),
+        )
     context.update(
         {
+            'poll_url': poll_url,
             'tabs': tabs,
             'page_obj': page_obj,
             'page_query': page_query,

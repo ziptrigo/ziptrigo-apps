@@ -621,6 +621,10 @@ RATELIMIT_RULES: dict[str, tuple[int, int]] = {
     'W9_UPLOAD_COMPLETE_USER': (240, 60),
     # Handing out a download or preview URL of a stored W-9 (they carry taxpayer ids): per user.
     'W9_DOWNLOAD_USER': (60, 60),
+    # Reading a W-9 again, `POST /w9/<id>/reprocess/`: per user. Each costs `price_per_file` credits
+    # and an AI call; charged after the checks that need no write (frozen, balance, state), so a
+    # refused request spends none of it. Receipts' `RECEIPTS_REPROCESS_USER`.
+    'W9_REPROCESS_USER': (30, 60 * 60),
     # -- file_transfer: anonymous sending (issue #55 phase 2) --
     'FT_ANON_UPLOAD_IP': (90, 60),
     'FT_ANON_CONFIRM_START_IP': (10, 60 * 60),
@@ -989,6 +993,26 @@ RECEIPTS_DOCUMENT_MEMORY_MB = int(os.getenv('RECEIPTS_DOCUMENT_MEMORY_MB', '1024
 RECEIPTS_DOCUMENT_CPU_SECONDS = float(os.getenv('RECEIPTS_DOCUMENT_CPU_SECONDS', '25'))
 RECEIPTS_DOCUMENT_TIMEOUT_SECONDS = float(os.getenv('RECEIPTS_DOCUMENT_TIMEOUT_SECONDS', '60'))
 RECEIPTS_DOCUMENT_CHILD_USER = os.getenv('RECEIPTS_DOCUMENT_CHILD_USER', 'nobody')
+
+# W-9 Tracker (issue #360, phase 3b) reads an uploaded W-9 with the same API key and base URL
+# (`apps.core.services.ai`), in the `receipts` queue's worker (the queue for slow document work).
+# `OPENAI_W9_MODEL` falls back to Receipts' model. Not in the prod required-secrets check: without
+# a key and a model reading is simply off and the user types the details (phase 3a's behaviour);
+# `apps.w9.checks` warns (`w9.W002`) when a key is set but no model resolves.
+OPENAI_W9_MODEL = os.getenv('OPENAI_W9_MODEL') or OPENAI_RECEIPTS_MODEL
+W9_AI_TIMEOUT_SECONDS = float(os.getenv('W9_AI_TIMEOUT_SECONDS', '60'))
+W9_AI_MAX_RETRIES = int(os.getenv('W9_AI_MAX_RETRIES', '1'))
+
+# Preparing a W-9 file for the AI (PDF text or rendered pages, an image downscaled, HEIC to JPEG)
+# runs in a child process under the same kind of resource budget as Receipts' (see
+# `apps.w9.services.documents`; `apps.w9.checks` flags odd values). Off under pytest.
+W9_DOCUMENT_SANDBOX = os.getenv(
+    'W9_DOCUMENT_SANDBOX', 'False' if _RUNNING_TOOLING else 'True'
+).lower() in ('true', '1')
+W9_DOCUMENT_MEMORY_MB = int(os.getenv('W9_DOCUMENT_MEMORY_MB', '1024'))
+W9_DOCUMENT_CPU_SECONDS = float(os.getenv('W9_DOCUMENT_CPU_SECONDS', '25'))
+W9_DOCUMENT_TIMEOUT_SECONDS = float(os.getenv('W9_DOCUMENT_TIMEOUT_SECONDS', '60'))
+W9_DOCUMENT_CHILD_USER = os.getenv('W9_DOCUMENT_CHILD_USER', 'nobody')
 
 # File transfer's downsized previews of images and PDFs (issue #311) are decoded the same way, in a
 # child process under a budget (`apps.file_transfer.services.renditions`; `rendition_render.py` is

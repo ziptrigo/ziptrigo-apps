@@ -1,7 +1,9 @@
-"""W-9 Tracker (issue #360, phase 3a), end to end in a real browser, on the `receipts_server` (the
-site with the W-9 bucket faked at `/__e2e__/w9-s3/`): upload a PDF, fill the form in under a
-vendor, mark it as sent from the dashboard, set a 1099 decision, see the W-9 on the vendor's page
-and the vendors list, and find a vendor with a receipt in "Missing W-9"."""
+"""W-9 Tracker (issue #360, phases 3a and 3b), end to end in a real browser, on the `receipts_server`
+(the site with the W-9 bucket faked at `/__e2e__/w9-s3/` and the W-9 reader faked by
+`w9_fakes.py`): upload a PDF, have it read, fix the details and file it under a vendor, mark it as
+sent from the dashboard, set a 1099 decision, see the W-9 on the vendor's page and the vendors list,
+and find a vendor with a receipt in "Missing W-9". A second test reads a file that is not a W-9, a
+third one with a whole taxpayer ID in the reading."""
 
 import re
 import uuid
@@ -9,9 +11,12 @@ from datetime import date
 
 from playwright.sync_api import Page, expect
 
+from apps.receipts.tests.samples import text_pdf_bytes
 from tests_e2e.conftest import ReceiptsServer
+from tests_e2e.w9_fakes import NORTHWIND, NOT_A_W9_MARKER, READABLE_MARKER, WHOLE_TIN_MARKER
 
-PDF = b'%PDF-1.4\n% a W-9 for the browser test\n%%EOF\n'
+#: Real PDFs (the reading prepares them for real); the fake reader is scripted by their one line.
+PDF = text_pdf_bytes(f'{READABLE_MARKER} for the browser test')
 
 
 def _seed_missing_vendor(server: ReceiptsServer, name: str) -> None:
@@ -55,13 +60,24 @@ def test_upload_fill_in_send_decide_and_find_a_missing_vendor(
     pdf.write_bytes(PDF)
     page.click('a:has-text("Upload W-9")')
     expect(page).to_have_url(f'{url}/w9/upload/')
+    expect(page.locator('[data-w9-reading-price]')).to_contain_text(
+        'Reading each W-9 costs 1 credit'
+    )
     page.set_input_files('#file-input', str(pdf))
-    expect(page.locator('#upload-list')).to_contain_text('Uploaded')
-    page.click('#upload-list a:has-text("Fill in the details")')
+    expect(page.locator('#upload-list')).to_contain_text('Uploaded, now being read')
+    page.click('#upload-list a:has-text("Open it")')
     page.wait_for_url(re.compile(r'/w9/[0-9a-f-]{36}/$'))
-    expect(page.locator('#w9-heading h1')).to_have_text('w9-northwind.pdf')
+
+    # It was read (the page shows the progress and polls until it has, so this waits for it): the
+    # details are filled in for the user to check, and with no vendor yet it still needs review.
+    expect(page.locator('#w9-form')).to_be_visible(timeout=30000)
+    expect(page.locator('#w9-heading h1')).to_have_text(NORTHWIND)
     expect(page.locator('#w9-heading')).to_contain_text('Needs review')
+    expect(page.locator('#id_legal_name')).to_have_value(NORTHWIND)
+    expect(page.locator('#id_tin_last4')).to_have_value('4417')
+    expect(page.locator('#id_tax_classification')).to_have_value('llc')
     expect(page.locator('#w9-preview iframe')).to_be_visible()
+    expect(page.locator('#w9-reprocess')).to_contain_text('Read again (1 credit)')
 
     # Fill the form in: a new vendor, the names, an LLC taxed as S, the last 4 of an EIN.
     page.fill('#id_vendor', f'{tag} Northwind Design')
@@ -156,3 +172,54 @@ def test_upload_fill_in_send_decide_and_find_a_missing_vendor(
     expect(page.locator('body')).to_contain_text(f'{tag} Northwind Design LLC')
     page.click('button:has-text("Restore")')
     expect(page.locator('body')).to_contain_text(f'Restored {tag} Northwind Design LLC.')
+
+
+def _upload(page: Page, url: str, tmp_path, name: str, line: str) -> None:
+    pdf = tmp_path / name
+    pdf.write_bytes(text_pdf_bytes(line))
+    page.goto(f'{url}/w9/upload/')
+    page.set_input_files('#file-input', str(pdf))
+    expect(page.locator('#upload-list')).to_contain_text('Uploaded')
+    page.click('#upload-list a:has-text("Open it")')
+    page.wait_for_url(re.compile(r'/w9/[0-9a-f-]{36}/$'))
+
+
+def test_a_file_that_is_not_a_w9_fails_and_can_be_read_again(
+    page: Page, receipts_server: ReceiptsServer, tmp_path
+):
+    url = receipts_server.url
+    receipts_server.login(page)
+
+    _upload(page, url, tmp_path, 'not-a-w9.pdf', f'{NOT_A_W9_MARKER} an invoice')
+
+    expect(page.locator('[data-w9-failed]')).to_contain_text("This doesn't look like a W-9.")
+    expect(page.locator('#w9-heading')).to_contain_text('Failed')
+    expect(page.locator('#w9-form')).to_have_count(0)  # no form to type into
+    expect(page.locator('#w9-preview iframe')).to_be_visible()
+
+    # "Read again" asks first, names the cost, and reads it again (still not a W-9).
+    page.click('#w9-reprocess')
+    expect(page.locator('[role="dialog"]')).to_contain_text('This costs 1 credit.')
+    page.click('[role="dialog"] button[type="submit"]')
+    expect(page.locator('body')).to_contain_text('Reading the W-9 again.')
+    expect(page.locator('[data-w9-failed]')).to_contain_text("This doesn't look like a W-9.")
+
+    # The dashboard's All tab lists it with its status.
+    page.goto(f'{url}/w9/?status=all&q=not-a-w9')
+    expect(page.locator('#w9-list')).to_contain_text('Failed')
+
+
+def test_a_whole_taxpayer_id_in_the_reading_is_never_kept(
+    page: Page, receipts_server: ReceiptsServer, tmp_path
+):
+    url = receipts_server.url
+    receipts_server.login(page)
+
+    _upload(page, url, tmp_path, 'whole-tin.pdf', f'{WHOLE_TIN_MARKER} on the form')
+
+    expect(page.locator('#w9-form')).to_be_visible(timeout=30000)
+    expect(page.locator('#id_legal_name')).to_have_value(f'{NORTHWIND} ••6789')
+    expect(page.locator('#id_address')).to_have_value('410 Harbor St\n••6789\nPortland, OR 97201')
+    expect(page.locator('#id_tin_last4')).to_have_value('6789')
+    content = page.content()
+    assert '12-3456789' not in content and '123-45-6789' not in content

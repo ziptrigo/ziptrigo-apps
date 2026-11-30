@@ -104,6 +104,7 @@
 
     {% if not trashed %}
     <div class="mt-6 flex flex-wrap items-center justify-end gap-3">
+        {% if can_reprocess %}{% include 'w9/partials/reprocess_button.html' %}{% endif %}
         <button type="button" @click="show($el)"
                 data-url="{% url 'w9:trash-form' w9.pk %}"
                 data-title="Move to the trash?"

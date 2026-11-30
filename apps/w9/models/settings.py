@@ -51,8 +51,28 @@ class W9Settings(models.Model):
             default=1,
             db_default=1,
             verbose_name='Price per file (credits)',
-            help_text='Credits charged each time a W-9 is read automatically (a later release: '
-            'until then the fields are typed in and nothing is charged). 0 makes it free.',
+            help_text='Credits charged each time a W-9 is read automatically (once per reading, '
+            'refunded when the reading fails without an answer). 0 makes it free. Reading is '
+            'off while the AI is not configured: then nothing is charged.',
+        ),
+    )
+    max_pdf_pages_to_ai = cast(
+        int,
+        models.PositiveIntegerField(
+            default=3,
+            db_default=3,
+            validators=[MinValueValidator(1)],
+            help_text='How many pages of a scanned PDF are rendered and sent to the AI.',
+        ),
+    )
+    max_ai_attempts = cast(
+        int,
+        models.PositiveIntegerField(
+            default=3,
+            db_default=3,
+            validators=[MinValueValidator(1)],
+            help_text='Tries of one reading (a transient AI error is retried with a backoff) '
+            'before it fails and the credits are returned.',
         ),
     )
     max_file_bytes = cast(

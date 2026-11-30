@@ -12,7 +12,7 @@ from apps.core.datetime_format import format_date
 from apps.core.templatetags.core_ui import pill_html
 from apps.vendors.templatetags.vendors_ui import vendor_chip
 
-from ..models import Decision, W9Form, W9Status
+from ..models import Decision, FailureReason, W9Form, W9Status
 
 register = template.Library()
 
@@ -22,8 +22,9 @@ register.simple_tag(vendor_chip)
 _STATUS_PILLS = {
     W9Status.READY: ('To send', 'fas fa-paper-plane', 'blue'),
     W9Status.NEEDS_REVIEW: ('Needs review', 'fas fa-triangle-exclamation', 'amber'),
-    W9Status.RECEIVED: ('Received', 'fas fa-inbox', 'blue'),
-    W9Status.PROCESSING: ('Processing', 'fas fa-spinner fa-spin', 'blue'),
+    W9Status.RECEIVED: ('Reading', 'fas fa-spinner fa-spin', 'blue'),
+    W9Status.PROCESSING: ('Reading', 'fas fa-spinner fa-spin', 'blue'),
+    W9Status.WAITING_FOR_CREDITS: ('Waiting for credits', 'fas fa-coins', 'gray'),
     W9Status.FAILED: ('Failed', 'fas fa-circle-xmark', 'red'),
 }
 
@@ -43,6 +44,44 @@ def w9_status_pill(form: W9Form) -> SafeString:
         form.status, (str(form.status).replace('_', ' ').capitalize(), '', 'gray')
     )
     return pill_html(tone, label, icon=icon)
+
+
+#: What to tell the user about a W-9 that could not be read, and the next step. All of them but the
+#: first two mean no AI answer was paid for (see `services.processing`), so the credits came back.
+FAILURE_HELP = {
+    FailureReason.NOT_A_W9: (
+        "This doesn't look like a W-9.",
+        'If it is one, read it again. Otherwise move it to the trash.',
+    ),
+    FailureReason.MULTIPLE_FORMS: (
+        'This file seems to contain more than one W-9.',
+        'Upload each W-9 as its own file.',
+    ),
+    FailureReason.UNREADABLE: (
+        "We couldn't read this file.",
+        'Try a sharper photo or scan and upload it again.',
+    ),
+    FailureReason.TOO_LARGE: (
+        'This file is too large or too complex to read.',
+        'Upload a smaller or simpler version of it, or a photo or scan of the form.',
+    ),
+    FailureReason.EXTRACTION_ERROR: (
+        "We couldn't read this W-9.",
+        'Read it again in a moment.',
+    ),
+}
+
+
+@register.filter
+def failure_reason_text(reason: str) -> str:
+    """The first sentence of the explanation for a `failure_reason`."""
+    return FAILURE_HELP.get(reason, ("We couldn't read this W-9.", ''))[0]
+
+
+@register.filter
+def failure_next_step(reason: str) -> str:
+    """The next step for a `failure_reason`."""
+    return FAILURE_HELP.get(reason, ('', 'Read it again in a moment.'))[1]
 
 
 @register.simple_tag

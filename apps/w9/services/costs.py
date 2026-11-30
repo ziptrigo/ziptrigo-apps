@@ -2,13 +2,23 @@
 
 from apps.accounts.models import User
 from apps.billing.services import get_storage_price_per_gb_per_day
-from apps.core.costs import CostSection, free, storage, storage_usage
+from apps.core.costs import CostSection, charge, free, storage, storage_usage
 
-from ..models import W9Account
+from ..models import W9Account, W9Settings
+from . import ai
 
 
 def cost_section(user: User) -> CostSection:
+    price = W9Settings.load().price_per_file
+    reading_note = (
+        "Charged when a W-9 is uploaded. A file that can't be read is refunded."
+        if ai.is_configured()
+        else 'Reading is not switched on on this site yet: you fill in the details yourself and '
+        'nothing is charged.'
+    )
     lines = [
+        charge('Read a W-9 with AI', price, 'per file', reading_note),
+        charge('Read a W-9 again', price, 'per run', 'You confirm the cost first.'),
         storage(
             'Store W-9s',
             'The W-9 files you upload, W-9s in the Trash included.',
@@ -29,5 +39,5 @@ def cost_section(user: User) -> CostSection:
         lines=lines,
         usage=usage,
         footnote='Out of credits: storage pauses and nothing is deleted. You can still read, edit '
-        'and track your W-9s; uploads and downloads wait until you top up.',
+        'and track your W-9s; uploads, downloads and reading new W-9s wait until you top up.',
     )

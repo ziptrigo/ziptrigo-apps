@@ -67,6 +67,18 @@ class W9Config(AppConfig):
         )
         register_job(
             JobSpec(
+                name='w9.retry_due',
+                func=jobs.retry_due,
+                description=(
+                    'Queues W-9s whose automatic reading is due for another try, recovers '
+                    'W-9s whose reading got stuck, and queues ones that were never picked up.'
+                ),
+                interval=timedelta(minutes=5),
+                lease=timedelta(minutes=10),
+            )
+        )
+        register_job(
+            JobSpec(
                 name='w9.cleanup_uploads',
                 func=jobs.cleanup_uploads,
                 description=(
@@ -87,7 +99,7 @@ class W9Config(AppConfig):
         from apps.billing.signals import credits_added
         from apps.core.services.queue import enqueue_after_commit
 
-        from .models import W9Account
+        from .models import W9Account, W9Form, W9Status
         from .services import lifecycle, metering
 
         logger = logging.getLogger(__name__)
@@ -97,7 +109,14 @@ class W9Config(AppConfig):
         @receiver(credits_added, dispatch_uid='w9.resume_on_credits_added', weak=False)
         def _resume_on_credits_added(sender, user, amount, **kwargs):
             try:
-                if W9Account.objects.filter(user=user, frozen_at__isnull=False).exists():
+                # A frozen account to unfreeze, or W-9s parked because the reading couldn't be
+                # paid for (or the account was frozen) to queue now that credits arrived.
+                if (
+                    W9Account.objects.filter(user=user, frozen_at__isnull=False).exists()
+                    or W9Form.objects.filter(
+                        user=user, status=W9Status.WAITING_FOR_CREDITS
+                    ).exists()
+                ):
                     metering.resume_account.enqueue(str(user.pk))
             except Exception:
                 logger.exception('Could not queue the W-9 resume for user %s', user.pk)

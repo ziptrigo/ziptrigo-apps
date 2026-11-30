@@ -16,6 +16,11 @@ also run by the daily job as a fallback): once the balance covers a day of the a
 (`daily_storage_cost`, at least 1) the account is unfrozen with `last_billed_at = now`: the frozen
 days are never billed. The daily job only offers the fallback to accounts that were *already*
 frozen before its metering pass.
+
+Then (`queue_waiting`) the user's W-9s `waiting_for_credits` -- those parked because the account
+was frozen or the balance couldn't pay for the reading -- are queued for reading, oldest first,
+stopping at the first the balance can't cover. This also runs for a user who is not frozen but has
+W-9s waiting (the reading, not the storage, ran out of credits).
 """
 
 import logging
@@ -41,8 +46,10 @@ from apps.billing.services import (
 from apps.core.services import notifications
 from apps.core.services.queue import enqueue_after_commit
 
-from ..models import W9Account
+from ..models import W9Account, W9Form, W9Settings, W9Status
+from . import ai
 from .emails import send_storage_paused_email
+from .processing import enqueue_processing
 
 logger = logging.getLogger(__name__)
 
@@ -164,6 +171,7 @@ def unfreeze_account(account: W9Account) -> bool:
 @task
 def resume_account(user_id: str) -> None:
     resume(user_id)
+    queue_waiting(user_id)
 
 
 def resume(user_id: str) -> bool:
@@ -179,3 +187,32 @@ def resume(user_id: str) -> bool:
     if get_balance(user) < daily_storage_cost(account.stored_bytes):
         return False
     return unfreeze_account(account)
+
+
+def queue_waiting(user_id: str) -> int:
+    """Queue the user's `waiting_for_credits` W-9s for reading, oldest first, stopping at the first
+    one the balance can't cover (one already paid for this attempt costs nothing). Returns how many
+    were queued. Does nothing while the account is still frozen or when reading is off."""
+    try:
+        user = User.objects.get(pk=UUID(user_id))
+    except User.DoesNotExist, ValueError:
+        return 0
+    if (
+        not ai.is_configured()
+        or W9Account.objects.filter(user=user, frozen_at__isnull=False).exists()
+    ):
+        return 0
+    price = W9Settings.load().price_per_file
+    balance = get_balance(user)
+    queued = 0
+    waiting = W9Form.objects.filter(
+        user=user, status=W9Status.WAITING_FOR_CREDITS, uploaded=True, deleted_at__isnull=True
+    ).order_by('created_at', 'id')
+    for form in waiting:
+        cost = 0 if form.charged_attempt_id == form.attempt_id else price
+        if cost > balance:
+            break
+        balance -= cost
+        enqueue_processing(form.pk)
+        queued += 1
+    return queued

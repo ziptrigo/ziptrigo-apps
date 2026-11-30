@@ -1,6 +1,6 @@
 from .dashboard import bulk_mark_sent, dashboard, w9_list
 from .decisions import decision_set
-from .detail import detail, download, send_mark, send_unmark, trash_form
+from .detail import detail, download, reprocess_form, send_mark, send_unmark, trash_form
 from .trash import delete_form_forever, restore_form, trash_page
 from .uploads import upload_complete, upload_page, upload_start
 
@@ -11,6 +11,7 @@ __all__ = [
     'delete_form_forever',
     'detail',
     'download',
+    'reprocess_form',
     'restore_form',
     'send_mark',
     'send_unmark',

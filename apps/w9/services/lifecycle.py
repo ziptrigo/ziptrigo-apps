@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from apps.vendors.services import drop_if_orphan
 
-from ..models import W9Form
+from ..models import W9Form, W9Status
 from .accounts import add_stored_bytes
 from .storage import get_storage, user_prefix
 
@@ -19,20 +19,24 @@ logger = logging.getLogger(__name__)
 
 
 def purge_form(form: W9Form, *, trashed_before: datetime | None = None) -> bool:
-    """Delete `form` for good: its file from S3, its row, and its bytes from the account's storage
-    count; an unvetted vendor it was the last use of goes too (a vetted one is the user's).
+    """Delete `form` for good: its file (and the preview made from a HEIC) from S3, its row, and
+    its bytes from the account's storage count; an unvetted vendor it was the last use of goes too (a vetted one is the user's).
 
     `form` may be a stale instance (the `purge_trash` job loads a batch, then purges one at a
     time), so everything is decided from the row as it is *now*, under its lock: it must still be in
-    the Trash and, when `trashed_before` is given (the job's retention cutoff), have been trashed at
-    or before it. A W-9 restored in between is left alone. Returns whether it was purged.
+    the Trash, not be mid-reading and, when `trashed_before` is given (the job's retention cutoff),
+    have been trashed at or before it. A W-9 restored in between is left alone. Returns whether it was purged.
 
     The S3 delete happens under that lock, with the database changes, in one transaction: a failure
     leaves everything in place for the next run (or the user clicking "delete forever" again). The
     delete is idempotent."""
     with transaction.atomic():
-        trashed = W9Form.objects.select_for_update(of=('self',)).filter(
-            pk=form.pk, deleted_at__isnull=False
+        # Not one being read: the run in flight would write for a ghost (and its charge would go
+        # unanswered). The next run of the job, or the user a minute later, finds it settled.
+        trashed = (
+            W9Form.objects.select_for_update(of=('self',))
+            .filter(pk=form.pk, deleted_at__isnull=False)
+            .exclude(status=W9Status.PROCESSING)
         )
         if trashed_before is not None:
             trashed = trashed.filter(deleted_at__lte=trashed_before)
@@ -41,7 +45,9 @@ def purge_form(form: W9Form, *, trashed_before: datetime | None = None) -> bool:
             return False
         if current.file_key:
             get_storage().delete_object(current.file_key)
-        freed = current.size_bytes if current.uploaded else 0
+        if current.preview_key:
+            get_storage().delete_object(current.preview_key)
+        freed = (current.size_bytes + current.preview_size_bytes) if current.uploaded else 0
         deleted, _ = W9Form.objects.filter(pk=current.pk, deleted_at__isnull=False).delete()
         if deleted:
             add_stored_bytes(current.user_id, -freed)

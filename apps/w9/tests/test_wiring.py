@@ -224,9 +224,11 @@ class TestStorageConfiguration:
 
 
 class TestJobs:
-    def test_the_three_jobs_are_registered_with_descriptions(self):
+    def test_the_jobs_are_registered_with_descriptions(self):
         jobs = {job.name: job for job in get_jobs()}
 
+        assert jobs['w9.retry_due'].interval == timedelta(minutes=5)
+        assert jobs['w9.retry_due'].lease == timedelta(minutes=10)
         assert jobs['w9.meter_storage'].interval == timedelta(hours=24)
         assert jobs['w9.purge_trash'].interval == timedelta(hours=24)
         assert jobs['w9.cleanup_uploads'].interval == timedelta(hours=1)
@@ -234,13 +236,35 @@ class TestJobs:
 
 
 class TestCosts:
-    def test_the_section_has_the_storage_line_and_a_free_line(self, funded_user):
+    def test_the_section_has_the_reading_lines_the_storage_line_and_a_free_line(self, funded_user):
         section = cost_section(funded_user)
 
-        assert [line.storage for line in section.lines] == [True, False]
-        assert [line.free for line in section.lines] == [False, True]
-        assert 'Store W-9s' == section.lines[0].action
+        assert [line.action for line in section.lines] == [
+            'Read a W-9 with AI',
+            'Read a W-9 again',
+            'Store W-9s',
+            'Fill in the details, track what accounting has, 1099 decisions and vendors',
+        ]
+        assert [line.storage for line in section.lines] == [False, False, True, False]
+        assert [line.free for line in section.lines] == [False, False, False, True]
         assert section.footnote
+
+    def test_the_reading_lines_follow_the_price_setting(self, funded_user):
+        from ..models import W9Settings
+
+        W9Settings.objects.update_or_create(pk=1, defaults={'price_per_file': 4})
+
+        section = cost_section(funded_user)
+
+        assert section.lines[0].cost == '4 credits'
+        assert section.lines[1].cost == '4 credits'
+
+    def test_the_reading_line_says_failed_files_are_refunded(self, funded_user, reader):
+        assert 'refunded' in cost_section(funded_user).lines[0].note
+
+    def test_the_reading_line_says_when_reading_is_not_switched_on(self, funded_user):
+        note = cost_section(funded_user).lines[0].note
+        assert 'not switched on' in note and 'nothing is charged' in note
 
     def test_it_does_not_create_an_account(self, funded_user):
         cost_section(funded_user)
@@ -323,3 +347,165 @@ class TestAdmin:
 
         assert response.status_code == 200
         assert 'cannot be deleted' not in response.content.decode().lower()
+
+
+class TestReadingAdmin:
+    @pytest.fixture
+    def admin(self, client):
+        from apps.receipts.tests.factories import make_user
+
+        client.force_login(make_user(is_staff=True, is_superuser=True))
+        return client
+
+    def test_the_failure_reason_and_the_new_statuses_are_listed_and_filterable(
+        self, admin, make_w9
+    ):
+        make_w9(status=W9Status.FAILED, failure_reason='not_a_w9', legal_name='Not A Form')
+        make_w9(status=W9Status.WAITING_FOR_CREDITS, legal_name='Waiting Co')
+
+        listing = admin.get('/admin/w9/w9form/').content.decode()
+        failed = admin.get('/admin/w9/w9form/', {'failure_reason': 'not_a_w9'}).content.decode()
+        waiting = admin.get('/admin/w9/w9form/', {'status': 'waiting_for_credits'}).content.decode()
+
+        assert 'not_a_w9' in listing or 'Not a W-9' in listing
+        assert 'Not A Form' in failed and 'Waiting Co' not in failed
+        assert 'Waiting Co' in waiting and 'Not A Form' not in waiting
+
+    def test_the_preview_key_is_never_shown_either(self, admin, funded_user, make_w9):
+        form = make_w9(
+            content_type='image/heic', preview_key=f'w9/users/{funded_user.pk}/previews/x.jpg'
+        )
+
+        detail = admin.get(f'/admin/w9/w9form/{form.pk}/change/').content.decode()
+
+        assert 'previews/' not in detail and form.preview_key not in detail
+        assert 'w9/users/' not in detail
+
+    def test_there_is_no_column_for_a_raw_reply(self):
+        from ..models import W9Form
+
+        names = {field.name for field in W9Form._meta.get_fields()}  # ty: ignore[missing-attribute]
+
+        assert not {name for name in names if 'ai_result' in name or 'raw' in name}
+
+    def test_the_reading_settings_are_on_the_settings_page(self, admin):
+        page = admin.get('/admin/w9/w9settings/', follow=True).content.decode()
+
+        assert 'max_pdf_pages_to_ai' in page and 'max_ai_attempts' in page
+        assert 'price_per_file' in page
+
+
+class TestReadingChecks:
+    def test_a_key_without_a_model_is_a_warning_never_an_error(self, settings):
+        from ..checks import check_w9_ai
+
+        settings.OPENAI_API_KEY = 'sk-test'
+        settings.OPENAI_W9_MODEL = ''
+
+        [problem] = check_w9_ai()
+
+        assert problem.id == 'w9.W002'
+        assert problem.level == 30  # a warning
+
+    @pytest.mark.parametrize(('key', 'model'), [('', ''), ('sk', 'gpt'), ('', 'gpt')])
+    def test_nothing_set_everything_set_or_a_model_alone_is_fine(self, settings, key, model):
+        from ..checks import check_w9_ai
+
+        settings.OPENAI_API_KEY = key
+        settings.OPENAI_W9_MODEL = model
+
+        assert check_w9_ai() == []
+
+    @pytest.fixture
+    def budget(self, settings):
+        settings.W9_DOCUMENT_SANDBOX = True
+        settings.W9_DOCUMENT_MEMORY_MB = 1024
+        settings.W9_DOCUMENT_CPU_SECONDS = 25
+        settings.W9_DOCUMENT_TIMEOUT_SECONDS = 60
+        return settings
+
+    def test_the_defaults_are_fine(self, budget):
+        from ..checks import check_document_budget
+
+        assert check_document_budget() == []
+
+    @pytest.mark.parametrize(
+        ('setting', 'value', 'check_id'),
+        [('W9_DOCUMENT_MEMORY_MB', 0, 'w9.E001'), ('W9_DOCUMENT_TIMEOUT_SECONDS', -1, 'w9.E002')],
+    )
+    def test_only_a_value_that_cannot_work_is_an_error(self, budget, setting, value, check_id):
+        from django.core.checks import Error
+
+        from ..checks import check_document_budget
+
+        setattr(budget, setting, value)
+
+        problems = check_document_budget()
+
+        assert [(p.id, isinstance(p, Error)) for p in problems] == [(check_id, True)]
+
+    @pytest.mark.parametrize(
+        ('setting', 'value', 'check_id'),
+        [
+            ('W9_DOCUMENT_MEMORY_MB', 256, 'w9.W003'),
+            ('W9_DOCUMENT_CPU_SECONDS', 0.5, 'w9.W004'),
+            ('W9_DOCUMENT_TIMEOUT_SECONDS', 30, 'w9.W005'),
+        ],
+    )
+    def test_the_rest_are_warnings(self, budget, setting, value, check_id):
+        from django.core.checks import Warning as CheckWarning
+
+        from ..checks import check_document_budget
+
+        setattr(budget, setting, value)
+
+        problems = check_document_budget()
+
+        assert check_id in [p.id for p in problems]
+        assert all(isinstance(p, CheckWarning) for p in problems)
+
+    def test_nothing_is_checked_with_the_sandbox_off(self, budget):
+        from ..checks import check_document_budget
+
+        budget.W9_DOCUMENT_SANDBOX = False
+        budget.W9_DOCUMENT_MEMORY_MB = -5
+
+        assert check_document_budget() == []
+
+    def test_the_child_self_test_is_skipped_with_the_sandbox_off_or_under_debug(
+        self, budget, monkeypatch
+    ):
+        from ..checks import check_document_child
+        from ..services import documents
+
+        monkeypatch.setattr(
+            documents, 'prepare_input', lambda *a, **k: pytest.fail('should not start a child')
+        )
+        budget.W9_DOCUMENT_SANDBOX = False
+        assert check_document_child() == []
+        budget.W9_DOCUMENT_SANDBOX = True
+        budget.DEBUG = True
+        assert check_document_child() == []
+
+    def test_the_child_self_test_passes_with_a_working_child(self, budget):
+        from ..checks import check_document_child
+
+        budget.DEBUG = False
+
+        assert check_document_child() == []
+
+    def test_a_child_that_cannot_read_the_test_image_is_a_warning(self, budget, monkeypatch):
+        from ..checks import check_document_child
+        from ..services import documents
+
+        budget.DEBUG = False
+
+        def broken(*args, **kwargs):
+            raise documents.DocumentChildError('Reading the file failed.')
+
+        monkeypatch.setattr(documents, 'prepare_input', broken)
+
+        [problem] = check_document_child()
+
+        assert problem.id == 'w9.W006'
+        assert 'DocumentChildError' in problem.msg

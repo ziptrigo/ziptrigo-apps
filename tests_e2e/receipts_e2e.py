@@ -14,10 +14,13 @@ class E2EConfig(AppConfig):
         from apps.receipts.tests.fakes import FakeAIClient
 
         from .todo_fakes import install_title_parser
+        from .w9_fakes import install_w9_reader
 
         ai._client = FakeAIClient()
         # To-do reads dates out of a title with the AI: a fake that understands a few titles.
         install_title_parser()
+        # W-9 Tracker reads an uploaded W-9 with the AI: a fake scripted by the file's text.
+        install_w9_reader()
         if settings.E2E_SERVICES == 'real':
             # Postgres, Floci and SMTP/IMAP (`real_services.py`); the storages build themselves
             # from the settings, which point every product at the e2e bucket.

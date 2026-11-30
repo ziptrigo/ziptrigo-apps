@@ -31,6 +31,7 @@ from ..models import Vendor, W9Form, W9Settings
 from ..services import (
     AccountFrozenError,
     StorageNotConfiguredError,
+    ai,
     check_upload,
     complete_upload,
     start_upload,
@@ -69,6 +70,8 @@ def upload_page(request: AuthenticatedHttpRequest) -> HttpResponse:
             ),
             'list_url': reverse('w9:dashboard'),
             'vendor': vendor,
+            'reading_on': ai.is_configured(),
+            'price_per_file': config.price_per_file,
         },
     )
 

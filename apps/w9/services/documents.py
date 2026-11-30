@@ -1,0 +1,741 @@
+"""Turning a stored W-9 into something the AI can read: images and/or text.
+
+The twin of `apps.receipts.services.documents`, cut down to what a W-9 is (a PDF or a photo; no
+email bodies) -- products may not import each other, so it is a copy, not a shared module (the
+runner could move to `core` one day). Read that module's docstring for the long reasoning behind
+the child process; the shape is the same:
+
+**Preparing** (`prepare_input`):
+
+- An image (JPEG, PNG, WebP, HEIC) is decoded with Pillow (`pillow-heif` registers the HEIC
+  opener), rotated by its EXIF orientation, flattened onto white if it has transparency and
+  downscaled to `MAX_IMAGE_SIDE_PX` on its long side, then re-encoded as JPEG. For a HEIC original
+  that JPEG is also returned as the `preview_jpeg` to store, since browsers can't show HEIC.
+- A PDF's text layer is read with `pypdf` under a low decompression cap (`PDF_TEXT_LIMITS`, **per
+  stream**; a PDF over it is refused as too complex). A W-9 is a form, so its text layer usually
+  holds the typed fields; **but the page images are always sent too** (the first `max_pdf_pages`,
+  rendered with `pypdfium2`), because a filled-in form's checkboxes and handwriting are not text.
+
+Anything that can't be decoded raises `UnreadableDocumentError`; a type with no preparation raises
+`UnsupportedDocumentError`; a file that needs more memory or time than the budget below allows (or
+is plainly absurd: a header claiming more than `MAX_IMAGE_PIXELS`, a PDF page of absurd size, a
+stream over the cap) raises `DocumentTooComplexError`, a subclass of `UnreadableDocumentError`.
+
+**The budget.** The preparation runs in a child process (`_prepare_in_child`, this very file run as
+a script, `python -I documents.py`, so it has no relative imports) with a hard address-space limit
+(`RLIMIT_AS`, `DOCUMENT_MEMORY_MB`, Linux only), a CPU-time limit (`DOCUMENT_CPU_SECONDS`) and a
+wall-clock timeout (`DOCUMENT_TIMEOUT_SECONDS`), in its own session and with a minimal
+environment, and asks the kernel's OOM killer to pick it first (`oom_score_adj`). It takes the
+bytes on stdin and answers JSON on stdout and never touches the database.
+
+**Two kinds of failure.** Only an outcome that means *this file is over the budget* is a
+`DocumentTooComplexError` (a permanent `too_large`): the child died of SIGABRT, SIGSEGV, SIGBUS,
+SIGILL, SIGTRAP or SIGXCPU, exited with status 127 *after* announcing that it had started, raised
+`MemoryError`, or said `too_complex`. Anything that says nothing about the file -- an ordinary
+non-zero exit, no or a malformed reply, SIGINT/SIGTERM/SIGHUP/**SIGKILL** (the kernel's OOM killer:
+memory pressure, not this file), the wall-clock timeout, the child failing to start or to import a
+library -- is a `DocumentChildError`, which is *not* an `UnreadableDocumentError`: the caller
+retries (bounded by `W9Settings.max_ai_attempts`). Both the child and the in-process path
+(`W9_DOCUMENT_SANDBOX` off, which is what the tests use) go through `_prepare_guarded`, so the unit
+tests exercise the production branches.
+
+**This is a resource budget, not an isolation boundary**: the child has no keys in its environment
+and, as root's child, no root, but it can use the network and read what its user can read. Keep
+secret files unreadable by other users (mode 0600).
+"""
+
+import base64
+import io
+import json
+import logging
+import os
+import signal
+import subprocess
+import sys
+import warnings
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from PIL import Image, ImageOps, UnidentifiedImageError
+
+logger = logging.getLogger(__name__)
+
+#: Longest side, in pixels, of an image sent to the AI (and of a stored HEIC preview).
+MAX_IMAGE_SIDE_PX = 2048
+JPEG_QUALITY = 85
+
+#: Images with more pixels than this are refused (the largest phone cameras write 48 MP).
+MAX_IMAGE_PIXELS = 50_000_000
+
+#: What gets sent to the AI is capped so one huge PDF can't blow up a request.
+MAX_TEXT_CHARS = 30_000
+#: Pages whose text is read from a PDF (the AI only needs the first ones of a long document).
+MAX_PDF_TEXT_PAGES = 20
+#: pypdf's limits on what a stream may decompress to, for reading a PDF's text. Its defaults allow
+#: 75 MB per stream, and extracting text from one such stream took ~1 GB of memory; a real
+#: W-9's content stream is a few KB. A PDF over these is refused (`LimitReachedError`), not
+#: rendered instead: pdfium decodes the same stream with no limit of its own. **Per stream**: many
+#: streams under it add up, which is what the child process's budget below is for. Applied per
+#: call, for the current context only (`pypdf.apply_configuration`).
+PDF_TEXT_LIMITS = {
+    'zlib_maximum_output_length': 2_000_000,
+    'lzw_maximum_output_length': 2_000_000,
+    'run_length_maximum_output_length': 2_000_000,
+    'brotli_maximum_output_length': 2_000_000,
+    'array_based_stream_maximum_output_length': 2_000_000,
+}
+#: `pypdfium2` render scale: 1 is 72 dpi, so 2 is 144 dpi (a Letter page is ~1224x1584).
+PDF_RENDER_SCALE = 2
+#: A PDF page bigger than this on a side, in points (14400 pt is 200 inches, the PDF spec's own
+#: maximum), is refused as unreadable instead of rendered.
+MAX_PDF_PAGE_POINTS = 14_400
+
+#: The budget of the child process `prepare_input` runs in (see the module docstring); the settings
+#: `W9_DOCUMENT_MEMORY_MB`, `W9_DOCUMENT_CPU_SECONDS` and
+#: `W9_DOCUMENT_TIMEOUT_SECONDS` override them (`apps.w9.checks` bounds them).
+#: Address space, not resident memory (that is what `RLIMIT_AS` counts). Measured on Linux with
+#: pillow 12.3, pypdfium2 5.14 and pillow-heif 1.8: the interpreter and libraries map under 96 MB,
+#: an ordinary file needs 96-128 MB, and the worst legitimate inputs, a 48-megapixel HEIC or a
+#: 50-megapixel PNG, pass at 512 MB. So this leaves 2x over the worst; the shared-form PDF needs
+#: 1.4 GB and is refused. Lower it (setting) if the container has less room than that to spare.
+DOCUMENT_MEMORY_MB = 1024
+#: CPU seconds the child may use. Ordinary files need 0.1-1.5 s (a few pages of a big scan, a
+#: 48-megapixel photo, a few more), so this leaves an order of magnitude; a hostile file costs the
+#: worker at most this much of CPU per try.
+DOCUMENT_CPU_SECONDS = 25
+#: Wall-clock seconds before the child is killed: 2.4x the CPU limit, so that on a busy host the
+#: CPU limit (which load does not change) refuses a CPU-heavy file, and this only catches a child
+#: that hangs without using CPU.
+DOCUMENT_TIMEOUT_SECONDS = 60.0
+
+PDF = 'application/pdf'
+JPEG = 'image/jpeg'
+PNG = 'image/png'
+WEBP = 'image/webp'
+HEIC = 'image/heic'
+
+IMAGE_TYPES = frozenset({JPEG, PNG, WEBP, HEIC})
+
+
+class DocumentError(Exception):
+    """Base class for a file that can't be prepared for the AI."""
+
+
+class UnreadableDocumentError(DocumentError):
+    """The file is corrupt, encrypted, too large to decode, or otherwise can't be read."""
+
+
+class DocumentTooComplexError(UnreadableDocumentError):
+    """The file needs more memory or time than preparing a W-9 may use (or exceeds a hard
+    size limit): not corrupt, just too much. Unlike a plain unreadable file, a sharper photo
+    would not help; a smaller or simpler version would."""
+
+
+class UnsupportedDocumentError(DocumentError):
+    """The file is a type this pipeline can't prepare."""
+
+
+class DocumentChildError(DocumentError):
+    """Preparing the file failed in a way that says nothing about the file: the child process
+    exited abnormally or gave no usable answer, was stopped by an outside signal, hit the
+    wall-clock timeout, or could not import a library. Deliberately *not* an
+    `UnreadableDocumentError`: the caller retries (a bounded number of times) instead of failing
+    the W-9 for good."""
+
+
+@dataclass(slots=True)
+class PreparedInput:
+    """What `prepare_input` extracted: JPEG images and/or text for the AI, and a JPEG preview to
+    store when the original (HEIC) can't be shown by a browser."""
+
+    text: str = ''
+    images: list[bytes] = field(default_factory=list)
+    preview_jpeg: bytes | None = None
+
+
+# -- Images -------------------------------------------------------------------------------------
+
+_heif_registered = False
+
+
+def _ensure_heif() -> None:
+    """Register `pillow-heif`'s opener with Pillow, once."""
+    global _heif_registered
+    if not _heif_registered:
+        import pillow_heif
+
+        pillow_heif.register_heif_opener()
+        _heif_registered = True
+
+
+def _normalize_image(data: bytes) -> bytes:
+    """Decode an image and return it as a JPEG no larger than `MAX_IMAGE_SIDE_PX` on a side."""
+    _ensure_heif()
+    try:
+        image = Image.open(io.BytesIO(data))
+        width, height = image.size
+        if width * height > MAX_IMAGE_PIXELS:
+            raise DocumentTooComplexError('The image is too large to read.')
+        if image.format == 'JPEG':
+            # Lets libjpeg decode at a reduced size, which keeps a big photo's memory use down.
+            image.draft('RGB', (MAX_IMAGE_SIDE_PX, MAX_IMAGE_SIDE_PX))
+        image.load()
+        return _encode_jpeg(image)
+    except UnreadableDocumentError:
+        raise
+    except _IMAGE_ERRORS as exc:
+        raise UnreadableDocumentError(f'The image could not be read: {exc}') from exc
+
+
+_IMAGE_ERRORS = (
+    UnidentifiedImageError,
+    Image.DecompressionBombError,
+    OSError,
+    ValueError,
+    SyntaxError,
+    EOFError,
+)
+
+
+def _encode_jpeg(image: Image.Image) -> bytes:
+    """Orient, flatten and downscale an already decoded image, and encode it as a JPEG."""
+    if image.mode in ('1', 'P', 'PA'):
+        # A bilevel or palette image can only be resampled with NEAREST. Shrink it that way to at
+        # most twice the target first (the expansion below, up to 4 bytes a pixel, is then small
+        # whatever the image's size) and let the real filter below finish the job.
+        image.thumbnail((2 * MAX_IMAGE_SIDE_PX, 2 * MAX_IMAGE_SIDE_PX), Image.Resampling.NEAREST)
+        has_alpha = image.mode == 'PA' or 'transparency' in image.info
+        image = image.convert('RGBA' if has_alpha else 'RGB')
+    # Shrink first, in place (it keeps `info`, so the EXIF orientation survives): the rotation and
+    # the conversions below then copy a bitmap of at most `MAX_IMAGE_SIDE_PX` on a side, not the
+    # full-size one. The box is square, so rotating afterwards doesn't change what fits.
+    image.thumbnail((MAX_IMAGE_SIDE_PX, MAX_IMAGE_SIDE_PX), Image.Resampling.LANCZOS)
+    image = ImageOps.exif_transpose(image) or image
+    if image.mode in ('RGBA', 'LA'):
+        rgba = image.convert('RGBA')
+        flattened = Image.new('RGB', rgba.size, (255, 255, 255))
+        flattened.paste(rgba, mask=rgba.getchannel('A'))
+        image = flattened
+    elif image.mode != 'RGB':
+        image = image.convert('RGB')
+    out = io.BytesIO()
+    image.save(out, format='JPEG', quality=JPEG_QUALITY, optimize=True)
+    return out.getvalue()
+
+
+# -- PDFs ---------------------------------------------------------------------------------------
+
+
+class _RenderFailedError(UnreadableDocumentError):
+    """pdfium could not open or render the PDF. Usually the file is corrupt, but pdfium reports a
+    failed allocation this way too (not as a `MemoryError`), which is why the child looks at how
+    much address space it had used when one of these is raised (`_reply_for`)."""
+
+
+def _pdf_text(data: bytes) -> str:
+    from pypdf import PdfReader, apply_configuration
+    from pypdf.errors import LimitReachedError
+
+    try:
+        with apply_configuration(None, **PDF_TEXT_LIMITS):
+            reader = PdfReader(io.BytesIO(data), strict=False)
+            if reader.is_encrypted and not reader.decrypt(''):
+                raise UnreadableDocumentError('The PDF is password protected.')
+            parts: list[str] = []
+            total = 0
+            for page in reader.pages[:MAX_PDF_TEXT_PAGES]:
+                text = (page.extract_text() or '').strip()
+                if text:
+                    parts.append(text)
+                    total += len(text)
+                if total >= MAX_TEXT_CHARS:
+                    break
+            return '\n\n'.join(parts)[:MAX_TEXT_CHARS]
+    except UnreadableDocumentError:
+        raise
+    except LimitReachedError as exc:  # a stream far bigger than any W-9's
+        raise DocumentTooComplexError('The PDF is too complex to read.') from exc
+    except Exception as exc:  # pypdf raises a wide variety of errors on damaged files
+        raise UnreadableDocumentError(f'The PDF could not be read: {exc}') from exc
+
+
+def _render_scale(width_pt: float, height_pt: float) -> float:
+    """The scale to render a `width_pt` x `height_pt` page at: `PDF_RENDER_SCALE`, lowered so the
+    longer side of the bitmap is at most `MAX_IMAGE_SIDE_PX` (all the AI receives, so rendering
+    more would only allocate it to throw it away). Refuses a page of absurd (or nonsensical) size."""
+    if not (0 < width_pt <= MAX_PDF_PAGE_POINTS and 0 < height_pt <= MAX_PDF_PAGE_POINTS):
+        raise DocumentTooComplexError('The PDF page size is not supported.')
+    return min(float(PDF_RENDER_SCALE), MAX_IMAGE_SIDE_PX / max(width_pt, height_pt))
+
+
+def _render_pdf_pages(data: bytes, max_pages: int) -> list[bytes]:
+    import pypdfium2 as pdfium
+
+    try:
+        pdf = pdfium.PdfDocument(data)
+    except Exception as exc:
+        raise _RenderFailedError(f'The PDF could not be rendered: {exc}') from exc
+    try:
+        images: list[bytes] = []
+        for index in range(min(len(pdf), max(1, max_pages))):
+            page = pdf[index]
+            try:
+                width_pt, height_pt = page.get_size()
+                scale = _render_scale(width_pt, height_pt)
+                images.append(_encode_jpeg(page.render(scale=scale).to_pil()))
+            finally:
+                page.close()
+        return images
+    except UnreadableDocumentError:
+        raise
+    except Exception as exc:
+        raise _RenderFailedError(f'The PDF could not be rendered: {exc}') from exc
+    finally:
+        pdf.close()
+
+
+# -- Entry point --------------------------------------------------------------------------------
+
+_SUPPORTED_TYPES = IMAGE_TYPES | {PDF}
+
+
+def prepare_input(data: bytes, content_type: str, *, max_pdf_pages: int = 3) -> PreparedInput:
+    """Prepare `data` (of the detected `content_type`) for the AI. See the module docstring: unless
+    `settings.W9_DOCUMENT_SANDBOX` is off it runs in a child process under a memory, CPU and
+    time budget. Raises `UnreadableDocumentError` for a file that can't be read,
+    `DocumentTooComplexError` (a subclass) for one over the budget, `UnsupportedDocumentError` for
+    a type it doesn't handle and `DocumentChildError` when the failure says nothing about the file
+    (the caller retries)."""
+    if content_type not in _SUPPORTED_TYPES:
+        raise UnsupportedDocumentError(f'Cannot read {content_type or "this file type"}.')
+    from django.conf import settings
+
+    if not getattr(settings, 'W9_DOCUMENT_SANDBOX', True):
+        return _prepare_guarded(data, content_type, max_pdf_pages=max_pdf_pages)
+    return _prepare_in_child(
+        data,
+        content_type,
+        max_pdf_pages=max_pdf_pages,
+        memory_mb=getattr(settings, 'W9_DOCUMENT_MEMORY_MB', DOCUMENT_MEMORY_MB),
+        cpu_seconds=getattr(settings, 'W9_DOCUMENT_CPU_SECONDS', DOCUMENT_CPU_SECONDS),
+        timeout=getattr(settings, 'W9_DOCUMENT_TIMEOUT_SECONDS', DOCUMENT_TIMEOUT_SECONDS),
+        child_user=getattr(settings, 'W9_DOCUMENT_CHILD_USER', CHILD_USER),
+    )
+
+
+_OVER_MEMORY = 'The file needs more memory than allowed.'
+
+
+def _caused_by_memory_error(exc: BaseException | None) -> bool:
+    """Whether a `MemoryError` is anywhere in `exc`'s `__cause__` / `__context__` chain: the
+    readers above wrap whatever a library raises (a failed allocation included) in their own
+    error."""
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        if isinstance(exc, MemoryError):
+            return True
+        seen.add(id(exc))
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
+def _prepare_guarded(data: bytes, content_type: str, *, max_pdf_pages: int = 3) -> PreparedInput:
+    """`_prepare_unsandboxed` with what a library throws mapped to this module's errors, the one
+    place that decides it: the child (production) and the in-process path (tests) both call this,
+    so they can't disagree. A `MemoryError`, or an error caused by one, is over the budget
+    (`DocumentTooComplexError`); a library that could not be imported is the installation's fault,
+    not the file's (`DocumentChildError`); any other unforeseen exception is taken to be the file's
+    (`UnreadableDocumentError`)."""
+    try:
+        return _prepare_unsandboxed(data, content_type, max_pdf_pages=max_pdf_pages)
+    except UnsupportedDocumentError, DocumentTooComplexError:
+        raise
+    except UnreadableDocumentError as exc:
+        if _caused_by_memory_error(exc):
+            raise DocumentTooComplexError(_OVER_MEMORY) from exc
+        raise
+    except ImportError as exc:
+        raise DocumentChildError(f'A library could not be loaded: {exc}') from exc
+    except Exception as exc:  # a library failing in a way nobody foresaw: the file is the cause
+        if _caused_by_memory_error(exc):
+            raise DocumentTooComplexError(_OVER_MEMORY) from exc
+        raise UnreadableDocumentError(f'The file could not be read: {exc}') from exc
+
+
+def _prepare_unsandboxed(
+    data: bytes, content_type: str, *, max_pdf_pages: int = 3
+) -> PreparedInput:
+    """The work of `prepare_input`, in this process and under no budget."""
+    if content_type in IMAGE_TYPES:
+        jpeg = _normalize_image(data)
+        return PreparedInput(images=[jpeg], preview_jpeg=jpeg if content_type == HEIC else None)
+
+    if content_type == PDF:
+        # The text layer of a filled-in form is often the typed fields, but checkboxes (the tax
+        # classification!) and handwriting are not text: the pages go to the AI as images too.
+        text = _pdf_text(data)
+        images = _render_pdf_pages(data, max_pdf_pages)
+        if not images:
+            raise UnreadableDocumentError('The PDF has no pages.')
+        return PreparedInput(text=text, images=images)
+
+    raise UnsupportedDocumentError(f'Cannot read {content_type or "this file type"}.')
+
+
+# -- The child process --------------------------------------------------------------------------
+#
+# Protocol: the parent writes one JSON line (`content_type`, `max_pdf_pages`, `memory_mb`,
+# `cpu_seconds`) and then the file's bytes to the child's stdin; once its limits are set the child
+# writes `_STARTED_MARKER`, and it then answers one JSON document on stdout: `{"ok": {"text", "images": [base64], "preview_jpeg": base64 | null}}` or
+# `{"error": "unreadable" | "too_complex" | "unsupported" | "failed", "message"}`. Anything else (a
+# non-zero exit, a signal, no or malformed output) means the child died; `_prepare_in_child` tells
+# a death that means "over the budget" from the rest.
+
+_CHILD_ENV_KEYS = ('PATH', 'LANG', 'LC_ALL', 'LD_LIBRARY_PATH', 'SYSTEMROOT')
+#: Run the child as this user when the worker is root (settings: `W9_DOCUMENT_CHILD_USER`;
+#: empty keeps the worker's own user).
+CHILD_USER = 'nobody'
+#: How the OS ends a child that is over the budget: a failed allocation in native code under
+#: `RLIMIT_AS` (SIGABRT), a crash, the CPU limit. **Not SIGKILL**: with the limits above a file
+#: over its budget never reaches the OOM killer, so a SIGKILL means memory pressure on the
+#: container or host (the child is its first victim, `oom_score_adj`), which a retry may survive.
+#: Any other signal (SIGINT, SIGTERM, SIGHUP, ...) came from outside and says nothing about the
+#: file either.
+_BUDGET_SIGNALS = frozenset(
+    {
+        signal.SIGABRT,
+        signal.SIGSEGV,
+        signal.SIGBUS,
+        signal.SIGXCPU,
+        # pdfium's own out-of-memory crash (`ud2` / `int3`) on x86-64, instead of an abort:
+        signal.SIGILL,
+        signal.SIGTRAP,
+    }
+)
+#: Exit statuses that mean the same, **but only from a child that had started** (see
+#: `_STARTED_MARKER`). 127 is glibc's dynamic loader giving up (`_exit(127)`) when a lazy `dlopen`
+#: or thread-local allocation fails because the address space is used up ("cannot allocate memory
+#: for thread-local data: ABORT"): on x86-64 that is how a file needing gigabytes of pdfium
+#: memory can end instead of SIGABRT. The same status before the marker is a broken install (a
+#: library the interpreter can't load), which is not the file's doing.
+_BUDGET_EXIT_STATUSES = frozenset({127})
+#: The first thing the child writes to stdout, once its limits are in force. It tells a child that
+#: ran out of memory while working (which can end with a plain exit status, above) from one that
+#: never got going.
+_STARTED_MARKER = b'#started\n'
+#: Reply kinds a child may send, and what each means to the caller.
+_REPLY_ERRORS: dict[object, type[DocumentError]] = {
+    'unreadable': UnreadableDocumentError,
+    'too_complex': DocumentTooComplexError,
+    'unsupported': UnsupportedDocumentError,
+    'failed': DocumentChildError,
+}
+_LOGGED_MESSAGE_CHARS = 200
+#: After the CPU limit (SIGXCPU) the kernel sends SIGKILL this many seconds later.
+_CPU_GRACE_SECONDS = 2
+
+
+_warned_missing_user = False
+
+
+def _unprivileged_ids(user: str) -> dict:
+    """`subprocess` arguments that run the child as `user` with no supplementary groups, when this
+    process is root and `user` exists; `{}` (the child keeps our identity) otherwise, e.g. on a
+    developer machine."""
+    global _warned_missing_user
+    if not user or not hasattr(os, 'geteuid') or os.geteuid() != 0:
+        return {}
+    import pwd
+
+    try:
+        entry = pwd.getpwnam(user)
+    except KeyError:
+        if not _warned_missing_user:
+            _warned_missing_user = True
+            logger.warning(
+                'W9_DOCUMENT_CHILD_USER %r does not exist; the document child runs as root',
+                user,
+            )
+        return {}
+    return {'user': entry.pw_uid, 'group': entry.pw_gid, 'extra_groups': []}
+
+
+def _describe_exit(returncode: int) -> str:
+    """How a child ended, for the log: a signal's name or the exit status. Never anything the
+    child wrote."""
+    if returncode < 0:
+        try:
+            return f'signal {signal.Signals(-returncode).name}'
+        except ValueError:
+            return f'signal {-returncode}'
+    return f'exit status {returncode}'
+
+
+def _prepare_in_child(
+    data: bytes,
+    content_type: str,
+    *,
+    max_pdf_pages: int,
+    memory_mb: int,
+    cpu_seconds: float,
+    timeout: float,
+    child_user: str = '',
+    command: list[str] | None = None,
+) -> PreparedInput:
+    """Run `_prepare_guarded` in a child process; see the module docstring. `command` replaces the
+    child's command line (tests only)."""
+    request = {
+        'content_type': content_type,
+        'max_pdf_pages': max_pdf_pages,
+        'memory_mb': memory_mb,
+        'cpu_seconds': cpu_seconds,
+    }
+    command = command or [sys.executable, '-I', str(Path(__file__).resolve())]
+    # Only what the interpreter and its libraries need: no keys, tokens or database credentials in
+    # a process that decodes files strangers sent.
+    env = {key: os.environ[key] for key in _CHILD_ENV_KEYS if key in os.environ}
+    payload = json.dumps(request).encode() + b'\n' + data
+
+    def run(identity: dict) -> subprocess.CompletedProcess:
+        # On a timeout, `run` kills the child and waits for it before raising. The child's own
+        # session keeps a terminal's or process group's signals (Ctrl-C on a local worker) from
+        # reaching it; `RLIMIT_CPU` still ends one whose worker is gone. Its stderr is dropped
+        # (the child answers on stdout and silences its libraries): it is unbounded and can echo
+        # the file, so nothing of it is kept or logged.
+        return subprocess.run(
+            command,
+            input=payload,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=timeout,
+            env=env,
+            check=False,
+            start_new_session=True,
+            **identity,
+        )
+
+    try:
+        identity = _unprivileged_ids(child_user)
+        try:
+            result = run(identity)
+        except PermissionError:
+            if not identity:
+                raise
+            # Not allowed to switch user (a container without CAP_SETUID/CAP_SETGID), or the
+            # user can't run the interpreter: better a child with the worker's own identity than
+            # every W-9 failing to start one.
+            logger.warning(
+                "Could not start the document child as %r; running it as the worker's user",
+                child_user,
+            )
+            result = run({})
+    except subprocess.TimeoutExpired as exc:
+        logger.error('Preparing a %s file took more than %s s; child killed', content_type, timeout)
+        raise DocumentChildError('Reading the file took too long.') from exc
+    except OSError as exc:  # could not even start it
+        logger.error('Could not start the document child: %s', type(exc).__name__)
+        raise DocumentChildError('Reading the file could not be started.') from exc
+
+    started, stdout = _split_started(result.stdout)
+    reply = _parse_reply(stdout) if result.returncode == 0 else None
+    if reply is None:
+        exit_description = _describe_exit(result.returncode)
+        if (result.returncode < 0 and -result.returncode in _BUDGET_SIGNALS) or (
+            started and result.returncode in _BUDGET_EXIT_STATUSES
+        ):
+            logger.warning(
+                'The child preparing a %s file (%d bytes) ended with %s: over its budget '
+                '(%d MB, %s CPU s)',
+                content_type,
+                len(data),
+                exit_description,
+                memory_mb,
+                cpu_seconds,
+            )
+            raise DocumentTooComplexError('The file needs more memory or time than is allowed.')
+        logger.error(
+            'The child preparing a %s file (%d bytes) ended with %s and no usable answer',
+            content_type,
+            len(data),
+            exit_description,
+        )
+        raise DocumentChildError('Reading the file failed.')
+
+    if reply.get('ok') is not None:
+        ok = reply['ok']
+        try:
+            return PreparedInput(
+                text=ok['text'],
+                images=[base64.b64decode(image, validate=True) for image in ok['images']],
+                preview_jpeg=(
+                    base64.b64decode(ok['preview_jpeg'], validate=True)
+                    if ok['preview_jpeg'] is not None
+                    else None
+                ),
+            )
+        except ValueError as exc:  # invalid base64 (`binascii.Error` is one)
+            logger.error('The child preparing a %s file sent undecodable data', content_type)
+            raise DocumentChildError('Reading the file failed.') from exc
+    error = _REPLY_ERRORS[reply['error']]
+    message = str(reply.get('message', 'The file could not be read.'))
+    if error is DocumentChildError:
+        logger.error(
+            'The child preparing a %s file reported a failure: %s',
+            content_type,
+            message[:_LOGGED_MESSAGE_CHARS],
+        )
+        message = 'Reading the file failed.'
+    raise error(message)
+
+
+def _split_started(stdout: bytes) -> tuple[bool, bytes]:
+    """Whether the child announced that it had started, and the rest of its output."""
+    if stdout.startswith(_STARTED_MARKER):
+        return True, stdout[len(_STARTED_MARKER) :]
+    return False, stdout
+
+
+def _parse_reply(stdout: bytes) -> dict | None:
+    """The child's answer if it is well formed, else `None`."""
+    try:
+        reply = json.loads(stdout)
+        if isinstance(reply, dict):
+            ok = reply.get('ok')
+            if ok is None and reply.get('error') in _REPLY_ERRORS:
+                return reply
+            if (
+                isinstance(ok, dict)
+                and isinstance(ok.get('text'), str)
+                and isinstance(ok.get('images'), list)
+                and all(isinstance(image, str) for image in ok['images'])
+                and isinstance(ok.get('preview_jpeg'), str | None)
+            ):
+                return reply
+    except ValueError:
+        pass
+    return None
+
+
+_OOM_SCORE_ADJ_PATH = '/proc/self/oom_score_adj'
+
+
+def _prefer_to_be_oom_killed(path: str = _OOM_SCORE_ADJ_PATH) -> None:
+    """In the child: make the kernel's OOM killer pick this process before the worker's other
+    processes (the largest-RSS heuristic could otherwise pick the worker, and the supervisor then
+    restarts the whole container). Raising one's own score needs no privilege; not Linux, nothing
+    to do."""
+    try:
+        with open(path, 'w') as score:
+            score.write('1000')
+    except OSError:
+        pass
+
+
+def _limit_resources(memory_mb: int, cpu_seconds: float) -> None:
+    """In the child: cap the address space (Linux; elsewhere `RLIMIT_AS` isn't enforced and macOS
+    even rejects it), the CPU time (the soft limit ends the child with SIGXCPU; it also ends a
+    child orphaned by a killed worker) and core dumps."""
+    import resource
+
+    cpu = max(1, int(cpu_seconds))
+    limits = [
+        (resource.RLIMIT_CPU, (cpu, cpu + _CPU_GRACE_SECONDS)),
+        (resource.RLIMIT_CORE, (0, 0)),
+    ]
+    if sys.platform.startswith('linux'):
+        limit = memory_mb * 1024 * 1024
+        limits.append((resource.RLIMIT_AS, (limit, limit)))
+    for which, value in limits:
+        try:
+            resource.setrlimit(which, value)
+        except ValueError, OSError:
+            pass
+
+
+def _peak_address_space() -> int | None:
+    """The most address space this process has had mapped, in bytes (Linux; else `None`)."""
+    try:
+        with open('/proc/self/status') as status:
+            for line in status:
+                if line.startswith('VmPeak:'):
+                    return int(line.split()[1]) * 1024
+    except OSError, ValueError, IndexError:
+        pass
+    return None
+
+
+#: A pdfium failure after the child had mapped this fraction of its budget is reported as the
+#: budget's (see `_RenderFailedError`). High on purpose: a corrupt but large image or PDF can map
+#: a good part of the budget without having run out of it. A known limitation: `VmPeak` counts
+#: mappings that succeeded, so one big allocation that fails well below the limit (400 MB asked
+#: at 700 of 1024 MB mapped) leaves a peak under this and the file is called unreadable instead
+#: of too complex. Both are permanent and refunded; only the label and help text differ.
+_NEAR_BUDGET = 0.85
+
+
+def _handle_request(payload: bytes) -> dict:
+    """The child's work: `payload` is the request line and the file; returns the reply."""
+    header, _, data = payload.partition(b'\n')
+    return _reply_for(data, json.loads(header))
+
+
+def _reply_for(data: bytes, request: dict) -> dict:
+    try:
+        prepared = _prepare_guarded(
+            data, request['content_type'], max_pdf_pages=request['max_pdf_pages']
+        )
+    except UnsupportedDocumentError as exc:
+        return {'error': 'unsupported', 'message': str(exc)}
+    except DocumentTooComplexError as exc:
+        return {'error': 'too_complex', 'message': str(exc)}
+    except _RenderFailedError as exc:
+        # Hitting `RLIMIT_AS` mostly shows up as a `MemoryError`, but pdfium turns a failed
+        # allocation into its own error, which is not the file being corrupt.
+        peak = _peak_address_space()
+        if peak is not None and peak >= _NEAR_BUDGET * request['memory_mb'] * 1024 * 1024:
+            return {'error': 'too_complex', 'message': _OVER_MEMORY}
+        return {'error': 'unreadable', 'message': str(exc)}
+    except UnreadableDocumentError as exc:
+        return {'error': 'unreadable', 'message': str(exc)}
+    except DocumentChildError as exc:
+        return {'error': 'failed', 'message': str(exc)}
+    return {
+        'ok': {
+            'text': prepared.text,
+            'images': [base64.b64encode(image).decode('ascii') for image in prepared.images],
+            'preview_jpeg': (
+                base64.b64encode(prepared.preview_jpeg).decode('ascii')
+                if prepared.preview_jpeg is not None
+                else None
+            ),
+        }
+    }
+
+
+def _child_main() -> None:
+    _prefer_to_be_oom_killed()
+    # Libraries log and warn about the file (pypdf prints one line per bad object, and can echo
+    # strings from it); the parent drops stderr anyway, this keeps the child from spending time on it.
+    logging.disable(logging.CRITICAL)
+    warnings.simplefilter('ignore')
+    # Keep anything a library prints to stdout out of the reply.
+    reply_stream = os.fdopen(os.dup(1), 'wb')
+    os.dup2(2, 1)
+    try:
+        payload = sys.stdin.buffer.read()
+        request = json.loads(payload.partition(b'\n')[0])
+        _limit_resources(request['memory_mb'], request['cpu_seconds'])
+        reply_stream.write(_STARTED_MARKER)
+        reply_stream.flush()
+        reply = _handle_request(payload)
+        out = json.dumps(reply).encode()
+    except MemoryError:
+        out = json.dumps({'error': 'too_complex', 'message': _OVER_MEMORY}).encode()
+    except Exception as exc:  # a broken request or installation: nothing to do with the file
+        out = json.dumps({'error': 'failed', 'message': type(exc).__name__}).encode()
+    reply_stream.write(out)
+    reply_stream.flush()
+
+
+if __name__ == '__main__':
+    _child_main()

@@ -7,17 +7,21 @@ scheduler is at-least-once, so every job is idempotent, and each does its per-ro
   fast path).
 - `purge_trash` (daily): delete W-9s that have been in the Trash for `trash_days`.
 - `cleanup_uploads` (hourly): remove uploads never completed within 24 hours.
+- `retry_due` (every 5 minutes): queue W-9s waiting for a retry, recover W-9s stuck in `processing`
+  and queue ones that were never picked up (see `services.processing`).
 """
 
 import logging
 
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.billing.services import get_storage_price_per_gb_per_day
 
-from .models import W9Account, W9Form
-from .services import lifecycle
-from .services.metering import meter_account, resume
+from .models import W9Account, W9Form, W9Status
+from .services import ai, lifecycle
+from .services.metering import meter_account, queue_waiting, resume
+from .services.processing import STUCK_AFTER, UNQUEUED_AFTER, enqueue_processing, requeue_stuck
 from .services.storage import is_configured
 from .services.uploads import ABANDONED_AFTER, abandon_upload
 
@@ -46,6 +50,7 @@ def meter_storage() -> None:
     for account_pk in already_frozen:
         try:
             resume(str(account_pk))
+            queue_waiting(str(account_pk))
         except Exception:
             logger.exception('resume failed for W-9 account %s', account_pk)
 
@@ -67,3 +72,34 @@ def cleanup_uploads() -> None:
             abandon_upload(form)
         except Exception:
             logger.exception('Could not remove the abandoned W-9 upload %s', form.pk)
+
+
+def retry_due() -> None:
+    """Every 5 minutes: queue W-9s waiting for a retry (a transient failure's backoff has passed),
+    recover W-9s stuck in `processing` (their worker died: counted as a failed try, so an input
+    that keeps killing the worker ends up failed) and queue `received` ones nobody queued. Does
+    nothing while reading is off."""
+    if not ai.is_configured():
+        return
+    now = timezone.now()
+    base = W9Form.objects.filter(uploaded=True, deleted_at__isnull=True)
+
+    due = base.filter(status=W9Status.RECEIVED).filter(
+        Q(next_attempt_at__lte=now)
+        | Q(next_attempt_at__isnull=True, updated_at__lte=now - UNQUEUED_AFTER)
+    )
+    for form_id in list(due.values_list('pk', flat=True)):
+        try:
+            enqueue_processing(form_id)
+        except Exception:
+            logger.exception('Failed to queue W-9 %s', form_id)
+
+    stuck = base.filter(
+        status=W9Status.PROCESSING, processing_started_at__lt=now - STUCK_AFTER
+    ).values_list('pk', flat=True)
+    for form_id in list(stuck):
+        try:
+            if requeue_stuck(form_id, STUCK_AFTER):
+                logger.warning('W-9 %s was stuck being read; counted as a failed try', form_id)
+        except Exception:
+            logger.exception('Failed to recover stuck W-9 %s', form_id)

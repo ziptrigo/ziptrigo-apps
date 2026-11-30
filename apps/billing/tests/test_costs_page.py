@@ -28,9 +28,10 @@ pytestmark = [pytest.mark.django_db, pytest.mark.unit]
 
 COSTS = reverse('billing:costs')
 
-#: Measured at 18 (session and user, six settings rows, the balance, and each product's usage
-#: counts); a little headroom, but a provider that starts querying per row breaks it.
-MAX_QUERIES = 20
+#: Measured at 21 (session and user, seven settings rows (W-9 Tracker's reading price too), the
+#: balance, and each product's usage counts); a little headroom, but a provider that starts
+#: querying per row breaks it.
+MAX_QUERIES = 23
 
 
 def _text(response) -> str:
