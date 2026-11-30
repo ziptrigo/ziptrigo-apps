@@ -118,3 +118,14 @@ def human_size(num_bytes: int) -> str:
     if num_bytes >= mb:
         return f'{num_bytes / mb:.1f}'.removesuffix('.0') + ' MB'
     return f'{max(round(num_bytes / kb), 1) if num_bytes else 0} KB'
+
+
+@register.simple_tag
+def w9_share_pill(share) -> SafeString:
+    """The state of a share: Active, Expired or Revoked."""
+    state = share.state
+    if state == 'revoked':
+        return pill_html('red', 'Revoked', icon='fas fa-ban')
+    if state == 'expired':
+        return pill_html('gray', 'Expired', icon='fas fa-clock')
+    return pill_html('green', 'Active', icon='fas fa-link')

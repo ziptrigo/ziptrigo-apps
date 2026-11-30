@@ -356,6 +356,8 @@ class W9Form(models.Model):
         ),
     )
     user_edited_fields = cast(list[str], models.JSONField(default=list, db_default=[], blank=True))
+    # Reverse accessor of `W9Share.forms`.
+    shares: ClassVar['Manager']
 
     sent_at = cast(
         'datetime | None',

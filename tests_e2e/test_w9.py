@@ -1,15 +1,16 @@
-"""W-9 Tracker (issue #360, phases 3a and 3b), end to end in a real browser, on the `receipts_server`
+"""W-9 Tracker (issue #360, phases 3a, 3b and 4), end to end in a real browser, on the `receipts_server`
 (the site with the W-9 bucket faked at `/__e2e__/w9-s3/` and the W-9 reader faked by
 `w9_fakes.py`): upload a PDF, have it read, fix the details and file it under a vendor, mark it as
 sent from the dashboard, set a 1099 decision, see the W-9 on the vendor's page and the vendors list,
 and find a vendor with a receipt in "Missing W-9". A second test reads a file that is not a W-9, a
-third one with a whole taxpayer ID in the reading."""
+third one with a whole taxpayer ID in the reading. The last sends a W-9 to accounting and opens the
+link as someone with no account (a code by email, a download, the zip), then revokes it."""
 
 import re
 import uuid
 from datetime import date
 
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Browser, Page, expect
 
 from apps.receipts.tests.samples import text_pdf_bytes
 from tests_e2e.conftest import ReceiptsServer
@@ -247,3 +248,131 @@ def test_a_whole_taxpayer_id_in_the_reading_is_never_kept(
     content = page.content()
     assert '12-3456789' not in content and '123-45-6789' not in content
     assert '123\u201345' not in content
+
+
+def test_send_w9s_to_accounting_open_the_link_with_a_code_download_and_revoke(
+    page: Page, browser: Browser, receipts_server: ReceiptsServer, tmp_path
+):
+    """Phase 4: an accounting contact, "Send to accounting" from the dashboard, the link opened by
+    someone with no account (a code emailed to them first, read from `/__e2e__/mail/`), a download
+    and the zip, the owner seeing the download log and the notice, then revoking: the neutral page."""
+    tag = f'S{uuid.uuid4().hex[:6]}'
+    url = receipts_server.url
+    contact_email = f'{tag.lower()}-books@example.com'
+    visitor_context = browser.new_context()
+    try:
+        receipts_server.login(page)
+
+        # A ready W-9: uploaded, read, filed under a new vendor.
+        _upload(page, url, tmp_path, 'w9-accounting.pdf', f'{READABLE_MARKER} for accounting')
+        expect(page.locator('#w9-form')).to_be_visible(timeout=30000)
+        page.fill('#id_vendor', f'{tag} Northwind Design')
+        page.fill('#id_legal_name', f'{tag} Northwind Design LLC')
+        page.fill('#id_tin_last4', '4417')
+        page.click('#w9-form button[type="submit"]')
+        expect(page.locator('body')).to_contain_text('Saved.')
+        expect(page.locator('#w9-heading')).to_contain_text('To send')
+
+        # An accounting contact in Settings.
+        page.goto(f'{url}/w9/')
+        page.click('a[href="/w9/settings/"]')
+        expect(page).to_have_url(f'{url}/w9/settings/')
+        page.fill('#new-contact-name', f'{tag} Sam Rivera')
+        page.fill('#new-contact-email', 'not-an-address')
+        page.click('#w9-contacts form button[type="submit"]')
+        page.fill('#new-contact-email', contact_email)
+        page.click('#w9-contacts form button[type="submit"]')
+        expect(page.locator('#w9-contact-list')).to_contain_text(f'{tag} Sam Rivera')
+        expect(page.locator('#w9-contact-list')).to_contain_text(contact_email)
+
+        # Send it from the dashboard's bulk bar.
+        page.goto(f'{url}/w9/?q={tag}')
+        page.check(f'input[aria-label="Select {tag} Northwind Design LLC"]')
+        page.click(
+            '[aria-label="Actions for the selected W-9s"] button:has-text("Send to accounting")'
+        )
+        dialog = page.locator('#w9-share-modal [role="dialog"]')
+        expect(dialog).to_contain_text('Send 1 W-9 to accounting')
+        expect(dialog).to_contain_text('EIN ••4417')
+        expect(dialog.locator('input[name="contacts"]')).to_be_checked()
+        dialog.get_by_label('Message (optional)').fill('New vendor for Q4.')
+        dialog.get_by_role('button', name='Send').click()
+        expect(page.locator('body')).to_contain_text('Sent 1 W-9 to 1 person.')
+        link = page.locator('[data-share-link]').inner_text().strip()
+        share_url = page.url
+        assert '/w9s/' in link
+
+        # The email carries a link and the names, never a file or a taxpayer ID.
+        page.goto(f'{url}/__e2e__/mail/?to={contact_email}')
+        email = page.locator('article.email')
+        expect(email).to_have_count(1)
+        expect(email.locator('.subject')).to_have_text('W-9 forms were shared with you')
+        expect(email.locator('.text-body')).to_contain_text(link)
+        expect(email.locator('.text-body')).to_contain_text('New vendor for Q4.')
+        assert '4417' not in email.locator('.text-body').inner_text()
+
+        # Someone with no account opens the link: nothing is listed until a code is typed.
+        visitor = visitor_context.new_page()
+        visitor.goto(link)
+        expect(visitor.locator('h1')).to_contain_text('shared 1 W-9 form with you')
+        expect(visitor.locator('body')).not_to_contain_text('Northwind')
+        visitor.fill('#w9s-email', 'someone-else@example.com')
+        visitor.get_by_role('button', name='Email me a code').click()
+        expect(visitor.locator('#w9s-sent')).to_contain_text('If that address is one these W-9s')
+        # The same answer for a stranger, and no email went to them.
+        page.goto(f'{url}/__e2e__/mail/?to=someone-else@example.com')
+        expect(page.locator('article.email')).to_have_count(0)
+
+        visitor.goto(link)
+        visitor.fill('#w9s-email', contact_email)
+        visitor.get_by_role('button', name='Email me a code').click()
+        expect(visitor.locator('#w9s-sent')).to_be_visible()
+        page.goto(f'{url}/__e2e__/mail/?to={contact_email}')
+        code_mail = page.locator('article.email', has_text='Your code to open the W-9 forms')
+        expect(code_mail).to_have_count(1)
+        body = code_mail.locator('.text-body').inner_text()
+        assert link not in body
+        code = re.search(r'\n(\d{6,10})\n', body).group(1)
+
+        visitor.fill('#w9s-code', '000000' if code != '000000' else '111111')
+        visitor.get_by_role('button', name='Open the W-9s').click()
+        expect(visitor.locator('#w9s-error')).to_contain_text('That code is not valid.')
+        visitor.fill('#w9s-code', code)
+        visitor.get_by_role('button', name='Open the W-9s').click()
+        files = visitor.locator('#w9s-files')
+        expect(files).to_contain_text(f'{tag} Northwind Design')
+        expect(files).to_contain_text(f'{tag} Northwind Design LLC')
+        expect(files).to_contain_text('EIN ••4417')
+        expect(visitor.locator('[data-share-message]')).to_contain_text('New vendor for Q4.')
+
+        # A download, and the zip of everything.
+        with visitor.expect_download() as one:
+            files.get_by_role('link', name='Download').click()
+        assert one.value.suggested_filename == (
+            f'{tag} Northwind Design - {tag} Northwind Design LLC.pdf'
+        )
+        visitor.get_by_role('button', name='Download all as a zip').click()
+        with visitor.expect_download(timeout=30000) as everything:
+            visitor.get_by_role('link', name='Download all as a zip').click()
+        assert everything.value.suggested_filename == 'W-9 forms.zip'
+
+        # The owner sees who downloaded what, and a notice.
+        page.goto(share_url)
+        downloads = page.locator('#w9-share-downloads')
+        expect(downloads).to_contain_text(contact_email)
+        expect(downloads).to_contain_text(f'{tag} Northwind Design')
+        expect(downloads).to_contain_text('All W-9s (zip)')
+        page.goto(f'{url}/notifications/')
+        expect(page.locator('body')).to_contain_text(f'{contact_email} downloaded W-9s you shared')
+
+        # Revoke: the owner confirms, the visitor's next request is the neutral page.
+        page.goto(share_url)
+        page.get_by_role('button', name='Revoke').click()
+        page.locator('[role="dialog"] button[type="submit"]').click()
+        expect(page.locator('body')).to_contain_text('Link revoked.')
+        expect(page.locator('#w9-share-recipients')).not_to_contain_text('Resend')
+        visitor.reload()
+        expect(visitor.locator('h1')).to_have_text("This link isn't available")
+        expect(visitor.locator('body')).not_to_contain_text('Northwind')
+    finally:
+        visitor_context.close()

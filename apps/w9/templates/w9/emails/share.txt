@@ -1,0 +1,13 @@
+{% autoescape off %}{{ owner_name }} shared {{ count }} W-9 form{{ count|pluralize }} with you.
+{% if message %}
+{{ message }}
+{% endif %}
+The forms:
+{% for name in names %}- {{ name }}
+{% endfor %}{% if more %}- ...and {{ more }} more
+{% endif %}
+Open them here: {{ link }}
+
+For security, the files are not in this email. When you open the link we will email a code to this address, and you enter it to see and download the forms.
+The link works until {{ expires_at }}.
+{% endautoescape %}

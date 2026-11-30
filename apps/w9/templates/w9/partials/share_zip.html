@@ -1,0 +1,20 @@
+{% comment %} The "download all" zip of a share, on the public page and as the answer of the zip endpoints (`#w9-zip` is swapped by htmx).
+   Needs `share` and the zip's state (`zip_ready`, `zip_building`, `zip_failed`, `zip_size`, `zip_poll_url`, `zip_gave_up`). {% endcomment %}
+<div id="w9-zip" data-zip-state="{{ share.zip_status }}"
+     {% if zip_poll_url %}hx-get="{{ zip_poll_url }}" hx-trigger="load delay:2s" hx-swap="outerHTML"{% endif %}>
+    {% if zip_ready %}
+    <a href="{% url 'w9s:zip-download' share.code %}" rel="nofollow"
+       class="btn inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg text-gray-900 bg-brand-primary hover:bg-sage-400">
+        <i class="fas fa-file-zipper mr-2" aria-hidden="true"></i>Download all as a zip</a>
+    {% elif zip_building %}
+    <p class="text-sm text-gray-600 dark:text-gray-400" role="status"><i class="fas fa-spinner fa-spin mr-2" aria-hidden="true"></i>Preparing the zip...{% if not zip_poll_url %} This is taking longer than expected. <a href="{% url 'w9s:page' share.code %}" class="underline">Reload this page</a> in a moment.{% endif %}</p>
+    {% else %}
+    <form method="post" action="{% url 'w9s:zip' share.code %}" hx-post="{% url 'w9s:zip' share.code %}" hx-target="#w9-zip" hx-swap="outerHTML" hx-disabled-elt="find button">
+        {% csrf_token %}
+        {% if zip_failed %}<p role="alert" class="mb-2 text-sm text-red-600 dark:text-red-400">The zip could not be prepared.</p>{% endif %}
+        <button type="submit"
+                class="btn inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg text-gray-900 bg-brand-primary disabled:opacity-50 hover:bg-sage-400">
+            <i class="fas fa-file-zipper mr-2" aria-hidden="true"></i>{% if zip_failed %}Try again{% else %}Download all as a zip{% endif %}</button>
+    </form>
+    {% endif %}
+</div>

@@ -1,0 +1,38 @@
+{% extends 'w9/layout.html' %}
+{% load datetime_format local_time w9_ui %}
+
+{% block title %}Sent to accounting - W-9 Tracker - ZipTrigo{% endblock %}
+{% block page_width %}max-w-4xl{% endblock %}
+
+{% block w9_content %}
+<a href="{% url 'w9:dashboard' %}"
+   class="text-sm text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-arrow-left mr-1" aria-hidden="true"></i>W-9 Tracker</a>
+<h1 class="mt-2 mb-2 text-3xl font-semibold tracking-tight text-gray-900 dark:text-gray-100">Sent to accounting</h1>
+<p class="mb-6 text-sm text-gray-600 dark:text-gray-400">Each time you send W-9s to accounting, this is the link they got. Open one to see who downloaded what, resend it or turn it off.</p>
+
+<div class="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-sm">
+    <ul class="divide-y divide-gray-200 dark:divide-gray-700" id="w9-shares">
+        {% for share in shares %}
+        <li class="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3" data-share="{{ share.pk }}">
+            <div class="min-w-0 flex-1">
+                <a href="{% url 'w9:share' share.pk %}" class="block truncate text-sm font-medium text-sage-600 dark:text-sage-300 hover:underline">{{ share.form_count }} W-9{{ share.form_count|pluralize }} to {{ share.recipient_emails|join:', '|default:'nobody' }}</a>
+                <p class="text-xs text-gray-500 dark:text-gray-400">Sent {% local_time share.created_at 'short' %} &middot; {% if share.state == 'revoked' %}revoked {% local_time share.revoked_at 'short' %}{% elif share.state == 'expired' %}expired {{ share.expires_at|fdate }}{% else %}expires {{ share.expires_at|fdate }}{% endif %} &middot; {{ share.download_count }} download{{ share.download_count|pluralize }}</p>
+            </div>
+            {% w9_share_pill share %}
+        </li>
+        {% empty %}
+        <li>{% include 'core/partials/empty_state.html' with icon='fas fa-paper-plane' title='Nothing sent yet' text='Choose W-9s on the To send tab and press Send to accounting.' %}</li>
+        {% endfor %}
+    </ul>
+</div>
+
+{% if page_obj.paginator.num_pages > 1 %}
+<div class="mt-6 flex items-center justify-between text-sm">
+    <div class="text-gray-600 dark:text-gray-300">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</div>
+    <div class="flex gap-4">
+        {% if page_obj.has_previous %}<a href="?page={{ page_obj.previous_page_number }}" class="text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-chevron-left mr-1 text-xs" aria-hidden="true"></i>Previous</a>{% endif %}
+        {% if page_obj.has_next %}<a href="?page={{ page_obj.next_page_number }}" class="text-sage-600 dark:text-sage-300 hover:underline">Next<i class="fas fa-chevron-right ml-1 text-xs" aria-hidden="true"></i></a>{% endif %}
+    </div>
+</div>
+{% endif %}
+{% endblock %}

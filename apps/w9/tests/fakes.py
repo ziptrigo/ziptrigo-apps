@@ -9,13 +9,29 @@ would have been sent.
 from dataclasses import dataclass, field
 from datetime import date
 
+from apps.core.services.storage import GET_URL_EXPIRES_SECONDS
 from apps.receipts.tests.fakes import FakeReceiptsStorage, b64_sha256
 
 from ..services.ai import ExtractedW9, ReadRequest
 
 
 class FakeW9Storage(FakeReceiptsStorage):
-    pass
+    def presigned_get_url(
+        self,
+        key: str,
+        filename: str,
+        expires_in: int = GET_URL_EXPIRES_SECONDS,
+        *,
+        disposition: str = 'attachment',
+        content_type: str | None = None,
+        cache_control: str | None = None,
+    ) -> str:
+        """Receipts' fake, also recording the lifetime and the `Cache-Control` asked for."""
+        url = super().presigned_get_url(
+            key, filename, expires_in, disposition=disposition, content_type=content_type
+        )
+        self.get_urls[-1].update(expires_in=expires_in, cache_control=cache_control)
+        return url
 
 
 def sample_reading(**overrides) -> ExtractedW9:

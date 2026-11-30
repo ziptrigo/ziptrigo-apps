@@ -61,6 +61,7 @@ from ..services import (
 )
 from ..services.actions import FILL_IN_GONE, may_take_over
 from ..services.listing import live_forms
+from ..services.shares import shares_of_form
 from ..services.storage import is_configured
 from .common import form_error_lines, message_response, owned_form, render_page
 
@@ -204,6 +205,7 @@ def detail_context(request: AuthenticatedHttpRequest, form: W9Form) -> dict:
         'missing': form.missing_required_fields,
         'trash_days': config.trash_days,
         'can_mark_sent': form.status == W9Status.READY,
+        'shares': shares_of_form(form),
         'show_other': form.tax_classification == TaxClassification.OTHER,
         'show_llc': form.tax_classification == TaxClassification.LLC,
     }

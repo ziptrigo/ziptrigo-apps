@@ -4,17 +4,41 @@ change a W-9: deleting a row here would orphan its S3 object and leave the accou
 count wrong. **The file's key is never shown**, and there is no full taxpayer ID to show (only its
 last four digits are kept)."""
 
-from django.contrib import admin
+from django.contrib import admin, messages
+from django.db.models.constants import LOOKUP_SEP
 from django.http import HttpRequest
 
+from apps.accounts.http import AuthenticatedHttpRequest
+from apps.core import admin_log
 from apps.core.admin_singleton import SingletonSettingsAdmin
 from apps.core.admin_site import custom_admin_site
 
-from .models import W9Account, W9Decision, W9Form, W9Settings
+from .models import (
+    W9Account,
+    W9Contact,
+    W9Decision,
+    W9Form,
+    W9Settings,
+    W9Share,
+    W9ShareDownload,
+    W9ShareRecipient,
+)
+from .services import shares as share_services
 
 
 class ReadOnlyModelAdmin(admin.ModelAdmin):
-    """No add, change or delete: everything is shown, nothing is edited."""
+    """No add, change or delete: everything is shown, nothing is edited.
+
+    **No lookup may reach a share's code** (`lookup_allowed`): Django accepts any lookup on a
+    model's own fields from the query string, so `?code__startswith=Ab` on the share list (or
+    `?shares__code__startswith=` on the W-9 list) would narrow a full code down one character at
+    a time, however little the page shows of it. Every W-9 Tracker admin refuses a lookup with a
+    `code` part, on the model itself or through a relation (the way Notes' admin does)."""
+
+    def lookup_allowed(self, lookup: str, value, request: HttpRequest | None = None) -> bool:
+        if 'code' in lookup.split(LOOKUP_SEP):
+            return False
+        return super().lookup_allowed(lookup, value, request)
 
     def has_add_permission(self, request: HttpRequest) -> bool:
         return False
@@ -81,7 +105,113 @@ class W9AccountAdmin(ReadOnlyModelAdmin):
     list_select_related = ['user']
 
 
+class W9ContactAdmin(ReadOnlyModelAdmin):
+    list_display = ['name', 'email', 'user', 'position', 'created_at']
+    search_fields = ['name', 'email', 'user__email']
+    list_select_related = ['user']
+
+
+class _ReadOnlyInline(admin.TabularInline):
+    can_delete = False
+    extra = 0
+
+    def has_add_permission(self, request: HttpRequest, obj=None) -> bool:
+        return False
+
+    def has_change_permission(self, request: HttpRequest, obj=None) -> bool:
+        return False
+
+    def has_delete_permission(self, request: HttpRequest, obj=None) -> bool:
+        return False
+
+
+class W9ShareRecipientInline(_ReadOnlyInline):
+    model = W9ShareRecipient
+    fields = ['email', 'last_sent_at', 'created_at']
+    readonly_fields = fields
+
+
+class W9ShareDownloadInline(_ReadOnlyInline):
+    """The download log, with the visitor's IP (kept 90 days by `w9.purge_share_ips`)."""
+
+    model = W9ShareDownload
+    fields = ['created_at', 'email', 'label', 'is_zip', 'ip']
+    readonly_fields = fields
+
+
+class W9ShareFormInline(_ReadOnlyInline):
+    """The W-9s of the share: links to them, never a taxpayer ID or a file key."""
+
+    model = W9Share.forms.through
+    verbose_name = 'W-9'
+    verbose_name_plural = 'W-9s'
+    fields = ['w9form']
+    readonly_fields = fields
+
+
+class W9ShareAdmin(ReadOnlyModelAdmin):
+    """Shares for support. **Never a full code**: only its first 6 characters are shown (and
+    the code is in no search and no lookup, see `ReadOnlyModelAdmin`)."""
+
+    list_display = [
+        'code_preview',
+        'user',
+        'created_at',
+        'expires_at',
+        'revoked_at',
+        'recipient_count',
+        'zip_status',
+    ]
+    list_filter = [('revoked_at', admin.EmptyFieldListFilter), 'zip_status', 'created_at']
+    search_fields = ['id', 'user__email']
+    list_select_related = ['user']
+    date_hierarchy = 'created_at'
+    exclude = ['code', 'zip_key', 'forms']
+    readonly_fields = ['code_preview']
+    inlines = [W9ShareRecipientInline, W9ShareFormInline, W9ShareDownloadInline]
+    actions = ['revoke_action']
+
+    def has_revoke_share_permission(self, request: AuthenticatedHttpRequest) -> bool:
+        """The check behind the action's `permissions=['revoke_share']`: an admin *action* ignores
+        `has_change_permission` (this admin is read-only), so without it any staff user who could
+        merely view the list could kill a share."""
+        return request.user.has_perm('w9.revoke_share')
+
+    @admin.action(description='Revoke selected shares', permissions=['revoke_share'])
+    def revoke_action(self, request: AuthenticatedHttpRequest, queryset) -> None:
+        """Revoke the links of the selected shares (final, like the owner's Revoke: the zip goes
+        too), skipping ones already revoked. No email or notice to the owner. Each is logged in
+        the share's History."""
+        if not self.has_revoke_share_permission(request):  # also asked of a hand-made post
+            self.message_user(request, 'You may not revoke shares.', messages.ERROR)
+            return
+        revoked = [
+            share for share in queryset.select_related('user') if share_services.revoke_share(share)
+        ]
+        admin_log.log_change(request, revoked, 'Revoked the share from the admin.')
+        message = f'Revoked {len(revoked)} share(s).'
+        skipped = queryset.count() - len(revoked)
+        if skipped:
+            message += f' {skipped} had already been revoked.'
+        self.message_user(request, message, messages.SUCCESS)
+
+    def get_queryset(self, request: HttpRequest):
+        from django.db.models import Count
+
+        return super().get_queryset(request).annotate(_recipients=Count('recipients'))
+
+    @admin.display(description='Code', ordering='created_at')
+    def code_preview(self, obj: W9Share) -> str:
+        return obj.code_preview
+
+    @admin.display(description='Recipients', ordering='_recipients')
+    def recipient_count(self, obj: W9Share) -> int:
+        return getattr(obj, '_recipients', 0)
+
+
 custom_admin_site.register(W9Settings, W9SettingsAdmin)
 custom_admin_site.register(W9Form, W9FormAdmin)
 custom_admin_site.register(W9Decision, W9DecisionAdmin)
 custom_admin_site.register(W9Account, W9AccountAdmin)
+custom_admin_site.register(W9Contact, W9ContactAdmin)
+custom_admin_site.register(W9Share, W9ShareAdmin)

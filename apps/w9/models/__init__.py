@@ -6,6 +6,7 @@ from apps.vendors.models import (
 )
 
 from .account import W9Account
+from .contact import W9Contact
 from .decision import MAX_DECISION_NOTE_LENGTH, Decision, W9Decision
 from .form import (
     CLASSIFICATION_SHORT,
@@ -22,6 +23,7 @@ from .form import (
     W9Status,
 )
 from .settings import DEFAULT_ALLOWED_TYPES, W9Settings
+from .share import W9Share, W9ShareDownload, W9ShareRecipient, ZipStatus
 
 __all__ = [
     'CLASSIFICATION_SHORT',
@@ -42,8 +44,13 @@ __all__ = [
     'VendorAlias',
     'VendorAliasSource',
     'W9Account',
+    'W9Contact',
     'W9Decision',
     'W9Form',
     'W9Settings',
+    'W9Share',
+    'W9ShareDownload',
+    'W9ShareRecipient',
     'W9Status',
+    'ZipStatus',
 ]

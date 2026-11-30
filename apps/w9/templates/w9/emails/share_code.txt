@@ -1,0 +1,7 @@
+{% autoescape off %}{{ owner_name }} shared W-9 forms with you. Your code to open them is:
+
+{{ code }}
+
+Enter it on the page you opened. It works for {{ validity_minutes }} minutes and only once.
+If you did not ask for it, you can ignore this email: nobody can see the forms without it.
+{% endautoescape %}

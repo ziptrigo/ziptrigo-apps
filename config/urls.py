@@ -49,6 +49,8 @@ urlpatterns = [
     path('', include('apps.world_time.public_urls')),
     # Shared QR codes live at the root too (`/q/<code>`, issue #5).
     path('', include('apps.qr_code.public_urls')),
+    # W-9s sent to accounting live at the root too (`/w9s/<code>`, issue #360 phase 4).
+    path('', include('apps.w9.public_urls')),
     path('', include('apps.core.urls')),
 ]
 

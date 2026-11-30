@@ -1,0 +1,74 @@
+{% comment %} The accounting contacts: drag to reorder, edit in place (name and email), delete through the shared confirmation modal, add below.
+   Every add or edit re-renders this whole block into #w9-contacts; a refusal is a 422 into #w9-contact-msg. {% endcomment %}
+{% if clear_msg %}<div id="w9-contact-msg" hx-swap-oob="true" class="mb-4 text-sm" aria-live="polite"></div>{% endif %}
+<ul class="mb-8 divide-y divide-gray-200 dark:divide-gray-700 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800"
+    data-sortable data-reorder-url="{% url 'w9:contact-reorder' %}" data-msg="#w9-contact-msg" id="w9-contact-list">
+    {% for contact in contacts %}
+    <li x-data="{ editing: false }" data-sort-id="{{ contact.pk }}" class="flex items-center gap-3 px-3 py-2">
+        <span class="drag-handle cursor-grab text-gray-400 hover:text-gray-600 dark:hover:text-gray-300" role="button" tabindex="0"
+              data-name="{{ contact.name }}" aria-label="Reorder {{ contact.name }}: use the up and down arrow keys" title="Drag to reorder, or use the up and down arrow keys"><i class="fas fa-grip-vertical" aria-hidden="true"></i></span>
+        <div class="min-w-0 flex-1">
+            <div x-show="!editing" class="min-w-0">
+                <p class="truncate text-sm font-medium text-gray-900 dark:text-gray-100" data-contact-name>{{ contact.name }}</p>
+                <p class="truncate text-xs text-gray-500 dark:text-gray-400" data-contact-email>{{ contact.email }}</p>
+            </div>
+            <form x-show="editing" style="display: none" method="post" action="{% url 'w9:contact-edit' contact.pk %}"
+                  hx-post="{% url 'w9:contact-edit' contact.pk %}" hx-target="#w9-contacts" hx-swap="innerHTML"
+                  hx-disabled-elt="find button[type='submit']"
+                  class="flex flex-wrap items-center gap-2" @keydown.escape="editing = false; w9CancelEdit($el, '#w9-contact-msg')">
+                {% csrf_token %}
+                <label for="contact-name-{{ contact.pk }}" class="sr-only">Name</label>
+                <input id="contact-name-{{ contact.pk }}" name="name" type="text" value="{{ contact.name }}" maxlength="100" required
+                       x-effect="if (editing) $nextTick(() => $el.focus())"
+                       class="min-w-[9rem] flex-1 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-2 py-1 text-sm">
+                <label for="contact-email-{{ contact.pk }}" class="sr-only">Email</label>
+                <input id="contact-email-{{ contact.pk }}" name="email" type="email" value="{{ contact.email }}" maxlength="254" required
+                       class="min-w-[12rem] flex-[2] rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-2 py-1 text-sm">
+                <button type="submit" aria-label="Save the contact" title="Save"
+                        class="btn p-2 rounded-full hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"><i class="fas fa-check text-gray-500 dark:text-gray-400" aria-hidden="true"></i></button>
+                <button type="button" @click="editing = false; w9CancelEdit($el.form, '#w9-contact-msg')" aria-label="Cancel editing" title="Cancel"
+                        class="btn p-2 rounded-full hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"><i class="fas fa-times text-gray-500 dark:text-gray-400" aria-hidden="true"></i></button>
+            </form>
+        </div>
+        <div x-show="!editing" class="flex flex-shrink-0 items-center">
+            <button type="button" @click="editing = true" aria-label="Edit {{ contact.name }}" title="Edit"
+                    class="btn p-2 rounded-full hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"><i class="fas fa-pen text-gray-500 dark:text-gray-400" aria-hidden="true"></i></button>
+            <button type="button" @click="show($el)"
+                    data-url="{% url 'w9:contact-delete' contact.pk %}"
+                    data-title="Delete contact"
+                    data-body="Are you sure you want to delete {{ contact.name }}? W-9s you already sent to them are unchanged."
+                    data-label="Delete"
+                    aria-label="Delete {{ contact.name }}" title="Delete"
+                    class="btn p-2 rounded-full text-red-600 dark:text-red-400 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"><i class="fas fa-trash" aria-hidden="true"></i></button>
+        </div>
+    </li>
+    {% empty %}
+    <li class="px-4 py-8 text-center text-sm text-gray-500 dark:text-gray-400" data-no-contacts>No accounting contacts yet. Add your first below.</li>
+    {% endfor %}
+</ul>
+
+<section aria-labelledby="new-contact-title">
+    <h3 id="new-contact-title" class="mb-3 text-lg font-semibold">New contact</h3>
+    {% if full %}
+    <p class="text-sm text-gray-600 dark:text-gray-400">You have {{ max_contacts }} contacts, the most you can keep. Delete one to add another.</p>
+    {% else %}
+    <form method="post" action="{% url 'w9:settings' %}" hx-post="{% url 'w9:settings' %}" hx-target="#w9-contacts" hx-swap="innerHTML"
+          hx-disabled-elt="find button[type='submit']"
+          class="flex flex-col gap-3 sm:flex-row sm:items-end">
+        {% csrf_token %}
+        <div class="min-w-0 flex-1">
+            <label for="new-contact-name" class="block mb-1 text-sm font-medium">Name</label>
+            <input id="new-contact-name" name="name" type="text" maxlength="100" required
+                   class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2">
+        </div>
+        <div class="min-w-0 flex-[2]">
+            <label for="new-contact-email" class="block mb-1 text-sm font-medium">Email</label>
+            <input id="new-contact-email" name="email" type="email" maxlength="254" required
+                   class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2">
+        </div>
+        <button type="submit"
+                class="btn inline-flex items-center justify-center px-4 py-2 text-sm font-medium rounded-lg text-gray-900 bg-brand-primary hover:bg-sage-400 disabled:opacity-50">
+            <i class="fas fa-plus mr-2" aria-hidden="true"></i>Add</button>
+    </form>
+    {% endif %}
+</section>

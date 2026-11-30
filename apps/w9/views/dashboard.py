@@ -88,6 +88,7 @@ def list_context(
         'dashboard_url': reverse('w9:dashboard'),
         'upload_url': reverse('w9:upload'),
         'bulk_url': reverse('w9:bulk-sent'),
+        'share_new_url': reverse('w9:share-new'),
         'uploads_off': not is_configured(),
     }
     if parsed.tab == TAB_MISSING:

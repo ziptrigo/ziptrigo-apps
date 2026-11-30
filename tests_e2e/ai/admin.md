@@ -34,6 +34,7 @@ The custom Django admin site at `/admin/` (`apps/core/admin_site.py`, themed wit
 - Notes moderation: share links (read-only list that never shows a full code), note reports (dismiss) and the
   **Take down** actions on notes and reports behind `notes.takedown_note`;
 - the read-only W-9 Tracker admins (W-9s without any file location, decisions, accounts) and its settings (ADM-71);
+- W-9 Tracker's accounting contacts and shares (a share's code is never shown in full nor reachable by a lookup, ADM-72; revoking shares from the admin behind a permission, ADM-73);
 - the History entries the admin actions write, feedback triage, notifications, scheduled jobs
   after a scheduler run, the read-only Receipts and To-do admins with their filters and search,
   both apps' inbound message "retry" action, and the other read-only admins (email verifications,
@@ -961,7 +962,7 @@ push configured (NOTIF-20's preconditions).
 
 | # | Action | Expected result |
 |---|---|---|
-| 1 | `/admin/accounts/user/`, open `qa.user@example.com`. | Under **Status**, after the email confirmation fields: **Terms version** `2026-11-29` and **Terms accepted at** (`-` for the seeded accounts, which were marked accepted without a date; a date and time for an account registered during the run, see ACC-49). Neither is an input. |
+| 1 | `/admin/accounts/user/`, open `qa.user@example.com`. | Under **Status**, after the email confirmation fields: **Terms version** `2026-11-30` and **Terms accepted at** (`-` for the seeded accounts, which were marked accepted without a date; a date and time for an account registered during the run, see ACC-49). Neither is an input. |
 | 2 | Change **Name**, save, reopen. | Saved; the two terms values are unchanged. Restore the name. |
 
 ### ADM-56 Blockers: the links
@@ -1201,8 +1202,39 @@ ADM-40, or ones made in the shell).
 | 5 | `/admin/w9/w9settings/`. | Straight to the form: Price per file (credits) 1, **Read W-9s with AI** ticked (its help text says reading also needs the AI configured, and what happens to W-9s waiting when it is off: see `w9.md` W9-24), Max pdf pages to ai 3, Max ai attempts 3, Max file size (bytes) 15728640, Allowed types `application/pdf,image/jpeg,image/png,image/webp,image/heic`, Trash days 30, Share days 14, each with a help text. Set Allowed types to `image/jpg` and **Save**: "Unsupported type(s): image/jpg. Use a comma-separated list of: application/pdf, image/heic, image/jpeg, image/png, image/webp."; clear it: the same list without the first sentence. Set Share days to `0`: "Ensure this value is greater than or equal to 1." Restore and save. |
 | 6 | Set **Trash days** to `1`, **Save**; trash a W-9 as `qa.user` (`w9.md` W9-11) and read its Trash page. | "Items are deleted forever 1 days after being trashed." Restore the setting (30). |
 | 7 | As a **staff** user without permissions (ADM-51's user), open `/admin/w9/w9settings/`. | 403 / not shown (singletons are superuser-only). |
-| 8 | `/admin/core/scheduledjob/` after the scheduler ran (ADM-49). | `w9.meter_storage` and `w9.purge_trash` (daily) and `w9.cleanup_uploads` (hourly) are listed, each with its plain-words description on its page. |
+| 8 | `/admin/core/scheduledjob/` after the scheduler ran (ADM-49). | `w9.meter_storage`, `w9.purge_trash`, `w9.purge_shares` and `w9.purge_share_ips` (daily), `w9.cleanup_uploads` (hourly) and `w9.retry_due` (every 5 minutes) are listed, each with its plain-words description on its page. |
 | 9 | Delete a throwaway user who has W-9s and a decision from `/admin/accounts/user/`. | The confirmation lists their W-9 Tracker account, W-9s, decisions and vendors; the delete succeeds, and the user's files under `w9/users/<id>/` leave the bucket shortly after (a background task). |
+
+### ADM-72 W-9 shares and accounting contacts
+
+**Purpose:** staff can see who W-9s were sent to and what was downloaded (with the visitor's IP), but never a full share code, a file key or a taxpayer ID, and cannot change anything (issue #360, phase 4).
+**Preconditions:** Session A (`qa.admin`); `w9.md` W9-27 and W9-35 done as `qa.user@example.com` (a share with two recipients and downloads); a contact.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | `/admin/`, **W-9 Tracker** group. | Also **Accounting contacts** and **W-9 shares** (View only, no Add). |
+| 2 | `/admin/w9/w9share/`. | A list with **Code** (the first 6 characters and `...`: `abc123...`, never the whole), **User**, **Created at**, **Expires at**, **Revoked at**, **Recipients**, **Zip status**; filters Revoked at, Zip status, Created at; search by the owner's email or the share's id (a pasted code finds nothing). |
+| 3 | Open one. | Read-only: **Recipients** (address, last sent), **W-9s** (a link each, no taxpayer ID, no file key) and **Downloads** (time, address, label, **zip**, **IP address**). No code, no zip key anywhere on the page (a `w9/users/...` or the 22-character code would be a **FAIL**). Add and delete are 403. |
+| 4 | Try lookups by query string: `/admin/w9/w9share/?code__startswith=a`, `?code=x`, `?recipients__share__code__startswith=a`, `/admin/w9/w9form/?shares__code__startswith=a`. | Each answers 400 (Django's "disallowed lookup"); a harmless one such as `?revoked_at__isnull=True` still lists. |
+| 5 | `/admin/w9/w9contact/`. | The contacts (name, email, user, position), searchable by name, email or the owner's email; read-only. |
+| 6 | Revoke the share as its owner and reload its admin page. | **Revoked at** is set. After 90 days past its expiry it is deleted by `w9.purge_shares` (shell step: set `expires_at` 91 days back and run `from apps.w9.jobs import purge_shares; purge_shares()`: the share, its people and its downloads are gone; the W-9s are untouched). |
+| 7 | Shell: set a download's `created_at` 91 days back and run `from apps.w9.jobs import purge_share_ips; purge_share_ips()`. | The download's IP is empty; the row stays. |
+| 8 | Delete a throwaway user who sent shares. | The confirmation lists their contacts and shares (and their W-9s...); the delete succeeds. |
+
+### ADM-73 Revoke W-9 shares from the admin
+
+**Purpose:** staff with the new permission can kill a W-9 share (a link that leaked, abuse), and nobody without it can; the action is final, deletes the zip and leaves a History line (issue #360, phase 4 review).
+**Preconditions:** Session A (`qa.admin`, a superuser); `w9.md` W9-27 and W9-36 done (a share with a built zip) as `qa.user@example.com`; a second share of `qa.user`; a staff user `qa.staff` with only **Can view W-9 share** (Session B).
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Session A: `/admin/w9/w9share/`. Tick the share with the zip and press the actions menu. | The actions list has **Revoke selected shares**. |
+| 2 | Choose it for the one share and **Go**. | The message "Revoked 1 share(s)." and **Revoked at** is set in the list. The zip is deleted (the share's admin page shows **Zip status** Not built). The public link and every download of it now answer the neutral "This link isn't available" page; the owner's page shows a red **Revoked** pill. **No email and no notice** to the owner. |
+| 3 | Open that share's page, **History**. | One entry by `qa.admin`: "Revoked the share from the admin." |
+| 4 | Select the same share again together with a live one and run the action. | "Revoked 1 share(s). 1 had already been revoked." The already revoked one gets **no** new History line. |
+| 5 | Session B (`qa.staff`, view only): `/admin/w9/w9share/`. | The list opens; the actions menu has **no** "Revoke selected shares". Posting the action by hand (the browser's dev tools: the changelist form with `action=revoke_action`) changes nothing: the share stays active. |
+| 6 | As `qa.admin` open **Users** > `qa.staff` and tick **Can revoke W-9 shares from the admin** (`w9 | W-9 share`) and **Can view W-9 share**; Session B reloads the list. | The action appears for `qa.staff` and works (step 2), also logging `qa.staff` in History. |
+| 7 | Run it on a share whose owner was deactivated. | It works the same (revoking is never refused). |
 
 ## Out of scope
 

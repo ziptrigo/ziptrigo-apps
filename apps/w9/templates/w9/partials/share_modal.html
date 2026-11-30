@@ -1,0 +1,68 @@
+{% comment %} The "Send to accounting" dialog (issue #360, phase 4), fetched into #w9-share-modal by the dashboard's bulk bar and a W-9's page.
+   The overlay is the `fragmentModal` component (`core/js/fragment_modal.js`: Escape, a click on the backdrop and Close close it). Needs `forms` (the
+   W-9s that can be sent: ready ones), `skipped` (how many asked for were left out), `contacts`, `blocked_reason` (why there is no form: an
+   unconfirmed email, storage paused or not set up), `share_days`, `message_max`, `max_recipients`, `settings_url`, `create_url`. A refusal is a 422
+   into #w9-share-msg; success redirects to the share's page. {% endcomment %}
+<div x-data="fragmentModal" @keydown.escape.window="close()" @click.self="close()"
+     class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 dark:bg-black/70">
+    <div role="dialog" aria-modal="true" aria-labelledby="w9-share-title"
+         class="max-h-[90vh] w-full max-w-lg mx-4 overflow-y-auto rounded-2xl bg-white dark:bg-gray-800 shadow-2xl p-6">
+        <div class="mb-3 flex items-start justify-between gap-3">
+            <h2 id="w9-share-title" class="min-w-0 text-lg font-semibold text-gray-900 dark:text-gray-100">Send {{ forms|length }} W-9{{ forms|length|pluralize }} to accounting</h2>
+            <button type="button" @click="close()"
+                    class="btn inline-flex items-center px-3 py-1 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors">Close</button>
+        </div>
+
+        {% if blocked_reason %}
+        <p class="rounded-xl bg-amber-50 dark:bg-amber-400/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-200" role="status" data-share-blocked>{{ blocked_reason }}
+            {% if 'Confirm your email' in blocked_reason %}<a href="{% url 'accounts:resend-confirmation' %}" class="underline">Resend the confirmation email</a>.{% endif %}</p>
+        {% elif not forms %}
+        <p class="text-sm text-gray-700 dark:text-gray-300" data-share-empty>Only W-9s that are filled in can be sent. Choose W-9s from the To send list.</p>
+        {% else %}
+        <form method="post" action="{{ create_url }}" hx-post="{{ create_url }}" hx-target="#w9-share-msg" hx-swap="innerHTML" hx-disabled-elt="find button[type='submit']">
+            {% csrf_token %}
+            {% for form in forms %}<input type="hidden" name="ids" value="{{ form.pk }}">{% endfor %}
+            <div id="w9-share-msg" class="mb-3 text-sm" aria-live="polite"></div>
+            {% if skipped %}<p class="mb-2 text-xs text-gray-500 dark:text-gray-400">{{ skipped }} W-9{{ skipped|pluralize }} left out: only W-9s that are filled in can be sent.</p>{% endif %}
+            <ul class="mt-1 mb-4 max-h-40 overflow-y-auto list-disc pl-5 text-sm text-gray-700 dark:text-gray-300" data-share-forms>
+                {% for form in forms %}<li>{{ form.legal_name }}{% if form.vendor %} <span class="text-gray-500">({{ form.vendor.name }})</span>{% endif %}{% if form.tin_text %} <span class="text-gray-500">{{ form.tin_text }}</span>{% endif %}</li>{% endfor %}
+            </ul>
+
+            <fieldset class="mb-3">
+                <legend class="text-sm font-medium text-gray-700 dark:text-gray-300">To</legend>
+                {% if contacts %}
+                <div class="mt-1 space-y-1" data-share-contacts>
+                    {% for contact in contacts %}
+                    <label class="flex items-center gap-2 text-sm">
+                        <input type="checkbox" name="contacts" value="{{ contact.pk }}" checked class="h-4 w-4 rounded border-gray-300 accent-sage-500">
+                        <span>{{ contact.name }} <span class="text-gray-500 dark:text-gray-400">{{ contact.email }}</span></span>
+                    </label>
+                    {% endfor %}
+                </div>
+                {% else %}
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">No accounting contacts yet: type an address below, or <a href="{{ settings_url }}" class="underline">add contacts</a> in Settings.</p>
+                {% endif %}
+            </fieldset>
+            <div class="mb-3">
+                <label for="w9-share-emails" class="block text-sm font-medium text-gray-700 dark:text-gray-300">{% if contacts %}Other addresses{% else %}Email addresses{% endif %}</label>
+                <textarea id="w9-share-emails" name="emails" rows="2" maxlength="5000" autocomplete="off" aria-describedby="w9-share-emails-hint"
+                          class="mt-1 w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm"></textarea>
+                <p id="w9-share-emails-hint" class="mt-1 text-xs text-gray-500 dark:text-gray-400">One per line, or separated by commas. At most {{ max_recipients }} people.{% if contacts %} Your contacts are in <a href="{{ settings_url }}" class="underline">Settings</a>.{% endif %}</p>
+            </div>
+            <div class="mb-3">
+                <label for="w9-share-message" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Message (optional)</label>
+                <textarea id="w9-share-message" name="message" rows="3" maxlength="{{ message_max }}" autocomplete="off"
+                          class="mt-1 w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm"></textarea>
+            </div>
+            <div class="mb-5 rounded-lg bg-sky-50 dark:bg-sky-400/10 px-3 py-2 text-sm text-sky-800 dark:text-sky-200">
+                <i class="fas fa-lock mr-1" aria-hidden="true"></i>The email has a link to the files, not the files themselves: W-9s carry tax IDs. Each person gets a code by email before they can open it. The link works for {{ share_days }} day{{ share_days|pluralize }} and can be revoked.
+            </div>
+            <div class="flex justify-end gap-2">
+                <button type="button" @click="close()" class="btn rounded-lg px-4 py-2 text-sm border border-gray-300 dark:border-gray-600">Cancel</button>
+                <button type="submit" class="btn inline-flex items-center rounded-lg bg-brand-primary px-4 py-2 text-sm font-medium text-gray-900 hover:bg-sage-400 disabled:opacity-50">
+                    <i class="fas fa-paper-plane mr-2" aria-hidden="true"></i>Send</button>
+            </div>
+        </form>
+        {% endif %}
+    </div>
+</div>

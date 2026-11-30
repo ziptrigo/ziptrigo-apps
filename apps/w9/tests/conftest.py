@@ -149,3 +149,29 @@ def make_receipt(funded_user):
         )
 
     return _make
+
+
+@pytest.fixture
+def make_ready(funded_user, make_w9):
+    """Create a *ready* W-9 of `funded_user` (a vendor and a legal name, an EIN ending in 4417),
+    the kind that can be sent to accounting. `make_ready('Northwind Studio LLC', vendor='Northwind')`;
+    every other field can be overridden."""
+    from datetime import date
+
+    from apps.receipts.tests.factories import create_vendor
+
+    def _make(legal_name: str = 'Northwind Studio LLC', *, vendor: str | None = None, **fields):
+        from apps.vendors.models import Vendor
+
+        name = vendor or legal_name.removesuffix(' LLC')
+        found = Vendor.objects.filter(user=funded_user, name=name).first()
+        fields.setdefault('vendor', found or create_vendor(funded_user, name, vetted=True))
+        fields.setdefault('status', W9Status.READY)
+        fields.setdefault('tax_classification', 'llc')
+        fields.setdefault('llc_tax_class', 's')
+        fields.setdefault('tin_type', 'ein')
+        fields.setdefault('tin_last4', '4417')
+        fields.setdefault('signed_on', date(2026, 3, 4))
+        return make_w9(legal_name=legal_name, **fields)
+
+    return _make

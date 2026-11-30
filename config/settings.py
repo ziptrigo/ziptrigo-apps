@@ -119,7 +119,8 @@ MIDDLEWARE = [
 ]
 # Paths `TimezoneMiddleware` leaves alone: it would otherwise resolve `request.user` (a session and
 # a user query) on the hot public ones. The short links, the download page and the shared note
-# pages (`/n/<code>`, issue #260) and shared QR codes (`/q/<code>`, issue #5) serve visitors, not accounts, static files render nothing, and
+# pages (`/n/<code>`, issue #260), shared QR codes (`/q/<code>`, issue #5) and the W-9s sent to
+# accounting (`/w9s/<code>`, issue #360) serve visitors, not accounts, static files render nothing, and
 # the API authenticates with JWTs, not sessions, so none of them has a saved zone to activate;
 # they render in `TIME_ZONE` (UTC).
 # The service worker, the manifest and the push answer endpoint (issue #239) are fetched by the
@@ -131,6 +132,7 @@ TIMEZONE_MIDDLEWARE_SKIP_PREFIXES = (
     '/n/',
     '/w/',
     '/q/',
+    '/w9s/',
     '/static/',
     '/api/',
     '/sw.js',
@@ -625,6 +627,55 @@ RATELIMIT_RULES: dict[str, tuple[int, int]] = {
     # and an AI call; charged after the checks that need no write (frozen, balance, state), so a
     # refused request spends none of it. Receipts' `RECEIPTS_REPROCESS_USER`.
     'W9_REPROCESS_USER': (30, 60 * 60),
+    # Changing the accounting contacts (add, edit, delete, reorder), `/w9/settings/`: per user,
+    # session bound, charged after the form validated so a refused one spends nothing.
+    'W9_EDIT_USER': (240, 60),
+    # Sending W-9s to accounting, `POST /w9/shares/new/` and a resend: per user, **one hit per
+    # email queued** (like `QR_SHARE_EMAIL_USER`). 30 an hour is the most such emails an account
+    # sends, not requests. Charged only once every other refusal has been made, and peeked first,
+    # so a request that does not fit emails nobody and spends nothing.
+    'W9_SEND_USER': (30, 60 * 60),
+    # -- w9: the public page of a share (`/w9s/<code>`, issue #360 phase 4) --
+    # Opening the page, per IP, charged *before* the code is looked up so made-up codes spend it
+    # too. Over it a plain 429 page. A recipient opening a link stays far below it.
+    'W9_SHARE_VIEW_IP': (120, 60),
+    # Asking for the emailed code, `POST /w9s/<code>/code`: per IP, charged on every request
+    # (before the code is looked up, whoever the address is), so nothing reveals whether the
+    # address is a recipient. 30 an hour, not fewer: one accounting office sits behind a NAT and
+    # several people there open several shares in an hour. The per-address daily cap of codes
+    # (`EMAIL_VERIFICATION_START_EMAIL`, 20 a day) is per share (the code purpose is
+    # `w9.share:<share id>`, so one leaked link can't use up an accountant's budget for other
+    # owners' shares) and, with the resend cooldown, bounds the emails one address is sent.
+    'W9_SHARE_CODE_IP': (30, 60 * 60),
+    # Checking the typed code, `POST /w9s/<code>/verify`: per IP, on every attempt, plus the
+    # verification row's own attempt limit (`CoreSettings.email_verification_max_attempts`, 5 a
+    # code) and the two failures-only caps below. A stranger can burn a recipient's pending code
+    # with wrong guesses; the recipient asks for a new one (bounded by the cooldown and the daily
+    # cap) and nothing else is locked.
+    'W9_SHARE_VERIFY_IP': (20, 10 * 60),
+    # The ceilings on *failed* codes of one share, across every IP (peeked before checking, hit
+    # only on a failure: the shape of `LOGIN_OTP_VERIFY_EMAIL_DAY`, so a right code never spends
+    # what a wrong guess from elsewhere is limited by). Without them the binding limits are the
+    # per-IP one (a few IPs get around it) and the row's 5 tries: 20 codes a day x 5 tries = 100
+    # guesses a day against one address, ~1,400 over a 14-day share, ~0.14% of a 6-digit space,
+    # for every recipient the guesser can name. W-9s carry taxpayer IDs, so:
+    #   `_SHARE_EMAIL_DAY` (per share and lower-cased typed address, 20 failures a day): 20 / 10^6
+    #     = 0.002% a day against one address, ~0.03% over 14 days; honest typos (a handful) never
+    #     get near it.
+    #   `_SHARE_DAY` (per share, any address, 100 failures a day): 100 / 10^6 = 0.01% a day however
+    #     many addresses are tried, ~0.14% over 14 days, the most any number of guessers get at
+    #     one share.
+    # Over either the page gives the same neutral refusal as a wrong code (no hint which, and the
+    # code is not even checked). **Trade-off, accepted:** whoever holds the link (an email
+    # forwarded once) can use up a share's budget with wrong guesses, and the recipients then wait
+    # for the day's window to pass; the owner can also send the W-9s again, which makes a new
+    # share with a budget of its own.
+    'W9_SHARE_VERIFY_SHARE_EMAIL_DAY': (20, 24 * 60 * 60),
+    'W9_SHARE_VERIFY_SHARE_DAY': (100, 24 * 60 * 60),
+    # A file's download, `GET /w9s/<code>/files/<id>` and the zip's: per IP, before the lookup.
+    'W9_SHARE_DOWNLOAD_IP': (60, 60),
+    # Starting the "download all" zip and polling its status, per IP (a poll every 2 s).
+    'W9_SHARE_ZIP_IP': (120, 60),
     # -- file_transfer: anonymous sending (issue #55 phase 2) --
     'FT_ANON_UPLOAD_IP': (90, 60),
     'FT_ANON_CONFIRM_START_IP': (10, 60 * 60),

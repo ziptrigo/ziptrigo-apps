@@ -64,6 +64,8 @@ Subjects are quoted from the code; `<...>` is filled in at send time.
 | 30 | `Your to-do export is ready` | A To-do "Download files" export finishes (issue #326) | The owner, if confirmed | MAIL-30 |
 | 31 | `A QR code was shared with you` | **Send by email** or **Resend** on a QR code's share link (issue #5) | Each address typed, from a confirmed owner | MAIL-31 |
 | 32 | `Your W-9 Tracker storage is paused` | W-9 Tracker storage can't be paid (shell step; issue #360) | The owner, if confirmed | MAIL-32 |
+| 33 | `W-9 forms were shared with you` | **Send to accounting** or **Resend** on a W-9 share (issue #360 phase 4) | Each address, from a confirmed owner | MAIL-33 |
+| 34 | `Your code to open the W-9 forms` | A recipient asks for a code on the public page of a share | Only an address the share was sent to | MAIL-34 |
 
 Out of scope (see the end of the file): the Google / Microsoft wording of email 2, delivery
 failures, and rate-limited sends.
@@ -634,10 +636,37 @@ two paid notes; the admin spends the balance down to exactly 7; shell access.
 | 7 | Admin window: add 1 credit to `MAIL_USER` (`/admin/billing/credittransaction/adjust/`). Main window: reload `/w9/`; check the mailbox after a minute. | The banner and the bell notice are gone; no email about resuming. |
 | 8 | Un-confirm `MAIL_USER` (shell, as MAIL-28 step 8), run step 1 again. | The account freezes (banner, bell notice) but **no email** is sent. Re-confirm and unfreeze afterwards. |
 
+### MAIL-33 W-9 Tracker: "W-9 forms were shared with you"
+
+**Purpose:** sending W-9s to accounting emails each person a link, never the files or a taxpayer ID, from a confirmed owner only; a resend repeats it (issue #360, phase 4).
+**Preconditions:** `w9.md` W9-27 (a share to `ACCT_A` with a message); Main window; `ACCT_A` is `books@example.com`.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | `/__e2e__/mail/?to=books@example.com`. | One email, subject exactly `W-9 forms were shared with you` (nothing the owner typed, no W-9 name in it). |
+| 2 | Text body. | "<owner's account name> shared 2 W-9 forms with you." (`Someone` for an owner with no name; never their email address), the message as typed, "The forms:" and one line per W-9 `Vendor (Legal name)`, `Open them here: <BASE>/w9s/<22 characters>`, "For security, the files are not in this email. When you open the link we will email a code to this address, and you enter it to see and download the forms." and "The link works until <date, time> UTC." **No `EIN`, no digits of a taxpayer ID, no attachment.** |
+| 3 | HTML source. | The same content; a message containing `<b>hi</b>` appears as `&lt;b&gt;hi&lt;/b&gt;`; the link in an `<a>`; no raw `<script>`; no image. |
+| 4 | Resend to the same address after the cooldown (`w9.md` W9-31). | A second email with the same subject, body and message. Within the cooldown: no email. |
+| 5 | Un-confirm the owner (shell, as MAIL-28 step 8) and press **Resend** (after the cooldown). | Refused ("Confirm your email address to email this link again." on the page, no email). Re-confirm. |
+| 6 | Revoke the share and resend, or let a queued email run after a revoke. | No email. |
+
+### MAIL-34 W-9 Tracker: "Your code to open the W-9 forms"
+
+**Purpose:** the code goes only to an address the share was sent to, says nothing else and never links to the files (issue #360, phase 4).
+**Preconditions:** MAIL-33; a signed-out window on the share's link.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Ask for a code with `books@example.com` (any case). | `/__e2e__/mail/?to=books@example.com`: one new email, subject exactly `Your code to open the W-9 forms`. |
+| 2 | Text body. | "<owner> shared W-9 forms with you. Your code to open them is:" then the code alone on a line, "Enter it on the page you opened. It works for 30 minutes and only once." and the line that says to ignore it if you did not ask. **No link, no W-9 name, no taxpayer ID.** |
+| 3 | HTML source. | The code large and monospace, the same sentences, autoescaped (an owner named `<i>x</i>` shows escaped); no link. |
+| 4 | Ask with an address that is not a recipient; ask again for the recipient within a minute. | No email in either case (and the page looks the same: `w9.md` W9-33). |
+| 5 | MAIL-23's sweep. | Both emails follow the rules (fixed subject, absolute `BASE_URL`, no unescaped user text). |
+
 ### MAIL-23 Every email of the run follows the rules
 
 **Purpose:** a final sweep over everything this file made the site send.
-**Preconditions:** MAIL-01 to MAIL-32 have run.
+**Preconditions:** MAIL-01 to MAIL-34 have run.
 
 | # | Action | Expected result |
 |---|---|---|
