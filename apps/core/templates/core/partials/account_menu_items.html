@@ -1,0 +1,8 @@
+{% comment %} The apps' extra items of the account menu (`{% account_menu_items %}`, `apps.core.account_menu`): `items` is a
+   list of dicts with `label`, `icon`, `url` and `current`. Same look as the Settings item above them. {% endcomment %}
+{% for item in items %}
+<a href="{{ item.url }}" {% if item.current %}aria-current="page"{% endif %}
+   class="block rounded-lg px-3 py-2 text-sm hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors {% if item.current %}bg-sage-50 dark:bg-gray-700{% endif %}">
+    <i class="{{ item.icon }} mr-2 w-4 text-center" aria-hidden="true"></i>{{ item.label }}
+</a>
+{% endfor %}

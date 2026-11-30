@@ -1,0 +1,23 @@
+{% load datetime_format %}
+{% comment %} Receipts' card on a vendor's page (`VendorSection`): receipts per year with the totals by currency. {% endcomment %}
+{% if years %}
+<table class="w-full text-sm">
+    <thead class="text-xs text-gray-500 dark:text-gray-400">
+        <tr><th scope="col" class="pb-1 text-left font-medium">Year</th><th scope="col" class="pb-1 text-right font-medium">Receipts</th><th scope="col" class="pb-1 text-right font-medium">Total</th></tr>
+    </thead>
+    <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+        {% for row in years %}
+        <tr>
+            <td class="py-1.5">{% if row.year %}{{ row.year }}{% else %}No date{% endif %}</td>
+            <td class="py-1.5 text-right tabular-nums">{{ row.count }}</td>
+            <td class="py-1.5 text-right tabular-nums">{% if row.total %}{{ row.total }} <span class="text-xs text-gray-500 dark:text-gray-400">{% if row.currency %}{{ row.currency }}{% else %}no currency{% endif %}</span>{% else %}&mdash;{% endif %}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<p class="text-sm text-gray-600 dark:text-gray-400">No processed receipts from this vendor yet.</p>
+{% endif %}
+<p class="mt-3 text-xs text-gray-500 dark:text-gray-400">
+    {% if last %}Last receipt {{ last|fdate }}. {% endif %}Processed receipts only, in the same way as the reports; currencies are never added together.{% if trashed_count %} {{ trashed_count }} more in the Trash.{% endif %}
+</p>

@@ -2,6 +2,14 @@
 
 import pytest
 
+from apps.receipts.tests.conftest import (  # noqa: F401 -- fixtures for the page tests
+    fake_ai,
+    fake_storage,
+    funded_user,
+    make_receipt,
+    other_user,
+    web,
+)
 from apps.vendors import registry
 
 

@@ -1,5 +1,5 @@
 /*
- * The Vendors page (`receipts/vendors.html`): which rows are ticked, for the bulk bar. The checkboxes
+ * The Vendors page (`vendors/list.html`): which rows are ticked, for the bulk bar. The checkboxes
  * belong to a hidden form (`#vendor-bulk`, through their `form` attribute) that the bar's buttons
  * include in their requests, so the filter form around the list never sends them.
  *

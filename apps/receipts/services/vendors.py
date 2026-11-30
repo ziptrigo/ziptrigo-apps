@@ -63,6 +63,7 @@ from apps.vendors.services import suggest_vendors as _suggest_vendors
 
 from ..models import MAX_VENDOR_NAME_LENGTH, Receipt, Vendor, VendorAliasSource
 from .duplicates import refresh_duplicate
+from .vendor_pages import vendor_column, vendor_section
 
 __all__ = [
     'LEGAL_FORMS',
@@ -198,7 +199,9 @@ def clear_vendor(receipt: Receipt) -> None:
 
 
 def count_by_vendor(user_id: UUID, vendor_ids: Sequence[int]) -> dict[int, int]:
-    """How many receipts, live or in the Trash, use each vendor (`VendorUse.count`)."""
+    """How many receipts reference each vendor (`VendorUse.count`, a guard): live, in the Trash and
+    unfinished uploads alike, since every one of them blocks deleting the vendor. The numbers the
+    user sees (`annotate_receipt_count`, the column, the card) leave unfinished uploads out."""
     rows = (
         Receipt.objects.filter(user_id=user_id, vendor_ref_id__in=vendor_ids)
         .order_by()
@@ -209,15 +212,16 @@ def count_by_vendor(user_id: UUID, vendor_ids: Sequence[int]) -> dict[int, int]:
 
 
 def exists_for_vendor(user_id: UUID, vendor_id: int) -> bool:
-    """Whether any receipt, live or in the Trash, uses the vendor (`VendorUse.exists`)."""
+    """Whether any receipt references the vendor, live, trashed or an unfinished upload
+    (`VendorUse.exists`, a guard like `count_by_vendor`)."""
     return Receipt.objects.filter(user_id=user_id, vendor_ref_id=vendor_id).exists()
 
 
 def annotate_receipt_count(queryset: QuerySet) -> QuerySet:
-    """Add `receipts_count`, the receipts (live and trashed) under each vendor, as one subquery
-    (`VendorUse.annotate`)."""
+    """Add `receipts_count`, the receipts the user can see (finished uploads, live and trashed)
+    under each vendor, as one subquery (`VendorUse.annotate`, the display number)."""
     per_vendor = (
-        Receipt.objects.filter(vendor_ref=OuterRef('pk'))
+        Receipt.objects.filter(vendor_ref=OuterRef('pk'), uploaded=True)
         .order_by()
         .values('vendor_ref')
         .annotate(total=Count('pk'))
@@ -277,6 +281,8 @@ VENDOR_USE = registry.VendorUse(
     reassign=reassign_receipts,
     renamed=rewrite_vendor_text,
     merged=recheck_duplicates,
+    column=vendor_column,
+    section=vendor_section,
 )
 
 
@@ -367,12 +373,14 @@ def link_unlinked_receipts(user_id: UUID | None = None, *, batch_size: int = LIN
 
 def _with_receipt_stats(queryset: QuerySet) -> QuerySet:
     """Annotate vendors with how many live receipts they have (`receipt_count`), how many are in
-    the Trash (`trashed_count`) and the latest `receipt_date` (`last_receipt_date`)."""
+    the Trash (`trashed_count`) and the latest `receipt_date` (`last_receipt_date`); unfinished
+    uploads are not counted, like everywhere the user sees a number."""
+    finished = Q(receipts__uploaded=True)
     return queryset.annotate(
-        receipt_count=Count('receipts', filter=Q(receipts__deleted_at__isnull=True)),
-        trashed_count=Count('receipts', filter=Q(receipts__deleted_at__isnull=False)),
+        receipt_count=Count('receipts', filter=finished & Q(receipts__deleted_at__isnull=True)),
+        trashed_count=Count('receipts', filter=finished & Q(receipts__deleted_at__isnull=False)),
         last_receipt_date=Max(
-            'receipts__receipt_date', filter=Q(receipts__deleted_at__isnull=True)
+            'receipts__receipt_date', filter=finished & Q(receipts__deleted_at__isnull=True)
         ),
     )
 

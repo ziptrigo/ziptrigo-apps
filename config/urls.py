@@ -27,6 +27,8 @@ urlpatterns = [
     path('qr/', include('apps.qr_code.urls')),
     path('transfer/', include('apps.file_transfer.urls')),
     path('receipts/', include('apps.receipts.urls')),
+    # The vendors the apps share (not a product): one page for Receipts and any app that uses them.
+    path('vendors/', include('apps.vendors.urls')),
     path('feedback/', include('apps.feedback.urls')),
     path('links/', include('apps.short_url.urls')),
     path('todo/', include('apps.todo.urls')),

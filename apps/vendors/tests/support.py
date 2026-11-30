@@ -90,3 +90,21 @@ class FakeApp:
     def merged(self, keep: Vendor, moved: list[Any]) -> None:
         self.calls.append(('merged', keep.pk, sorted(moved)))
         self._maybe_fail('merged')
+
+
+def fake_product(monkeypatch, label: str = 'fake', name: str = 'Forms', icon: str = 'fas fa-file'):
+    """Register a product called `label` (so the app's column and section have a name, an icon and
+    a place in the user's app order) for the duration of the test."""
+    from apps.core import products
+
+    monkeypatch.setitem(
+        products._registry,
+        label,
+        products.ProductApp(
+            label=label,
+            name=name,
+            description='A fake product.',
+            url_name='vendors:list',
+            icon=icon,
+        ),
+    )

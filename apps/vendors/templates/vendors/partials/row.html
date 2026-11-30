@@ -1,31 +1,30 @@
 {% load datetime_format %}
-{% load receipts_ui %}
+{% load vendors_ui %}
 {% comment %} One row of the Vendors page: a checkbox for the bulk bar (owned by #vendor-bulk through `form`), the
-   name with its chip and the other names it is read as, how many receipts (linking to the dashboard
-   filtered to the vendor), the latest receipt date and the row menu. {% endcomment %}
+   name (linking to the vendor's page) with its chip and the other names it is read as, one cell per app (what
+   each app's `column` hook gave: `vendor.cells`), and the row menu. {% endcomment %}
 <li id="vendor-{{ vendor.pk }}"
-    class="relative grid grid-cols-[1.5rem_minmax(0,1fr)_2.5rem] md:grid-cols-[1.5rem_minmax(0,1fr)_7rem_7rem_2.5rem] gap-x-4 gap-y-1 px-4 py-3 items-center has-[:checked]:bg-sage-50/60 dark:has-[:checked]:bg-gray-800/60">
+    class="relative grid grid-cols-[1.5rem_minmax(0,1fr)_2.5rem] md:grid-cols-[{{ grid_columns }}] gap-x-4 gap-y-1 px-4 py-3 items-center has-[:checked]:bg-sage-50/60 dark:has-[:checked]:bg-gray-800/60">
     <input type="checkbox" name="ids" value="{{ vendor.pk }}" form="vendor-bulk" aria-label="Select {{ vendor.name }}"
            class="h-4 w-4 rounded border-gray-300 accent-sage-500">
     <div class="min-w-0">
         <p class="flex flex-wrap items-center gap-2">
-            <a href="{% url 'receipts:dashboard' %}?vendor={{ vendor.pk }}"
+            <a href="{% url 'vendors:detail' vendor.pk %}{% if parsed.from_label %}?from={{ parsed.from_label }}{% endif %}"
                class="truncate text-sm font-medium text-sage-600 dark:text-sage-300 hover:underline rounded-md">{{ vendor.name }}</a>
             {% vendor_chip vendor.vetted True %}
         </p>
         {% if vendor.also_shown %}
         <p class="truncate text-xs text-gray-500 dark:text-gray-400">Also read as {% for name in vendor.also_shown %}&ldquo;{{ name }}&rdquo;{% if not forloop.last %}, {% endif %}{% endfor %}{% if vendor.also_more %} and {{ vendor.also_more }} more{% endif %}</p>
         {% endif %}
-        <p class="text-xs text-gray-500 dark:text-gray-400 md:hidden">
-            {{ vendor.receipt_count }} receipt{{ vendor.receipt_count|pluralize }}{% if vendor.last_receipt_date %} &middot; last {{ vendor.last_receipt_date|fdate }}{% endif %}
-        </p>
     </div>
-    <a href="{% url 'receipts:dashboard' %}?vendor={{ vendor.pk }}"
-       class="hidden md:block text-right text-sm tabular-nums text-sage-600 dark:text-sage-300 underline underline-offset-2 rounded-md"
-       aria-label="{{ vendor.receipt_count }} receipt{{ vendor.receipt_count|pluralize }} from {{ vendor.name }}">{{ vendor.receipt_count }}{% if vendor.trashed_count %}<span class="block text-xs font-normal no-underline text-gray-500 dark:text-gray-400">+{{ vendor.trashed_count }} in Trash</span>{% endif %}</a>
-    <span class="hidden md:block text-sm tabular-nums text-gray-700 dark:text-gray-300">{% if vendor.last_receipt_date %}{{ vendor.last_receipt_date|fdate }}{% else %}&mdash;{% endif %}</span>
+    {% for entry in vendor.cells %}
+    <div class="col-start-2 md:col-start-auto min-w-0 text-xs md:text-sm text-gray-700 dark:text-gray-300 {% if entry.column.numeric %}md:text-right{% endif %}"
+         data-app-cell="{{ entry.column.label }}">
+        {% if entry.html %}{{ entry.html }}{% else %}<span class="text-gray-500 dark:text-gray-400">Not available right now.</span>{% endif %}
+    </div>
+    {% endfor %}
 
-    <div class="relative justify-self-end" x-data="{ menu: false }" @keydown.escape.window="menu = false" @click.outside="menu = false">
+    <div class="relative justify-self-end col-start-3 md:col-start-auto row-start-1 md:row-start-auto" x-data="{ menu: false }" @keydown.escape.window="menu = false" @click.outside="menu = false">
         <button type="button" @click="menu = !menu" aria-haspopup="menu" :aria-expanded="menu ? 'true' : 'false'"
                 aria-label="Actions for {{ vendor.name }}"
                 class="btn p-2 rounded-full hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors">
@@ -33,31 +32,32 @@
         </button>
         <div x-show="menu" x-transition:enter="transition ease-out duration-200" x-transition:enter-start="opacity-0 scale-95 -translate-y-1" x-transition:enter-end="opacity-100 scale-100 translate-y-0" x-transition:leave="transition ease-in duration-150" x-transition:leave-start="opacity-100 scale-100" x-transition:leave-end="opacity-0 scale-95" style="display: none" role="menu"
              class="absolute right-0 top-full z-50 mt-1 w-52 origin-top-right rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 py-1 text-sm shadow-lg">
-            <a href="{% url 'receipts:dashboard' %}?vendor={{ vendor.pk }}" role="menuitem"
-               class="block rounded-lg px-4 py-2 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"><i class="fas fa-list mr-2 w-4" aria-hidden="true"></i>View receipts</a>
+            <a href="{% url 'vendors:detail' vendor.pk %}{% if parsed.from_label %}?from={{ parsed.from_label }}{% endif %}" role="menuitem"
+               class="block rounded-lg px-4 py-2 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"><i class="fas fa-store mr-2 w-4" aria-hidden="true"></i>Open vendor</a>
             <button type="button" role="menuitem" @click="menu = false"
-                    hx-get="{% url 'receipts:vendor-rename' vendor.pk %}?next={{ self_url|urlencode:'' }}"
+                    hx-get="{% url 'vendors:rename' vendor.pk %}?next={{ self_url|urlencode:'' }}"
                     hx-target="#vendor-modal" hx-swap="innerHTML"
                     class="block w-full rounded-lg px-4 py-2 text-left text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"><i class="fas fa-pen mr-2 w-4" aria-hidden="true"></i>Rename&hellip;</button>
             <button type="button" role="menuitem" @click="menu = false"
-                    hx-post="{% url 'receipts:vendor-vet' %}"
+                    hx-post="{% url 'vendors:vet' %}"
                     hx-vals='{"ids": "{{ vendor.pk }}", "vetted": "{% if vendor.vetted %}0{% else %}1{% endif %}"}'
                     hx-target="#vendor-list" hx-swap="innerHTML"
                     class="block w-full rounded-lg px-4 py-2 text-left text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors">
                 {% if vendor.vetted %}<i class="fas fa-circle-xmark mr-2 w-4" aria-hidden="true"></i>Mark as not vetted{% else %}<i class="fas fa-circle-check mr-2 w-4" aria-hidden="true"></i>Mark as vetted{% endif %}
             </button>
             <button type="button" role="menuitem" @click="menu = false"
-                    hx-get="{% url 'receipts:vendor-merge' %}?from={{ vendor.pk }}&amp;next={{ self_url|urlencode:'' }}"
+                    hx-get="{% url 'vendors:merge' %}?source={{ vendor.pk }}&amp;next={{ self_url|urlencode:'' }}"
                     hx-target="#vendor-modal" hx-swap="innerHTML"
                     class="block w-full rounded-lg px-4 py-2 text-left text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"><i class="fas fa-code-merge mr-2 w-4" aria-hidden="true"></i>Merge into&hellip;</button>
-            {% if vendor.receipt_count or vendor.trashed_count %}
-            <span role="menuitem" aria-disabled="true" title="Only a vendor with no receipts can be deleted. Merge it into another vendor instead."
-                  class="block cursor-not-allowed rounded-md px-4 py-2 text-gray-400 dark:text-gray-500"><i class="fas fa-trash mr-2 w-4" aria-hidden="true"></i>Delete</span>
+            {% if vendor.in_use %}
+            <button type="button" role="menuitem" aria-disabled="true" aria-describedby="vendor-{{ vendor.pk }}-delete-reason"
+                    class="block w-full cursor-not-allowed rounded-lg px-4 py-2 text-left text-gray-400 dark:text-gray-500"><i class="fas fa-trash mr-2 w-4" aria-hidden="true"></i>Delete</button>
+            <p id="vendor-{{ vendor.pk }}-delete-reason" class="px-4 pb-2 text-xs text-gray-500 dark:text-gray-400">Only a vendor with no {{ in_use_nouns }} can be deleted. Merge it into another vendor instead.</p>
             {% else %}
             <button type="button" role="menuitem" @click="menu = false; show($el)"
-                    data-url="{% url 'receipts:vendor-delete' vendor.pk %}?next={{ self_url|urlencode:'' }}"
+                    data-url="{% url 'vendors:delete' vendor.pk %}?next={{ self_url|urlencode:'' }}"
                     data-title="Delete vendor"
-                    data-body="Are you sure you want to delete {{ vendor.name }}? No receipts are filed under it."
+                    data-body="Are you sure you want to delete {{ vendor.name }}? No {{ in_use_nouns }} are filed under it."
                     data-label="Delete"
                     class="block w-full rounded-lg px-4 py-2 text-left text-red-600 dark:text-red-400 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"><i class="fas fa-trash mr-2 w-4" aria-hidden="true"></i>Delete</button>
             {% endif %}

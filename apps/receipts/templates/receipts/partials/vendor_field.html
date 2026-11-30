@@ -15,7 +15,7 @@
         <label for="id_vendor" class="text-sm font-medium">Vendor <span class="text-amber-700 dark:text-amber-400" aria-hidden="true">*</span></label>
         {% if vendor and not trashed %}
         <button type="button" x-show="!changed"
-                hx-get="{% url 'receipts:vendor-rename' vendor.pk %}?next={{ detail_url|urlencode:'' }}"
+                hx-get="{% url 'vendors:rename' vendor.pk %}?next={{ detail_url|urlencode:'' }}"
                 hx-target="#vendor-modal" hx-swap="innerHTML" hx-disabled-elt="this"
                 class="inline-flex items-center gap-1 rounded-md text-xs text-sage-600 dark:text-sage-300 hover:underline">
             <i class="fas fa-pen" aria-hidden="true"></i>Rename vendor&hellip;
@@ -28,7 +28,7 @@
                :aria-expanded="open ? 'true' : 'false'" :aria-activedescendant="activeId"
                {% if 'vendor' in missing %}aria-describedby="vendor-hint"{% endif %}
                x-ref="input" x-model="name" @input="edited()" @keydown="onKeydown($event)"
-               hx-get="{% url 'receipts:vendor-suggest' %}" hx-trigger="input changed delay:200ms, focus"
+               hx-get="{% url 'vendors:suggest' %}" hx-trigger="input changed delay:200ms, focus"
                hx-target="#vendor-suggestions" hx-swap="innerHTML" hx-sync="this:replace"
                hx-disabled-elt="unset"
                class="w-full rounded-lg border {% if 'vendor' in missing %}border-amber-600 dark:border-amber-400{% else %}border-gray-300 dark:border-gray-600{% endif %} bg-white dark:bg-gray-800 {% if vendor %}pl-3 pr-32{% else %}px-3{% endif %} py-2">
@@ -64,8 +64,7 @@
     {% if vendor and not vendor.vetted and not trashed %}
     <div x-show="!changed" class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-3 py-2">
         <p class="min-w-0 flex-1 text-xs text-gray-600 dark:text-gray-300">{% if vendor_receipt_count > 1 %}{{ vendor_receipt_count }} receipts from this vendor so far.{% else %}First receipt from this vendor.{% endif %} Fix the name if you like, then mark it vetted so future receipts are matched to it first.</p>
-        <button type="button" hx-post="{% url 'receipts:vendor-vet' %}"
-                hx-vals='{"ids": "{{ vendor.pk }}", "receipt": "{{ receipt.pk }}"}'
+        <button type="button" hx-post="{% url 'receipts:vet-vendor' receipt.pk %}"
                 hx-target="#vendor-field" hx-swap="outerHTML" hx-disabled-elt="this"
                 class="btn inline-flex items-center px-3 py-1 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors disabled:opacity-50">
             <i class="fas fa-circle-check mr-2" aria-hidden="true"></i>Mark as vetted

@@ -1,0 +1,8 @@
+{% load datetime_format %}
+{% comment %} Receipts' cell on the Vendors page (`VendorColumn`): how many receipts the vendor has (linking to the
+   dashboard filtered to it), how many are in the Trash and the latest receipt date. Needs `cell` and `vendor`. {% endcomment %}
+<a href="{% url 'receipts:dashboard' %}?vendor={{ vendor.pk }}"
+   class="tabular-nums text-sage-600 dark:text-sage-300 underline underline-offset-2 rounded-md"
+   aria-label="{{ cell.count }} receipt{{ cell.count|pluralize }} from {{ vendor.name }}">{{ cell.count }}<span class="md:hidden"> receipt{{ cell.count|pluralize }}</span></a>
+{% if cell.trashed %}<span class="block text-xs text-gray-500 dark:text-gray-400">+{{ cell.trashed }} in Trash</span>{% endif %}
+<span class="block text-xs text-gray-500 dark:text-gray-400">{% if cell.last %}last {{ cell.last|fdate }}{% else %}&mdash;{% endif %}</span>
