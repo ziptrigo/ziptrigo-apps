@@ -26,6 +26,7 @@ CASCADE_WITH_USER_APP_LABELS = (
     'todo',
     'notes',
     'world_time',
+    'w9',
 )
 # The same, for single models (`'<app label>.<model name>'`) of an app that has other models which
 # must keep asking: `core` is a grab bag, so only its notifications and push subscriptions and

@@ -94,6 +94,7 @@ INSTALLED_APPS = [
     'apps.todo',
     'apps.notes',
     'apps.world_time',
+    'apps.w9',
     # Task queue: an ORM-backed store for `django.tasks` (Django 6's built-in task queue API).
     'django_tasks_db',
 ]
@@ -610,6 +611,16 @@ RATELIMIT_RULES: dict[str, tuple[int, int]] = {
     # up so made-up codes spend it too. Over it a plain 429 page. Someone opening an event stays
     # far below it; a script guessing codes (128 bits: it never will) does not.
     'WT_VIEW_IP': (120, 60),
+    # -- w9 (issue #360): W-9 Tracker --
+    # Starting an upload, `POST /w9/upload/start/`: per user. A W-9 is one small file per vendor,
+    # so an hour's 60 is far above real use (a batch of a few dozen) and well under a script's.
+    'W9_UPLOAD_USER': (60, 60 * 60),
+    # Completing one, `POST /w9/upload/<id>/complete/`: each call is an S3 HEAD even for an object
+    # that never arrived (a W-9 whose object didn't land stays `uploaded=False`), so it is not
+    # bounded by `start` and has its own, looser rule, charged first like Receipts'.
+    'W9_UPLOAD_COMPLETE_USER': (240, 60),
+    # Handing out a download or preview URL of a stored W-9 (they carry taxpayer ids): per user.
+    'W9_DOWNLOAD_USER': (60, 60),
     # -- file_transfer: anonymous sending (issue #55 phase 2) --
     'FT_ANON_UPLOAD_IP': (90, 60),
     'FT_ANON_CONFIRM_START_IP': (10, 60 * 60),
@@ -1029,6 +1040,18 @@ TODO_S3_REGION = os.getenv('TODO_S3_REGION', AWS_REGION)
 TODO_S3_ENDPOINT_URL = os.getenv('TODO_S3_ENDPOINT_URL') or None
 TODO_AWS_ACCESS_KEY_ID = os.getenv('TODO_AWS_ACCESS_KEY_ID', '')
 TODO_AWS_SECRET_ACCESS_KEY = os.getenv('TODO_AWS_SECRET_ACCESS_KEY', '')
+# W-9 Tracker (issue #360): S3 storage for the W-9 files, the same per-environment app bucket as the
+# other products (every key is under `w9/`), through an IAM user scoped to that prefix. **Optional,
+# unlike the other products'**: the infra side (the IAM scope for `w9/*`) doesn't exist yet, so the
+# site must deploy without these. While `W9_S3_BUCKET` or either key is empty W-9 uploads are off
+# (`apps.w9.services.storage.is_configured()`): the page says so and every upload endpoint refuses;
+# the rest of W-9 Tracker (the lists, decisions, the vendor pages) works. In dev point
+# `W9_S3_ENDPOINT_URL` at Floci. `apps.w9.checks` warns (`w9.W001`) about a partial configuration.
+W9_S3_BUCKET = os.getenv('W9_S3_BUCKET', '')
+W9_S3_REGION = os.getenv('W9_S3_REGION', AWS_REGION)
+W9_S3_ENDPOINT_URL = os.getenv('W9_S3_ENDPOINT_URL') or None
+W9_AWS_ACCESS_KEY_ID = os.getenv('W9_AWS_ACCESS_KEY_ID', '')
+W9_AWS_SECRET_ACCESS_KEY = os.getenv('W9_AWS_SECRET_ACCESS_KEY', '')
 # The address tasks can be emailed to (issue #186): each user's is `todo+<code>@<this domain>`, and
 # SES drops those messages under `todo/inbound/` in the bucket above (the SES rule: the `infra`
 # repo, issue #185). `todo@ziptrigo.com` in production, `todo-staging@ziptrigo.com` on staging. Not
@@ -1195,6 +1218,10 @@ JAZZMIN_SETTINGS = {
         'receipts.Receipt': 'fas fa-receipt',
         'receipts.ReceiptsAccount': 'fas fa-inbox',
         'receipts.ReceiptsSettings': 'fas fa-sliders-h',
+        'w9.W9Form': 'fas fa-file-signature',
+        'w9.W9Decision': 'fas fa-scale-balanced',
+        'w9.W9Account': 'fas fa-inbox',
+        'w9.W9Settings': 'fas fa-sliders-h',
         'notes.Note': 'fas fa-note-sticky',
         'world_time.Tab': 'fas fa-earth-americas',
         'world_time.Event': 'fas fa-calendar-day',

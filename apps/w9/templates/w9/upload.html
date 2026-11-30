@@ -1,0 +1,79 @@
+{% extends 'w9/layout.html' %}
+{% load billing_ui %}
+{% load static w9_ui %}
+
+{% block title %}Upload a W-9 - ZipTrigo{% endblock %}
+{% block page_width %}max-w-3xl{% endblock %}
+
+{% block w9_content %}
+<div class="mb-6 flex flex-wrap items-baseline justify-between gap-2">
+    <div>
+        <a href="{{ list_url }}" class="text-sm text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-arrow-left mr-1" aria-hidden="true"></i>W-9 Tracker</a>
+        <h1 class="mt-2 text-3xl font-semibold tracking-tight text-gray-900 dark:text-gray-100">Upload a W-9</h1>
+    </div>
+    <p class="text-sm text-gray-500 dark:text-gray-400">
+        Balance: <a href="{% credits_url 'usage' %}" class="text-sage-600 dark:text-sage-300 hover:underline">{{ balance }} credit{{ balance|pluralize }}</a>
+    </p>
+</div>
+
+{% if vendor %}
+<p class="mb-4 rounded-xl border border-sage-200 dark:border-sage-700 bg-sage-50 dark:bg-gray-800 px-4 py-3 text-sm text-gray-700 dark:text-gray-300" data-w9-for-vendor>
+    <i class="fas fa-store mr-1.5 text-sage-500" aria-hidden="true"></i>This W-9 is for <a href="{% url 'vendors:detail' vendor.pk %}?from=w9" class="font-medium text-sage-600 dark:text-sage-300 hover:underline">{{ vendor.name }}</a>.
+</p>
+{% endif %}
+
+<div id="upload-root"
+     data-start-url="{{ start_url }}"
+     data-complete-url="{{ complete_url_template }}"
+     data-max-bytes="{{ max_file_bytes }}"
+     data-extensions="{{ allowed_extensions|join:',' }}"
+     data-types="{{ allowed_browser_types|join:',' }}"
+     data-types-text="{{ allowed_types_text }}"
+     data-vendor-id="{{ vendor.pk|default_if_none:'' }}"
+     data-frozen="{% if w9_frozen or w9_unconfigured %}true{% else %}false{% endif %}">
+    <div id="drop-zone"
+         class="flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed border-gray-300 dark:border-gray-600 px-4 py-10 text-center transition-colors">
+        <i class="fas fa-cloud-arrow-up text-3xl text-gray-400" aria-hidden="true"></i>
+        <p class="text-sm text-gray-700 dark:text-gray-300">Drop W-9s here, or</p>
+        <input type="file" id="file-input" multiple class="hidden" tabindex="-1"
+               accept="{{ allowed_extensions|join:',' }},{{ allowed_browser_types|join:',' }}">
+        <input type="file" id="camera-input" accept="image/*" capture="environment" class="hidden" tabindex="-1">
+        <div class="flex flex-wrap items-center justify-center gap-3">
+            <button type="button" id="pick-files-btn"
+                    class="btn inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg text-gray-900 bg-brand-primary disabled:opacity-50 disabled:cursor-not-allowed hover:bg-sage-400"
+                    {% if w9_frozen or w9_unconfigured %}disabled{% endif %}>
+                <i class="fas fa-file mr-2" aria-hidden="true"></i>Choose files
+            </button>
+            <button type="button" id="take-photo-btn"
+                    class="btn inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                    {% if w9_frozen or w9_unconfigured %}disabled{% endif %}>
+                <i class="fas fa-camera mr-2" aria-hidden="true"></i>Take photo
+            </button>
+        </div>
+        {% if not w9_frozen and not w9_unconfigured %}{% include 'core/partials/paste_hint.html' with id='paste-hint' %}{% endif %}
+        <p class="text-xs text-gray-500 dark:text-gray-400">
+            {{ allowed_labels|join:', ' }} &middot; up to {{ max_file_bytes|human_size }} &middot; you fill in the details yourself, then storage is billed per day
+        </p>
+        {% if w9_frozen %}
+        <p class="text-sm text-amber-700 dark:text-amber-400">Uploads are paused until you add credits.</p>
+        {% elif w9_unconfigured %}
+        <p class="text-sm text-gray-700 dark:text-gray-300">W-9 uploads aren't set up on this site yet.</p>
+        {% endif %}
+    </div>
+
+    <ul id="upload-list" class="mt-6 space-y-3" aria-live="polite"></ul>
+
+    <div class="mt-6 flex items-center justify-end gap-3">
+        <a href="{{ list_url }}"
+           class="btn inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700">
+            Go to W-9s <i class="fas fa-arrow-right ml-2" aria-hidden="true"></i>
+        </a>
+    </div>
+</div>
+{% endblock %}
+
+{% block w9_js %}
+<script src="{% static 'core/js/drop_zone.js' %}"></script>
+<script src="{% static 'core/js/clipboard_paste.js' %}"></script>
+<script src="{% static 'w9/js/upload.js' %}"></script>
+{% endblock %}

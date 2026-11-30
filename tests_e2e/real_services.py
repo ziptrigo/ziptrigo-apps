@@ -14,8 +14,9 @@ catch-all mailbox can't be assumed (plus-addressing wouldn't do either: welcome 
 the site sent to that address in this run, as delivered.
 
 **Bucket.** One Floci bucket per server port (`ziptrigo-e2e-ai[-<port>]`) holds every product's
-keys (`transfers/`, `receipts/`, `todo/`), like the deployments' single app bucket. `prepare_bucket`
-creates it, empties it for a fresh run and sets the CORS rule the browser uploads need.
+keys (`transfers/`, `receipts/`, `todo/`, `w9/`), like the deployments' single app bucket.
+`prepare_bucket` creates it, empties it for a fresh run and sets the CORS rule the browser uploads
+need.
 """
 
 import base64
@@ -376,11 +377,13 @@ def _storages():
     from apps.file_transfer.services import storage as ft_storage
     from apps.receipts.services import storage as receipts_storage
     from apps.todo.services import storage as todo_storage
+    from apps.w9.services import storage as w9_storage
 
     return [
         ('File transfer', ft_storage.get_storage(), 'transfers/'),
         ('Receipts', receipts_storage.get_storage(), 'receipts/'),
         ('To-do', todo_storage.get_storage(), 'todo/'),
+        ('W-9 Tracker', w9_storage.get_storage(), 'w9/'),
     ]
 
 

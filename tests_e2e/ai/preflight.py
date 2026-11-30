@@ -7,7 +7,7 @@ server first; `serve.py` itself runs this before it serves) and checks, in real-
 
 - **Database**: the Postgres e2e database answers, is local, has every migration and the seeded
   accounts, and takes writes;
-- **S3 (Floci)**, for each product's storage (file transfer, Receipts, To-do): the bucket is the e2e
+- **S3 (Floci)**, for each product's storage (file transfer, Receipts, To-do, W-9 Tracker): the bucket is the e2e
   one on a local endpoint, objects can be written, read and deleted under the product's prefix, the
   CORS rule lets the site's origin upload from a browser (and exposes `ETag`), a presigned PUT
   works and refuses a wrong checksum, and a presigned GET returns the bytes;

@@ -22,7 +22,7 @@ from django.db.models.functions import ExtractYear
 from django.urls import reverse
 
 from apps.accounts.models import User
-from apps.vendors.registry import VendorColumn, VendorSection
+from apps.vendors.registry import Activity, VendorColumn, VendorSection
 
 from ..models import Receipt, Vendor
 from .reports import ReportFilters, money_text, report_receipts
@@ -61,6 +61,32 @@ def vendor_column(user: User, vendors: Sequence[Vendor]) -> VendorColumn:
         numeric=True,
         width='9rem',
     )
+
+
+def vendor_activity(
+    user: User, year: int, vendor_ids: Sequence[int] | None = None
+) -> dict[int, Activity]:
+    """What other apps read of Receipts' use of each vendor (`VendorUse.activity`, issue #360): per
+    vendor with processed receipts dated in the calendar `year`, how many, the totals by currency
+    and the latest date, in one query. The definition is the Reports' and the vendor card's (live,
+    finished uploads, processed only), so the numbers never disagree."""
+    queryset = report_receipts(
+        user, ReportFilters(date_from=date(year, 1, 1), date_to=date(year, 12, 31))
+    ).filter(vendor_ref__isnull=False)
+    if vendor_ids is not None:
+        queryset = queryset.filter(vendor_ref_id__in=list(vendor_ids))
+    rows = (
+        queryset.order_by()
+        .values('vendor_ref_id', 'currency')
+        .annotate(receipts=Count('pk'), total=Sum('amount'), last=Max('receipt_date'))
+    )
+    found: dict[int, Activity] = {}
+    for row in rows:
+        total = (row['total'] or Decimal('0')).quantize(Decimal('0.01'))
+        item = Activity(row['receipts'], {row['currency']: total}, row['last'])
+        vendor_id = row['vendor_ref_id']
+        found[vendor_id] = found[vendor_id].plus(item) if vendor_id in found else item
+    return found
 
 
 def vendor_section(user: User, vendor: Vendor) -> VendorSection:

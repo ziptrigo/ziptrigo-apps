@@ -5,8 +5,10 @@
 The shared **Vendors** pages (`apps/vendors`, issue #360): `/vendors/` (one row per vendor, one column per app that
 uses vendors, tabs, search, the bulk bar and the row menu), a vendor's own page `/vendors/<id>/` (the names it is known by
 and a card per app), the dialogs behind them (rename, merge, mark as vetted, delete), the `?from=` back link, and the
-account menu's **Vendors** item. Today Receipts is the only app that uses vendors, so its column, its card and its
-"No receipts" delete rule are what these cases see; W-9 Tracker adds its own later. Vendors are **not a product**: they
+account menu's **Vendors** item. Two apps use vendors: Receipts (its column, its card and its "No receipts" delete rule are
+what VEND-01 to VEND-13 see) and, since phase 3 of issue #360, W-9 Tracker (its **W-9** column, the **No W-9** tab and
+its card: VEND-14 to VEND-16, on the W-9s `w9.md` creates; the earlier cases' W-9 column shows "Missing" or a dash and is
+only noted in VEND-01). Vendors are **not a product**: they
 are not in the top menu, on the home page or in Settings > Apps, and cannot be switched off.
 
 VEND-01 to VEND-07 are the Vendors-page cases that were RCPT-30 to RCPT-35 and RCPT-37 in `receipts.md`
@@ -15,8 +17,7 @@ RCPT-29 and RCPT-36, because the cases after them build on the vendors and recei
 data that chain leaves (or on `F` from RCPT-46 on, as each says). The vendor field on a receipt's page (suggestions, rename
 dialog, Mark as vetted) stays in `receipts.md` (RCPT-14 to RCPT-18, RCPT-60); the dashboard's vendor filter is RCPT-36.
 
-Out of scope: the JWT API for vendors (`/api/receipts/vendors`, covered by the unit tests) and the CLI; W-9 Tracker's
-column, tab and card.
+Out of scope: the JWT API for vendors (`/api/receipts/vendors`, covered by the unit tests) and the CLI.
 
 ## Preconditions
 
@@ -37,7 +38,7 @@ column, tab and card.
 | # | Action | Expected result |
 |---|---|---|
 | 1 | From `/receipts/` click **Vendors**. | `/vendors/?from=receipts`, a back link "<- Receipts", heading **Vendors**, intro text beginning "Everyone you buy from, shared by the apps that use vendors." Tabs **All** (badge 2), **To vet** (no badge), **Vetted** (badge 2). Search box placeholder "Search vendors, including the names they were read as". The page uses the site header (no Receipts sidebar or banner). |
-| 2 | Read the list (desktop width). | Column headers **Vendor** and **Receipts** (a receipt icon; one column per app that shows one, here only Receipts). Rows sorted by name: **ODP** with a green "Vetted" chip, "Also read as “Office Depot”", receipts **1**, "last 10/09/2026"; **Staples** with "Vetted", receipts **25**, "last 10/09/2026". |
+| 2 | Read the list (desktop width). | Column headers **Vendor**, **Receipts** (a receipt icon) and **W-9** (a file-signature icon): one column per app that shows one, in the account's app order. Rows sorted by name: **ODP** with a green "Vetted" chip, "Also read as “Office Depot”", receipts **1**, "last 10/09/2026"; **Staples** with "Vetted", receipts **25**, "last 10/09/2026". Each W-9 cell is **Missing** (amber link) while the vendor has a processed receipt dated this year and no W-9, otherwise a dash (VEND-14 has the other states). |
 | 3 | Inspect ODP's name and receipt-count link. | The name is a link to `/vendors/<id>/?from=receipts` (VEND-08). The count's aria-label is "1 receipt from ODP", `href` `/receipts/?vendor=<id>`. **Record** ODP's id as `ODP_ID` and Staples' as `STAPLES_ID`. |
 | 4 | Open ODP's row menu (aria-label "Actions for ODP"). | Items: Open vendor, Rename…, Mark as not vetted, Merge into…, and a grayed **Delete** that does nothing when clicked but can be reached with Tab (it is `aria-disabled`, not removed) and, in the menu, has the line "Only a vendor with no receipts can be deleted. Merge it into another vendor instead." right under it (a screen reader reads it as the item's description). Escape closes the menu. |
 
@@ -195,3 +196,46 @@ column, tab and card.
 | 3 | Back to desktop width. On `/account/` > **Appearance** choose **Dark**; open `/vendors/` (a row menu, then the rename dialog) and a vendor's page. | Every surface has a dark twin: readable chips, cards, the amber **To vet** badge, red errors and dialogs; no white boxes. |
 | 4 | Set **Appearance** back to **System**. On `/vendors/` press Tab from the top. | Skip link, header, the back link, the tabs, the search box, then each row's name link and menu button, all with a visible focus ring. Enter on "Actions for Staples" opens the menu; Escape closes it. |
 | 5 | On a vendor's page Tab through the buttons and press Enter on **Rename…**. | The dialog opens with focus in **Name**; Escape closes it and focus returns to **Rename…**. |
+
+### VEND-14 The W-9 column
+
+**Purpose:** each vendor's W-9 state is one cell, from one query for the page, and links where the user can act.
+**Preconditions:** `w9.md` W9-03 to W9-07 (vendors **Northwind Design** with a W-9 that is sent, **Staples** with one to send, **Peak Courier** with one needing review...). Adjust to what you have; the states below each need one vendor.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | `/vendors/` (desktop). | A **W-9** column (file-signature icon) after **Receipts**. |
+| 2 | Read the cells. | A vendor whose newest W-9 is marked sent: a green check and "On file, sent" (a link to that W-9). One whose W-9 is filled in and not sent: a blue plane and "On file, to send". One whose W-9 still **Needs review**: an amber triangle and "On file, needs review". A vendor with no W-9 but a processed receipt dated this year: **Missing** (amber; clicking it opens `/w9/upload/?vendor=<id>`, with the "This W-9 is for <vendor>" box). A vendor with neither: a dash. |
+| 3 | Look at a vendor with two W-9s. | The cell follows the one **signed last** (a W-9 with no signing date counts as the oldest). |
+| 4 | Trash a vendor's only W-9 (`w9.md` W9-11) and reload. | The cell is now **Missing** or a dash, as a vendor with no W-9. |
+| 5 | On `/account/` > **Apps** switch **W-9 Tracker** off, open `/vendors/`. | The **W-9** column is still there (its data is still there), and so is the account menu's **Vendors** item. Switch it on again. |
+| 6 | Switch **Receipts** off and **W-9 Tracker** on: open `/vendors/?from=w9`. | The back link says "W-9 Tracker" and goes to `/w9/`; the **Vendors** item is still in the account menu. Switch both off: the item is gone from the menu (the page still opens by its address). |
+
+### VEND-15 The No W-9 tab and a vendor's W-9 card
+
+**Purpose:** vendors without a W-9 are one click away, and a vendor's page has W-9 Tracker's card with the 1099 decisions.
+**Preconditions:** VEND-14.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Look at the tabs of `/vendors/`. | **All**, **To vet**, **Vetted** and **No W-9** with a badge: the number of vendors with no W-9 on file (a trashed or unfinished upload does not count as one). |
+| 2 | Click **No W-9**. | URL `?status=no_w9`; only those vendors, the search still works inside the tab (search `sta` keeps the tab), and the tab survives paging and a bulk action (**Mark as vetted** refreshes the tab, not All). |
+| 3 | Open a vendor's page that has a W-9. | A card headed with the W-9 icon and **W-9 Tracker**, with a link **Upload a new one** (to `/w9/upload/?vendor=<id>`): the current W-9 (legal name linking to it, "LLC (S corp) · EIN ••4417", "Signed 11/18/2026 · <status pill>"), **1099 decisions** for this year and the four before (each year three radios), and **Earlier W-9s** when there are more. |
+| 4 | Click **1099 needed** on this year's row. | The card refreshes in place with it checked; the **W-9** page of that vendor shows the amber pill. |
+| 5 | Open a vendor without a W-9. | The card says "No W-9 on file for this vendor. Upload one." and its header link reads **Upload a W-9**. The decisions can still be set. |
+| 6 | Open a vendor with three W-9s (upload two more for it, `w9.md` W9-10). | The card shows the one signed last as current and the other two under **Earlier W-9s**, each with its signing date and, when sent, "sent <date>". |
+
+### VEND-16 Merge and delete with W-9s
+
+**Purpose:** merging moves W-9s and decisions, and a vendor with a W-9 or a decision cannot be deleted.
+**Preconditions:** two vendors **A** and **B** with a W-9 each (`w9.md`), and a decision for the same year on both: A "1099 needed", B "No 1099"; another year decided only on B.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | On `/vendors/` open B's row menu. | **Delete** is grayed (it has W-9s) with "Only a vendor with no receipts or W-9s can be deleted. Merge it into another vendor instead." |
+| 2 | Open the page of a vendor whose only W-9 is in the Trash, click **Delete** and confirm. | A red flash "<name> still has W-9s. Merge it into another vendor instead of deleting it." (a trashed W-9 still blocks the delete: the page cannot tell, since it counts only W-9s outside the Trash; delete the W-9 forever first). |
+| 3 | Merge B into A (B's menu > **Merge into…** > A). | The dialog's vendor list shows each vendor's usage ("· 1 W-9") and the merge succeeds with the usual flash. |
+| 4 | Open A's page. | Both W-9s are in the card (the newest signed is current, the other under **Earlier W-9s**). The year both had decided shows A's decision (**1099 needed**); the year only B had decided now shows B's decision. |
+| 5 | Open the W-9 that was B's. | It is filed under A. |
+| 6 | Rename A on its page. | The W-9 pages, the W-9 list rows and the card show the new name; the legal names on the forms are unchanged. |
+

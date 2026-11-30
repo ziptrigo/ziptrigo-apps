@@ -1,0 +1,47 @@
+{% load w9_ui %}
+{% comment %} The vendor field of a W-9's form: an ARIA combobox over the user's own vendors (the shared `vendorCombobox`
+   Alpine component of `apps.vendors`), the Vetted / New chip of the vendor the W-9 is under, and, for a W-9
+   with no vendor whose names match one of the user's, that vendor *offered* (prefilled, never filed until the user
+   saves). Typing a name or picking a vendor files *this* W-9 under it when the form is saved. Needs `w9`,
+   `vendor_name`, `vendor_pk`, `vendor_suggestion` and `trashed`. {% endcomment %}
+<div id="vendor-field" class="mb-4" x-data="vendorCombobox"
+     data-name="{{ vendor_name }}" data-vendor-id="{{ w9.vendor_id|default_if_none:'' }}" data-extracted=""
+     @click.outside="close()">
+    <div class="flex items-baseline justify-between gap-3 mb-1">
+        <label for="id_vendor" class="text-sm font-medium">Vendor <span class="text-amber-700 dark:text-amber-400" aria-hidden="true">*</span></label>
+        {% if w9.vendor and not trashed %}
+        <a href="{% url 'vendors:detail' w9.vendor.pk %}?from=w9" class="text-xs text-sage-600 dark:text-sage-300 hover:underline">Open vendor</a>
+        {% endif %}
+    </div>
+    <div class="relative">
+        <input id="id_vendor" name="vendor" type="text" maxlength="255" value="{{ vendor_name }}" autocomplete="off"
+               role="combobox" aria-autocomplete="list" aria-controls="vendor-suggestions" aria-expanded="false"
+               :aria-expanded="open ? 'true' : 'false'" :aria-activedescendant="activeId"
+               {% if 'vendor' in missing %}aria-describedby="vendor-hint"{% endif %}
+               x-ref="input" x-model="name" @input="edited()" @keydown="onKeydown($event)"
+               hx-get="{% url 'vendors:suggest' %}" hx-trigger="input changed delay:200ms, focus"
+               hx-target="#vendor-suggestions" hx-swap="innerHTML" hx-sync="this:replace"
+               hx-disabled-elt="unset"
+               class="w-full rounded-lg border {% if 'vendor' in missing %}border-amber-600 dark:border-amber-400{% else %}border-gray-300 dark:border-gray-600{% endif %} bg-white dark:bg-gray-800 {% if w9.vendor %}pl-3 pr-32{% else %}px-3{% endif %} py-2">
+        <input type="hidden" name="vendor_id" value="{{ vendor_pk|default_if_none:'' }}" :value="vendorId">
+        <span class="pointer-events-none absolute inset-y-0 right-2 flex items-center">
+            {% if w9.vendor %}<span x-show="!changed">{% vendor_chip w9.vendor.vetted %}</span>{% endif %}
+            <span x-show="changed && name.trim() !== ''" style="display: none">{% vendor_chip True %}</span>
+        </span>
+        <div id="vendor-suggestions" x-ref="list" x-show="open" style="display: none"
+             role="listbox" aria-label="Your vendors" @htmx:after-swap="onSwap()"
+             class="absolute left-0 right-0 top-full z-20 mt-1 max-h-72 overflow-y-auto rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 py-1 text-sm shadow-lg origin-top"></div>
+    </div>
+    {% if 'vendor' in missing and not vendor_suggestion %}<p id="vendor-hint" class="mt-1 text-xs text-amber-700 dark:text-amber-400"><i class="fas fa-turn-up fa-rotate-90 mr-1" aria-hidden="true"></i>Choose the vendor this W-9 is from, or type a new one.</p>{% endif %}
+
+    {% if vendor_suggestion %}
+    <p id="vendor-hint" data-vendor-suggestion x-show="!changed" class="mt-2 flex items-start gap-1.5 rounded-xl border border-blue-600/40 dark:border-blue-400/40 bg-blue-50 dark:bg-gray-800 px-3 py-2 text-xs text-gray-700 dark:text-gray-300">
+        <i class="fas fa-circle-info mt-0.5 text-blue-600 dark:text-blue-400" aria-hidden="true"></i>
+        <span>The name on this W-9 matches your vendor <strong>{{ vendor_suggestion.name }}</strong>. It is filled in above: save to file the W-9 under it, or change the vendor.</span>
+    </p>
+    {% endif %}
+
+    {% if w9.vendor %}
+    <p x-show="!changed" class="mt-1 text-xs text-gray-500 dark:text-gray-400">The legal and business names on this W-9 are added to the names the vendor is known by, so receipts read under them are filed under it too.</p>
+    {% endif %}
+</div>

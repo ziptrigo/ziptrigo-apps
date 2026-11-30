@@ -63,7 +63,7 @@ from apps.vendors.services import suggest_vendors as _suggest_vendors
 
 from ..models import MAX_VENDOR_NAME_LENGTH, Receipt, Vendor, VendorAliasSource
 from .duplicates import refresh_duplicate
-from .vendor_pages import vendor_column, vendor_section
+from .vendor_pages import vendor_activity, vendor_column, vendor_section
 
 __all__ = [
     'LEGAL_FORMS',
@@ -283,6 +283,7 @@ VENDOR_USE = registry.VendorUse(
     merged=recheck_duplicates,
     column=vendor_column,
     section=vendor_section,
+    activity=vendor_activity,
 )
 
 

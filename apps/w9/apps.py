@@ -1,0 +1,117 @@
+from datetime import timedelta
+
+from django.apps import AppConfig
+
+
+class W9Config(AppConfig):
+    name = 'apps.w9'
+    label = 'w9'
+
+    def ready(self):
+        # Registers the system checks (`@register()` runs at import).
+        from apps.core.products import ProductApp, register
+
+        from . import checks  # noqa: F401
+        from .services.costs import cost_section
+        from .services.vendors import VENDOR_USE
+
+        register(
+            ProductApp(
+                label=self.label,
+                name='W-9 Tracker',
+                description='Keep the W-9s your vendors send you, and know which ones accounting has.',
+                url_name='w9:dashboard',
+                icon='fas fa-file-signature',
+                costs=cost_section,
+            )
+        )
+
+        # The apps that use vendors tell `apps.vendors` how (it can't import a product).
+        from apps.vendors import registry as vendor_registry
+
+        vendor_registry.register(VENDOR_USE)
+
+        self._register_jobs()
+        self._connect_signals()
+
+    def _register_jobs(self):
+        from apps.core.scheduler import JobSpec
+        from apps.core.scheduler import register as register_job
+
+        from . import jobs
+
+        register_job(
+            JobSpec(
+                name='w9.meter_storage',
+                func=jobs.meter_storage,
+                description=(
+                    'Charges each W-9 Tracker account one day of storage for its files, '
+                    "pauses accounts that can't pay, and resumes paused accounts "
+                    'whose owner has topped up.'
+                ),
+                interval=timedelta(hours=24),
+                lease=timedelta(hours=1),
+            )
+        )
+        register_job(
+            JobSpec(
+                name='w9.purge_trash',
+                func=jobs.purge_trash,
+                description=(
+                    'Permanently deletes W-9s (rows and files) that have been in the Trash '
+                    'longer than the Trash period in the W-9 Tracker settings.'
+                ),
+                interval=timedelta(hours=24),
+                lease=timedelta(hours=1),
+            )
+        )
+        register_job(
+            JobSpec(
+                name='w9.cleanup_uploads',
+                func=jobs.cleanup_uploads,
+                description=(
+                    'Removes W-9 uploads that were started but not completed within 24 hours.'
+                ),
+                interval=timedelta(hours=1),
+                lease=timedelta(minutes=30),
+            )
+        )
+
+    def _connect_signals(self):
+        import logging
+
+        from django.contrib.auth import get_user_model
+        from django.db.models.signals import pre_delete
+        from django.dispatch import receiver
+
+        from apps.billing.signals import credits_added
+        from apps.core.services.queue import enqueue_after_commit
+
+        from .models import W9Account
+        from .services import lifecycle, metering
+
+        logger = logging.getLogger(__name__)
+
+        # `weak=False` and never raising, as Receipts' receiver (see there): `credits_added` is sent
+        # with `send`, so an exception would stop the receivers after this one.
+        @receiver(credits_added, dispatch_uid='w9.resume_on_credits_added', weak=False)
+        def _resume_on_credits_added(sender, user, amount, **kwargs):
+            try:
+                if W9Account.objects.filter(user=user, frozen_at__isnull=False).exists():
+                    metering.resume_account.enqueue(str(user.pk))
+            except Exception:
+                logger.exception('Could not queue the W-9 resume for user %s', user.pk)
+
+        # Deleting a user deletes their W-9 rows by cascade; their S3 objects (all under one
+        # prefix) are deleted by a queued task once the deletion has committed.
+        @receiver(
+            pre_delete,
+            sender=get_user_model(),
+            dispatch_uid='w9.delete_storage_on_user_delete',
+            weak=False,
+        )
+        def _delete_storage_on_user_delete(sender, instance, **kwargs):
+            try:
+                enqueue_after_commit(lifecycle.delete_user_storage, str(instance.pk))
+            except Exception:
+                logger.exception('Could not queue deletion of W-9 storage for %s', instance.pk)

@@ -24,6 +24,7 @@ def test_installed_products_are_registered_in_installed_apps_order():
         'todo',
         'notes',
         'world_time',
+        'w9',
     ]
 
 
@@ -82,7 +83,7 @@ def test_short_url_is_registered_as_a_product():
 
 # --- a user's own order and switched-off apps (issue #246) ---
 
-ALL = ['qr_code', 'file_transfer', 'receipts', 'short_url', 'todo', 'notes', 'world_time']
+ALL = ['qr_code', 'file_transfer', 'receipts', 'short_url', 'todo', 'notes', 'world_time', 'w9']
 
 
 def _user(**attrs):
@@ -123,6 +124,7 @@ def test_products_for_follows_the_users_order_and_hidden_apps():
         ('short_url', False),
         ('notes', True),
         ('world_time', True),
+        ('w9', True),
     ]
     assert [p.label for p in visible_products(user)] == [
         'todo',
@@ -130,6 +132,7 @@ def test_products_for_follows_the_users_order_and_hidden_apps():
         'file_transfer',
         'notes',
         'world_time',
+        'w9',
     ]
 
 
@@ -144,6 +147,7 @@ def test_products_for_skips_unknown_labels_and_repeats():
         ('short_url', True),
         ('notes', True),
         ('world_time', True),
+        ('w9', True),
     ]
 
 
@@ -159,6 +163,7 @@ def test_a_product_missing_from_the_saved_order_goes_last_and_is_visible():
         'short_url',
         'notes',
         'world_time',
+        'w9',
     ]
     assert all(visible for _, visible in _labels(products_for(user)))
 
@@ -182,6 +187,7 @@ def test_the_context_processor_returns_only_the_visible_products():
         'short_url',
         'notes',
         'world_time',
+        'w9',
     ]
 
 

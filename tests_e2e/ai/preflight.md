@@ -31,7 +31,7 @@ and one email sent by the site end to end.
 |---|---|---|
 | 1 | Open `<BASE>/__e2e__/preflight/`. It takes up to a couple of minutes (it sends an email and waits for it over IMAP). | The heading is `E2E preflight: PASS`. `Mode:` is `real services (Postgres, Floci, SMTP/IMAP)`. If it says `fakes (in-memory)`, the server was started with `--fakes`: stop, the run needs the default mode. |
 | 2 | Read the **Database** rows. | Four rows, all **PASS**: `Connect` names PostgreSQL, a database `ziptrigo_e2e_ai...` on `127.0.0.1`/`localhost`; `Migrations` says all applied; `Write` works; `Seeded accounts` counts at least 4 `qa.*` accounts. |
-| 3 | Read the **S3** rows. | For each of **File transfer**, **Receipts** and **To-do**: `bucket` (the `ziptrigo-e2e-ai...` bucket at `http://localhost:4566`), `read/write` (under `transfers/`, `receipts/`, `todo/` respectively) and `browser upload` (CORS, presigned PUT with the checksum enforced, presigned GET), all **PASS**. |
+| 3 | Read the **S3** rows. | For each of **File transfer**, **Receipts**, **To-do** and **W-9 Tracker**: `bucket` (the `ziptrigo-e2e-ai...` bucket at `http://localhost:4566`), `read/write` (under `transfers/`, `receipts/`, `todo/`, `w9/` respectively) and `browser upload` (CORS, presigned PUT with the checksum enforced, presigned GET), all **PASS**. |
 | 4 | Read the **Email** rows. | `emails.yaml` (names the SMTP and IMAP hosts and the delivery address, never a password), `SMTP sign-in`, `IMAP sign-in` and `Send and receive` (sent and read back in N s), all **PASS**. |
 | 5 | Open `<BASE>/__e2e__/preflight/?mail=0`. | Same page without the Email rows; it answers in a few seconds. |
 

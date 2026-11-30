@@ -23,7 +23,7 @@ def test_legal_pages_render_without_a_login(client, name, path, heading):
     assert response.status_code == 200
     html = response.content.decode()
     assert f'<h1>{heading}</h1>' in html
-    assert 'Nov 18, 2026' in html  # the effective date, in the public wording
+    assert 'Nov 29, 2026' in html  # the effective date, in the public wording
     assert legal.OPERATOR_NAME in html
     assert f'mailto:{legal.CONTACT_EMAIL}' in html
     # Nothing left to fill in, and the template comment is not part of the page.
@@ -76,8 +76,21 @@ def test_documents_cover_notes_and_the_world_clock(client):
     privacy = client.get(reverse('core:privacy')).content.decode()
     terms = client.get(reverse('core:terms')).content.decode()
 
-    assert 'Nov 18, 2026' in privacy and 'Nov 18, 2026' in terms
+    assert 'Nov 29, 2026' in privacy and 'Nov 29, 2026' in terms
     assert 'notes and a world clock' in terms
     assert 'shared World Time event' in privacy
     assert 'a shared note' in terms
     assert 'a file request' in terms
+
+
+def test_documents_cover_the_w9_tracker(client):
+    """W-9 Tracker (issue #360) keeps files with taxpayer ids, so both documents say so."""
+    privacy = client.get(reverse('core:privacy')).content.decode()
+    terms = client.get(reverse('core:terms')).content.decode()
+
+    assert 'W-9 Tracker' in privacy
+    assert 'taxpayer identification number' in privacy
+    assert 'only its last 4 digits' in privacy
+    assert 'your 1099 decisions' in privacy
+    assert 'W-9s' in privacy and 'W-9s' in terms
+    assert 'a W-9 tracker' in terms

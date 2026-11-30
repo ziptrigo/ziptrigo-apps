@@ -1,0 +1,80 @@
+"""Template helpers shared by the W-9 Tracker pages: the status and decision pills, money, sizes.
+
+Load with `{% load w9_ui %}`.
+"""
+
+from decimal import Decimal
+
+from django import template
+from django.utils.safestring import SafeString
+
+from apps.core.datetime_format import format_date
+from apps.core.templatetags.core_ui import pill_html
+from apps.vendors.templatetags.vendors_ui import vendor_chip
+
+from ..models import Decision, W9Form, W9Status
+
+register = template.Library()
+
+# The vendor chip is shared with the Vendors pages; registered here so templates load it from here.
+register.simple_tag(vendor_chip)
+
+_STATUS_PILLS = {
+    W9Status.READY: ('To send', 'fas fa-paper-plane', 'blue'),
+    W9Status.NEEDS_REVIEW: ('Needs review', 'fas fa-triangle-exclamation', 'amber'),
+    W9Status.RECEIVED: ('Received', 'fas fa-inbox', 'blue'),
+    W9Status.PROCESSING: ('Processing', 'fas fa-spinner fa-spin', 'blue'),
+    W9Status.FAILED: ('Failed', 'fas fa-circle-xmark', 'red'),
+}
+
+
+@register.simple_tag
+def w9_status_pill(form: W9Form) -> SafeString:
+    """The pill for a W-9: `Sent 11/05/2026` once accounting has it, else its status (To send,
+    Needs review, ...)."""
+    if form.sent_at is not None:
+        return pill_html(
+            'green',
+            f'Sent {format_date(form.sent_at.date(), "full")}',
+            icon='fas fa-check',
+        )
+    label, icon, tone = _STATUS_PILLS.get(
+        form.status, (str(form.status).replace('_', ' ').capitalize(), '', 'gray')
+    )
+    return pill_html(tone, label, icon=icon)
+
+
+@register.simple_tag
+def decision_pill(decision: str, year: int | str = '') -> SafeString:
+    """The pill of a 1099 decision (nothing for "not decided"), with the year when given."""
+    suffix = f' {year}' if year else ''
+    if decision == Decision.NEEDED:
+        return pill_html('amber', f'1099 needed{suffix}', icon='fas fa-file-invoice-dollar')
+    if decision == Decision.NOT_NEEDED:
+        return pill_html('gray', f'No 1099{suffix}', icon='fas fa-ban')
+    return SafeString('')
+
+
+@register.filter
+def decision_label(decision: str) -> str:
+    return str(Decision(decision).label) if decision in Decision.values else 'Not decided'
+
+
+@register.filter
+def money_lines(totals) -> list[tuple[str, str]]:
+    """`{'USD': Decimal('12900')}` as `[('USD', '12,900.00')]`, currencies in order with "no
+    currency" last. Never added together."""
+    lines = []
+    for currency, amount in sorted(dict(totals).items(), key=lambda pair: (pair[0] == '', pair[0])):
+        value = Decimal(amount).quantize(Decimal('0.01'))
+        lines.append((currency, f'{value:,.2f}'))
+    return lines
+
+
+@register.filter
+def human_size(num_bytes: int) -> str:
+    """ "340 KB", "2.1 MB" (binary units, like the other products)."""
+    kb, mb = 1024, 1024**2
+    if num_bytes >= mb:
+        return f'{num_bytes / mb:.1f}'.removesuffix('.0') + ' MB'
+    return f'{max(round(num_bytes / kb), 1) if num_bytes else 0} KB'

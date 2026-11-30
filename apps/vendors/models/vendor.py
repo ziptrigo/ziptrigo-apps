@@ -75,6 +75,7 @@ class VendorAliasSource(models.TextChoices):
     EXTRACTED = 'extracted', 'Read by the AI'
     USER = 'user', 'Set by the user'  # a vendor name, a rename, a receipt moved by hand
     MERGE = 'merge', 'Merged'
+    W9 = 'w9', 'From a W-9'
 
 
 class VendorAlias(models.Model):

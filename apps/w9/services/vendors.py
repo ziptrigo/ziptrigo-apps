@@ -1,0 +1,209 @@
+"""What `apps.vendors` asks of W-9 Tracker, and what W-9 Tracker shows on the shared vendor pages:
+`VENDOR_USE`, the `apps.vendors.registry.VendorUse` registered from `W9Config.ready()`.
+
+**What references a vendor** (and so blocks deleting it): a `W9Form` of any state (live, in the
+Trash, an unfinished upload) and a `W9Decision`. `count` / `exists` are those guards; `annotate`
+(`w9_count`) is the number the user sees: finished uploads that are not in the Trash.
+
+**Merge** (`reassign_w9`): the W-9s of the merged vendors move to the one kept. A decision for the
+same tax year on both: the kept vendor's stays unless it says nothing ("not decided", a note
+aside) and the other one does, in which case the decided one is taken; the rest are dropped.
+
+**On the pages**: the "W-9" column of the list (`vendor_column`), the card on a vendor's page
+(`vendor_section`: the current W-9, the decisions by year, earlier W-9s) and the "No W-9" tab.
+"""
+
+from collections.abc import Sequence
+from typing import Any
+from uuid import UUID
+
+from django.db.models import Count, F, IntegerField, OuterRef, QuerySet, Subquery
+from django.db.models.functions import Coalesce
+from django.urls import reverse
+from django.utils import timezone
+
+from apps.accounts.models import User
+from apps.vendors import registry
+from apps.vendors.registry import VendorColumn, VendorSection, VendorTab
+
+from ..models import Decision, Vendor, W9Decision, W9Form, W9Status
+from .decisions import current_tax_year, decision_years, decisions_for
+from .listing import live_forms, without_live_form
+
+
+def count_by_vendor(user_id: UUID, vendor_ids: Sequence[int]) -> dict[int, int]:
+    """How many rows reference each vendor (`VendorUse.count`, a guard): W-9s of any state and
+    1099 decisions, since every one of them blocks deleting the vendor."""
+    found: dict[int, int] = {}
+    for model in (W9Form, W9Decision):
+        rows = (
+            model.objects.filter(user_id=user_id, vendor_id__in=vendor_ids)
+            .order_by()
+            .values('vendor_id')
+            .annotate(total=Count('pk'))
+        )
+        for row in rows:
+            found[row['vendor_id']] = found.get(row['vendor_id'], 0) + row['total']
+    return found
+
+
+def exists_for_vendor(user_id: UUID, vendor_id: int) -> bool:
+    """Whether any W-9 (any state) or decision references the vendor (`VendorUse.exists`)."""
+    return (
+        W9Form.objects.filter(user_id=user_id, vendor_id=vendor_id).exists()
+        or W9Decision.objects.filter(user_id=user_id, vendor_id=vendor_id).exists()
+    )
+
+
+def annotate_w9_count(queryset: QuerySet) -> QuerySet:
+    """Add `w9_count`, the W-9s the user can see under each vendor (finished uploads not in the
+    Trash), as one subquery (`VendorUse.annotate`, the display number)."""
+    per_vendor = (
+        W9Form.objects.filter(vendor=OuterRef('pk'), uploaded=True, deleted_at__isnull=True)
+        .order_by()
+        .values('vendor')
+        .annotate(total=Count('pk'))
+        .values('total')
+    )
+    return queryset.annotate(
+        w9_count=Coalesce(Subquery(per_vendor, output_field=IntegerField()), 0)
+    )
+
+
+def reassign_w9(keep: Vendor, others: Sequence[Vendor]) -> list[Any]:
+    """Merge (`VendorUse.reassign`): the W-9s of `others` move to `keep`, and so do their decisions
+    where `keep` has none for that year (see the module docstring for a clash)."""
+    other_ids = [other.pk for other in others]
+    now = timezone.now()
+    W9Form.objects.filter(vendor_id__in=other_ids).update(vendor=keep, updated_at=now)
+
+    kept = {row.tax_year: row for row in W9Decision.objects.filter(vendor=keep)}
+    moving = W9Decision.objects.filter(vendor_id__in=other_ids).order_by(
+        'tax_year', '-updated_at', 'pk'
+    )
+    for row in moving:
+        existing = kept.get(row.tax_year)
+        if existing is None:
+            W9Decision.objects.filter(pk=row.pk).update(vendor=keep)
+            kept[row.tax_year] = row
+        elif existing.decision == Decision.UNDECIDED and row.decision != Decision.UNDECIDED:
+            existing.delete()
+            W9Decision.objects.filter(pk=row.pk).update(vendor=keep)
+            kept[row.tax_year] = row
+        else:
+            row.delete()
+    return []
+
+
+# -- The pages ---------------------------------------------------------------------------------------
+
+
+def _current_forms(user: User, vendor_ids: Sequence[int]) -> dict[int, W9Form]:
+    """Each vendor's current W-9: the live one signed last (undated last, newest upload first)."""
+    forms = (
+        live_forms(user)
+        .filter(vendor_id__in=list(vendor_ids))
+        .order_by(F('signed_on').desc(nulls_last=True), '-created_at', '-pk')
+    )
+    current: dict[int, W9Form] = {}
+    for form in forms:
+        if form.vendor_id is not None:
+            current.setdefault(form.vendor_id, form)
+    return current
+
+
+def cell_state(form: W9Form | None, *, has_activity: bool) -> str:
+    """What the vendor's "W-9" cell says: `sent`, `to_send`, `needs_review` (a W-9 is on file),
+    `missing` (none, but the user buys from it this year) or `none`."""
+    if form is None:
+        return 'missing' if has_activity else 'none'
+    if form.sent_at is not None:
+        return 'sent'
+    return 'to_send' if form.status == W9Status.READY else 'needs_review'
+
+
+def vendor_column(user: User, vendors: Sequence[Vendor]) -> VendorColumn:
+    """The "W-9" column: per vendor, `state` (see `cell_state`) and the W-9's id and sent date, from
+    one query for the page's vendors plus the activity of this year when some vendor has no W-9."""
+    ids = [vendor.pk for vendor in vendors]
+    current = _current_forms(user, ids)
+    without = [pk for pk in ids if pk not in current]
+    active = registry.activity_of(user, current_tax_year(user), without) if without else {}
+    cells = {}
+    for vendor in vendors:
+        form = current.get(vendor.pk)
+        cells[vendor.pk] = {
+            'state': cell_state(form, has_activity=vendor.pk in active),
+            'form_id': form.pk if form is not None else None,
+            'sent_at': form.sent_at if form is not None else None,
+        }
+    return VendorColumn(
+        heading='W-9',
+        icon='fas fa-file-signature',
+        template='w9/partials/vendor_cell.html',
+        cells=cells,
+        width='9.5rem',
+    )
+
+
+def vendor_section(user: User, vendor: Vendor) -> VendorSection:
+    """The W-9 card of a vendor's page: the current W-9, the 1099 decisions by tax year (this year
+    and the four before, each settable) and the earlier W-9s."""
+    forms = list(
+        live_forms(user)
+        .filter(vendor=vendor)
+        .order_by(F('signed_on').desc(nulls_last=True), '-created_at', '-pk')
+    )
+    current = forms[0] if forms else None
+    year = current_tax_year(user)
+    years = decision_years(year)
+    rows = decisions_for(user, [vendor.pk], years)
+    decisions = []
+    for tax_year in years:
+        row = rows.get((vendor.pk, tax_year))
+        decisions.append(
+            {
+                'year': tax_year,
+                'decision': row.decision if row is not None else Decision.UNDECIDED,
+                'note': row.note if row is not None else '',
+            }
+        )
+    upload_url = f'{reverse("w9:upload")}?vendor={vendor.pk}'
+    return VendorSection(
+        template='w9/partials/vendor_section.html',
+        context={
+            'vendor': vendor,
+            'current': current,
+            'earlier': forms[1:],
+            'decisions': decisions,
+            'choices': Decision.choices,
+            'this_year': year,
+            'upload_url': upload_url,
+        },
+        link_url=upload_url,
+        link_label='Upload a new one' if current is not None else 'Upload a W-9',
+    )
+
+
+def section_context(user: User, vendor: Vendor) -> dict[str, Any]:
+    """The context of `vendor_section`'s template, for the view that re-renders the card."""
+    return vendor_section(user, vendor).context
+
+
+def no_w9_tab(user: User) -> list[VendorTab]:
+    """The "No W-9" tab of the vendors list: vendors with no W-9 on file."""
+    return [VendorTab(key='no_w9', label='No W-9', narrow=without_live_form)]
+
+
+VENDOR_USE = registry.VendorUse(
+    label='w9',
+    noun='W-9s',
+    singular='W-9',
+    count=count_by_vendor,
+    exists=exists_for_vendor,
+    annotate=annotate_w9_count,
+    reassign=reassign_w9,
+    column=vendor_column,
+    section=vendor_section,
+    tabs=no_w9_tab,
+)

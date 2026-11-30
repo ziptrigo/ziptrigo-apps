@@ -1,0 +1,116 @@
+{% load w9_ui %}{% load datetime_format %}
+{% comment %} Everything under the search box: the message slot, the bulk bar, the list and the pager. This is what
+   the tabs, the search and the pager swap into #w9-list, and what a bulk action answers with. It sits
+   inside the filter form, so the hidden status keeps the tab when the search changes. {% endcomment %}
+{% if parsed.tab != 'to_send' %}<input type="hidden" name="status" value="{{ parsed.tab }}">{% endif %}
+
+{% if oob_tabs %}
+{% include 'w9/partials/tabs.html' with oob=True %}
+{% endif %}
+
+<div id="w9-msg" class="mb-4 text-sm" aria-live="polite">
+    {% if notice %}<p class="text-green-700 dark:text-green-400" role="status">{{ notice }}</p>{% endif %}
+</div>
+
+{% if parsed.tab == 'missing' %}
+<p class="mb-3 max-w-3xl text-sm text-gray-600 dark:text-gray-400">Vendors you have receipts from in the year chosen with no W-9 on file. The amounts come from Receipts (processed receipts, by receipt date).</p>
+<div class="mb-4 flex flex-wrap items-center gap-x-6 gap-y-2">
+    <div class="flex items-center gap-2">
+        <label for="w9-year" class="text-sm font-medium">Receipts in</label>
+        <select id="w9-year" name="year" hx-get="{{ list_url }}" hx-include="#w9-filters" hx-target="#w9-list" hx-swap="innerHTML" hx-sync="#w9-filters:replace"
+                class="rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-1.5 text-sm">
+            {% for choice in years %}<option value="{{ choice }}" {% if choice == year %}selected{% endif %}>{{ choice }}</option>{% endfor %}
+        </select>
+    </div>
+    <label class="inline-flex items-center gap-2 text-sm">
+        <input type="checkbox" id="w9-vetted" name="vetted" value="1" {% if parsed.vetted_only %}checked{% endif %}
+               hx-get="{{ list_url }}" hx-include="#w9-filters" hx-target="#w9-list" hx-swap="innerHTML" hx-sync="#w9-filters:replace"
+               class="h-4 w-4 rounded border-gray-300 accent-sage-500">
+        Vetted vendors only
+    </label>
+</div>
+
+<div class="overflow-x-auto rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-sm">
+    <table class="w-full text-sm" data-missing-table>
+        <thead class="text-left text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
+            <tr>
+                <th scope="col" class="px-4 py-2 font-medium">Vendor</th>
+                <th scope="col" class="px-4 py-2 text-right font-medium">Receipts</th>
+                <th scope="col" class="px-4 py-2 text-right font-medium">Total</th>
+                <th scope="col" class="px-4 py-2 font-medium">Last receipt</th>
+                <th scope="col" class="px-4 py-2"><span class="sr-only">Upload</span></th>
+            </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+            {% for row in missing %}
+            <tr data-missing-vendor="{{ row.vendor.pk }}">
+                <th scope="row" class="px-4 py-3 text-left font-medium">
+                    <a href="{% url 'vendors:detail' row.vendor.pk %}?from=w9" class="text-sage-600 dark:text-sage-300 hover:underline">{{ row.vendor.name }}</a>
+                    {% if not row.vendor.vetted %}<span class="ml-1">{% vendor_chip False True %}</span>{% endif %}
+                </th>
+                <td class="px-4 py-3 text-right tabular-nums">{{ row.activity.count }}</td>
+                <td class="px-4 py-3 text-right tabular-nums">
+                    {% for currency, amount in row.totals|money_lines %}{{ amount }} <span class="text-xs text-gray-500 dark:text-gray-400">{{ currency|default:'no currency' }}</span>{% if not forloop.last %}<br>{% endif %}{% empty %}&mdash;{% endfor %}
+                </td>
+                <td class="px-4 py-3">{{ row.activity.last_date|fdate|default:'—' }}</td>
+                <td class="px-4 py-3 text-right">
+                    <a href="{{ upload_url }}?vendor={{ row.vendor.pk }}"
+                       class="btn inline-flex items-center whitespace-nowrap rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1 text-sm hover:bg-gray-50 dark:hover:bg-gray-700"><i class="fas fa-arrow-up-from-bracket mr-2" aria-hidden="true"></i>Upload W-9</a>
+                </td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="5">{% include 'core/partials/empty_state.html' with icon='fas fa-circle-check' title='No vendor is missing a W-9' text='Vendors you have receipts from this year all have one on file.' %}</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+{% else %}
+<div x-data="w9Selection" @change="update()">
+    {% if parsed.tab == 'to_send' %}
+    <div x-show="count > 0" style="display: none" role="region" aria-label="Actions for the selected W-9s"
+         class="mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-sage-200 dark:border-sage-700 bg-sage-50 dark:bg-gray-800 px-3 py-2 text-sm">
+        <span class="font-medium"><span x-text="count"></span> selected</span>
+        <button type="button" hx-post="{{ bulk_url }}" hx-include="#w9-bulk"
+                hx-target="#w9-list" hx-swap="innerHTML" hx-disabled-elt="this"
+                class="btn inline-flex items-center px-3 py-1 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 disabled:opacity-50">
+            <i class="fas fa-check mr-2" aria-hidden="true"></i>Mark as sent
+        </button>
+        <button type="button" @click="clear()"
+                class="ml-auto rounded-md text-gray-500 dark:text-gray-400 hover:underline">Clear</button>
+    </div>
+    {% endif %}
+
+    <ul class="divide-y divide-gray-200 dark:divide-gray-700 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-sm">
+        <li class="hidden md:grid md:grid-cols-[1.5rem_minmax(0,1fr)_6.5rem_8rem_9rem] gap-x-4 px-4 py-2 text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">
+            <span></span><span>W-9</span><span>Signed</span><span class="text-right"><i class="fas fa-receipt mr-1" aria-hidden="true"></i>Receipts {{ year }}</span><span>Status</span>
+        </li>
+        {% for w9 in forms %}
+        {% include 'w9/partials/w9_row.html' %}
+        {% empty %}
+        <li>
+            {% if parsed.is_filtered %}{% include 'core/partials/empty_state.html' with icon='fas fa-magnifying-glass' title='No W-9s found' text='Try a different search.' %}
+            {% elif parsed.tab == 'to_send' %}{% include 'core/partials/empty_state.html' with icon='fas fa-file-signature' title='Nothing to send' text='W-9s you have filled in and not sent to accounting yet are listed here. One that needs a look is under All.' action_url=upload_url action_label='Upload a W-9' %}
+            {% elif parsed.tab == 'sent' %}{% include 'core/partials/empty_state.html' with icon='fas fa-paper-plane' title='Nothing sent yet' text="W-9s you mark as sent to accounting are listed here." %}
+            {% else %}{% include 'core/partials/empty_state.html' with icon='fas fa-file-signature' title='No W-9s yet' text='Upload the W-9s your vendors send you.' action_url=upload_url action_label='Upload a W-9' %}{% endif %}
+        </li>
+        {% endfor %}
+    </ul>
+</div>
+{% endif %}
+
+{% if page_obj.paginator.num_pages > 1 %}
+<div class="mt-6 flex items-center justify-between text-sm">
+    <div class="text-gray-600 dark:text-gray-300">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</div>
+    <div class="flex gap-4">
+        {% if page_obj.has_previous %}
+        <a href="{{ dashboard_url }}?{{ prev_query }}" hx-get="{{ list_url }}?{{ prev_query }}" hx-target="#w9-list" hx-swap="innerHTML" hx-sync="#w9-filters:replace"
+           class="text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-chevron-left mr-1 text-xs" aria-hidden="true"></i>Previous</a>
+        {% endif %}
+        {% if page_obj.has_next %}
+        <a href="{{ dashboard_url }}?{{ next_query }}" hx-get="{{ list_url }}?{{ next_query }}" hx-target="#w9-list" hx-swap="innerHTML" hx-sync="#w9-filters:replace"
+           class="text-sage-600 dark:text-sage-300 hover:underline">Next<i class="fas fa-chevron-right ml-1 text-xs" aria-hidden="true"></i></a>
+        {% endif %}
+    </div>
+</div>
+{% endif %}
