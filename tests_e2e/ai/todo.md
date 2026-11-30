@@ -1544,7 +1544,7 @@ with a `photo.png` file); paste the file helper (Test data > Files).
 |---|---|---|
 | 1 | Edit `T3`'s description to `Check:` + blank line + `[x] Power`, `[ ] Car insurance`, `[ ] Renters insurance` (three lines, no `- `), save. | The description shows three real checkboxes (the first ticked) with no bullet, the box aligned where a bullet would be and a small gap before the text; no literal `[x]` brackets. |
 | 2 | Tick the second box. Reopen the editor. | The source now reads `[x] Car insurance` and the line stays without `- `. |
-| 3 | Switch to dark mode. | The boxes are dark and use the accent colour; the same boxes look identical in a comment with `- [ ] a`, in a note (Notes) and in a file transfer message preview. |
+| 3 | Switch to dark mode. | The boxes are dark (greyed when disabled, as in a comment or shared note; the accent colour shows on an editable description); the same boxes look identical in a comment with `- [ ] a`, in a note (Notes) and in a file transfer message preview. |
 
 ## Out of scope
 

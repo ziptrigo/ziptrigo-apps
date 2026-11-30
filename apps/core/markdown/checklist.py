@@ -9,11 +9,10 @@ import re
 
 from .inline_text import inline_text
 from .parser import check_profile, get_parser
+from .tasklist import LINES as _LINES
 from .tasklist import checklist_inlines
 
 _MARKER = re.compile(r'\[[ xX]\]')
-#: Source lines with their terminators (`\r\n`, `\r` or `\n`, as markdown-it counts them).
-_LINES = re.compile(r'[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+')
 
 
 def count_checklist_items(markdown: str, *, profile: str = 'basic') -> int:

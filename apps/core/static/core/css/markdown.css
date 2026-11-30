@@ -5,7 +5,9 @@
    variables, never a hex. */
 
 /* The list marker goes away and the box takes its place: the item is pulled back over the list's
-   own indent so the box lines up with where a bullet would be. */
+   own indent so the box lines up with where a bullet would be. The -1.5rem assumes every list holding
+   a checklist has 1.5rem of left padding (`.note-body`, `.ft-message`, `.ft-markdown`, To-do's `pl-6`
+   lists); a container with another list padding must match it or the box leaves its line. */
 li.task-list-item { list-style: none; margin-left: -1.5rem; }
 input.task-list-item-checkbox {
     margin-right: 0.5rem;
@@ -14,3 +16,6 @@ input.task-list-item-checkbox {
 }
 /* The native box stayed white on the dark card without this. */
 .dark input.task-list-item-checkbox { color-scheme: dark; accent-color: rgb(var(--c-brand-300)); }
+/* A disabled box (every box but those of an editable description or note) is drawn greyed by the
+   browser whatever `accent-color` says; say so explicitly so it looks the same everywhere. */
+input.task-list-item-checkbox:disabled { opacity: 0.7; }

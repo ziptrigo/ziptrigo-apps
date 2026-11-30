@@ -54,9 +54,13 @@ def install_checkbox_numbering(md: MarkdownIt) -> None:
     md.core.ruler.after(_PLUGIN_RULE, 'task_checkbox_index', number_checkboxes)
 
 
+#: Source lines with their terminators (`\r\n`, `\r` or `\n`: exactly what markdown-it counts as a
+#: line end, unlike `str.splitlines()`, which also breaks on U+2028, form feeds and so on).
+LINES = re.compile(r'[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+')
 #: A line that is only a checkbox and its text, with no list marker (`[x] Power`).
 _BARE_ITEM = re.compile(r'^( {0,3})(\[[ xX]\][ \t]+\S)')
-_FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
+#: A fence line: up to 3 spaces, 3+ backticks or tildes, then the rest of the line.
+_FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})([^\r\n]*)')
 
 
 def bare_checkboxes_to_items(state: StateCore) -> None:
@@ -65,22 +69,28 @@ def bare_checkboxes_to_items(state: StateCore) -> None:
     People type `[x] Power` and `[ ] Car` without the `- ` CommonMark needs, so they got the raw
     brackets. The source is rewritten to `- [x] Power`: only a `- ` is inserted, lines stay lines
     (so token maps and `toggle_checklist_item`, which finds the first `[ ]` on a source line, keep
-    working). Lines inside a fenced block are left alone, as are indented (code) and quoted lines.
+    working). Lines inside a fenced block are left alone (a fence closes only on the same character,
+    at least as long as the opener, with nothing after it), as are indented (code) and quoted lines.
+    Lines are split as markdown-it splits them, so U+2028 and the like never start a "line".
     """
     src = state.src
     if '[' not in src:
         return
     out: list[str] = []
     fence: str | None = None
-    for line in src.splitlines(keepends=True):
+    for line in LINES.findall(src):
         m = _FENCE.match(line)
-        if m:
-            marker = m.group(1)
-            if fence is None:
-                fence = marker[0]
-            elif marker[0] == fence:
+        if fence is not None:
+            if (
+                m
+                and m.group(1)[0] == fence[0]
+                and len(m.group(1)) >= len(fence)
+                and not m.group(2).strip(' \t')
+            ):
                 fence = None
-        elif fence is None:
+        elif m and not (m.group(1)[0] == '`' and '`' in m.group(2)):
+            fence = m.group(1)
+        else:
             line = _BARE_ITEM.sub(r'\1- \2', line, count=1)
         out.append(line)
     state.src = ''.join(out)
