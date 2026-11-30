@@ -9,6 +9,7 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+from django.contrib.messages import get_messages
 from django.urls import reverse
 from django.utils import timezone
 
@@ -91,6 +92,27 @@ class TestVettingFromAReceipt:
         response = web.post(url('vet-vendor', receipt.pk), **HX)
 
         assert response.status_code == 422 and response['HX-Retarget'] == '#receipt-form-msg'
+
+    def test_without_htmx_a_refusal_is_a_flash_message_and_a_redirect_to_the_receipt(
+        self, web, make
+    ):
+        receipt = make(status=ReceiptStatus.NEEDS_REVIEW)
+
+        response = web.post(url('vet-vendor', receipt.pk))
+
+        assert response.status_code == 302 and response['Location'] == url('detail', receipt.pk)
+        flashed = [str(message) for message in get_messages(response.wsgi_request)]
+        assert flashed == ['This receipt has no vendor.']
+
+    def test_a_receipt_in_the_trash_is_a_404_and_vets_nothing(self, web, funded_user, make):
+        vendor = create_vendor(funded_user, 'ACME')
+        receipt = make(vendor=vendor.name, vendor_ref=vendor, deleted_at=timezone.now())
+
+        for extra in ({}, HX):
+            assert web.post(url('vet-vendor', receipt.pk), **extra).status_code == 404
+
+        vendor.refresh_from_db()
+        assert vendor.vetted_at is None
 
     def test_a_receipt_that_does_not_exist_is_a_404_and_vets_nothing(self, web, funded_user):
         vendor = create_vendor(funded_user, 'ACME')

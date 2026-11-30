@@ -52,6 +52,11 @@ class ParsedVendorFilters:
             merged[FROM_PARAM] = self.from_label
         return urlencode(merged)
 
+    def reset_status(self) -> None:
+        """Back to the default tab (the one that was asked for turned out to be unavailable)."""
+        self.status = DEFAULT_VENDOR_TAB
+        self.params.pop('status', None)
+
     @property
     def is_filtered(self) -> bool:
         return bool(self.params)

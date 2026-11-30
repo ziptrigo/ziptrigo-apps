@@ -39,7 +39,7 @@ column, tab and card.
 | 1 | From `/receipts/` click **Vendors**. | `/vendors/?from=receipts`, a back link "<- Receipts", heading **Vendors**, intro text beginning "Everyone you buy from, shared by the apps that use vendors." Tabs **All** (badge 2), **To vet** (no badge), **Vetted** (badge 2). Search box placeholder "Search vendors, including the names they were read as". The page uses the site header (no Receipts sidebar or banner). |
 | 2 | Read the list (desktop width). | Column headers **Vendor** and **Receipts** (a receipt icon; one column per app that shows one, here only Receipts). Rows sorted by name: **ODP** with a green "Vetted" chip, "Also read as “Office Depot”", receipts **1**, "last 10/09/2026"; **Staples** with "Vetted", receipts **25**, "last 10/09/2026". |
 | 3 | Inspect ODP's name and receipt-count link. | The name is a link to `/vendors/<id>/?from=receipts` (VEND-08). The count's aria-label is "1 receipt from ODP", `href` `/receipts/?vendor=<id>`. **Record** ODP's id as `ODP_ID` and Staples' as `STAPLES_ID`. |
-| 4 | Open ODP's row menu (aria-label "Actions for ODP"). | Items: Open vendor, Rename…, Mark as not vetted, Merge into…, and a grayed **Delete** that cannot be clicked, with tooltip "Only a vendor with no receipts can be deleted. Merge it into another vendor instead." Escape closes the menu. |
+| 4 | Open ODP's row menu (aria-label "Actions for ODP"). | Items: Open vendor, Rename…, Mark as not vetted, Merge into…, and a grayed **Delete** that does nothing when clicked but can be reached with Tab (it is `aria-disabled`, not removed) and, in the menu, has the line "Only a vendor with no receipts can be deleted. Merge it into another vendor instead." right under it (a screen reader reads it as the item's description). Escape closes the menu. |
 
 ### VEND-02 Mark a vendor as not vetted (row menu) and the To vet tab
 
@@ -61,7 +61,7 @@ column, tab and card.
 |---|---|---|
 | 1 | Type `office`. | Only ODP (matches its alias "Office Depot"). URL `?q=office`. |
 | 2 | Click **To vet** with the search still typed. | ODP still listed; URL has `status=to_vet` and `q=office`. |
-| 3 | Search `zzz`. | "No vendors found." |
+| 3 | Search `zzz`. | The shared empty state (a magnifier icon in a round tint): "No vendors found" and "Try other filters or a different search." |
 | 4 | Clear the search (x) and click **All**. | Both vendors; URL `/vendors/?from=receipts`. (The `from` stays in the URL and in the search form all along; it is not a filter.) |
 
 ### VEND-04 Bulk "Mark as vetted"
@@ -84,7 +84,7 @@ column, tab and card.
 | # | Action | Expected result |
 |---|---|---|
 | 1 | Open `/receipts/<R3_ID>/`, set **Vendor** to `Corner Cafe`, **Save**. | "Saved."; heading "Corner Cafe · 10/09/2026", chip Vetted. |
-| 2 | On `/vendors/`, tick "Select Corner Cafe" and "Select ODP", click **Merge…**. | Dialog "Merge 2 vendors", "Which name should the 2 receipts show?", two radio cards: "Corner Cafe ✓ vetted · 1 receipt" (selected by default: equal counts, alphabetical) and "ODP ✓ vetted · 1 receipt". Note "This changes the vendor shown on receipts you already have. It can't be undone…". Buttons **Cancel** and **Merge into Corner Cafe**. |
+| 2 | On `/vendors/`, tick "Select Corner Cafe" and "Select ODP", click **Merge…**. | Dialog "Merge 2 vendors", "Which name should the 2 receipts show?", two radio cards: "Corner Cafe ✓ vetted · 1 receipt" (selected by default: equal counts, alphabetical) and "ODP ✓ vetted · 1 receipt". Note "This changes the vendor shown on everything already filed under these vendors, in every app. It can't be undone, but each item can still be moved to another vendor from its own page.". Buttons **Cancel** and **Merge into Corner Cafe**. |
 | 3 | Select **ODP**. | The button text changes to **Merge into ODP**. |
 | 4 | Press Escape. | Dialog closes; nothing merged. |
 | 5 | Click **Merge…** again (both still ticked), choose **ODP**, click **Merge into ODP**. | Page reloads with "Merged 1 vendor into ODP. 2 receipts now show ODP." Corner Cafe is gone; ODP shows 2 receipts and "Also read as “Office Depot”, “Corner Cafe”". R3's page now shows vendor ODP. |
@@ -121,9 +121,9 @@ column, tab and card.
 
 | # | Action | Expected result |
 |---|---|---|
-| 1 | On `/vendors/?from=receipts` click the name **Staples**. | `/vendors/<STAPLES_ID>/?from=receipts`, `<title>` "Staples - Vendors - ZipTrigo", heading **Staples** with the green **Vetted** chip; the buttons **Rename…**, **Merge into…**, **Mark as not vetted** and **Delete** (grayed out, tooltip "Only a vendor with no receipts can be deleted. Merge it into another vendor instead."). A back link "<- Vendors". |
+| 1 | On `/vendors/?from=receipts` click the name **Staples**. | `/vendors/<STAPLES_ID>/?from=receipts`, `<title>` "Staples - Vendors - ZipTrigo", heading **Staples** with the green **Vetted** chip; the buttons **Rename…**, **Merge into…**, **Mark as not vetted** and **Delete** (grayed out, focusable, with the visible line "Only a vendor with no receipts can be deleted. Merge it into another vendor instead." under the heading buttons). A back link "<- Vendors". |
 | 2 | Read the line under the heading. | "Also known as “Office Depot” (set by you), “ODP” (…)" and so on: every name this vendor is known by **except its own**, each with where it came from in brackets: "read on a receipt", "set by you" or "merged". (The names come from RCPT-17, VEND-05 and VEND-07.) |
-| 3 | Read the cards below. | One card, headed with a receipt icon and **Receipts**: a table Year / Receipts / Total with a row per year and currency (**2026**, 25 or more receipts, total shown with **USD**, never mixed with another currency), "last receipt 10/09/2026"-style text ("Last receipt 10/09/2026. Processed receipts only, in the same way as the reports; currencies are never added together."), and a **View receipts** link to `/receipts/?vendor=<STAPLES_ID>`. |
+| 3 | Read the cards below. | One card, headed with a receipt icon and **Receipts**: a table Year / Receipts / Total with a row per year and currency (**2026**, 25 or more receipts, total shown with **USD**, never mixed with another currency), "last receipt 10/09/2026"-style text ("Last receipt 10/09/2026. Processed receipts only, in the same way as the reports; currencies are never added together."), and a **View receipts** link in the card's header, on the right of the title, to `/receipts/?vendor=<STAPLES_ID>`. The card has a border and a light shadow. |
 | 4 | Click **View receipts**. | The dashboard with the chip "Vendor: **Staples**". Press Back. |
 | 5 | Put one of Staples' receipts in the Trash (from its page, **Move to trash**), then reload the vendor page. | The card's note ends "1 more in the Trash." and the total no longer counts that receipt. Restore it afterwards. |
 
@@ -140,6 +140,7 @@ column, tab and card.
 | 4 | Choose **Page Beta**, click **Merge**. | You land on **Page Beta's page** (`/vendors/<BETA_ID>/?from=receipts`, not the page of the vendor that no longer exists), with "Merged 1 vendor into Page Beta. 1 receipt now show Page Beta.". "Also known as" lists “Page Alpha Ltd” and “Page Alpha”. Opening `/vendors/<ALPHA_ID>/` is a 404. |
 | 5 | Open `/vendors/<BETA_ID>/`: its **Delete** is grayed out (it has a receipt). Now make an empty vendor: open a receipt of Staples, set **Vendor** to `Page Empty`, **Save**, then set it back to `Staples`, **Save** (a vetted vendor is kept even when it has no receipts). Search `Page Empty` on `/vendors/` and open it. | 0 receipts in the card ("No processed receipts from this vendor yet."); its **Delete** is enabled (red). Click it: a modal "Delete vendor": "Are you sure you want to delete Page Empty? No receipts are filed under it." **Cancel** / **Delete**. |
 | 6 | Click **Delete**. | You land on `/vendors/` with "Deleted Page Empty."; the vendor is gone. |
+| 7 | Open `/vendors/<BETA_ID>/` in two browser tabs. In tab 2 click **Merge into…** and choose **Staples** but do not submit. In tab 1 do the same and click **Merge**. Back in tab 2 click **Merge**. | Tab 1 lands on Staples' page. Tab 2 stays on Beta's page with the dialog open and the red line "Unknown vendor." under the heading (the page's message line, `#vendor-msg`, a polite status region); nothing is merged twice and the page is not blank. |
 
 ### VEND-10 `?from=` and the back link
 

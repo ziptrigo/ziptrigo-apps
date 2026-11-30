@@ -5,6 +5,12 @@ receipt date) and its card on a vendor's page (receipts per year, with the total
 Both are `VendorUse` hooks (see `apps.vendors.registry`): the column is one query for the page's
 vendors, the section a few for one vendor. The totals count what Receipts' reports count: live,
 processed receipts only, and currencies are never added together.
+
+**Which receipts a number counts.** A receipt with `uploaded=False` (an upload still in flight) is
+invisible everywhere in Receipts, so every number the user *sees* here leaves it out: the column, the
+card, the receipt count of the vendor field and the `annotate` hook (live and trashed ones both).
+The two *guards* that stop a vendor from being deleted (`count` and `exists`, in `vendors.py`) do
+count it: it references the vendor, and the database refuses to delete a vendor a receipt points at.
 """
 
 from collections.abc import Sequence
@@ -26,7 +32,9 @@ def vendor_column(user: User, vendors: Sequence[Vendor]) -> VendorColumn:
     """The "Receipts" column: per vendor, `count` (live receipts), `trashed` and `last` (the latest
     live `receipt_date`), in one query however many vendors there are."""
     rows = (
-        Receipt.objects.filter(user=user, vendor_ref_id__in=[vendor.pk for vendor in vendors])
+        Receipt.objects.filter(
+            user=user, uploaded=True, vendor_ref_id__in=[vendor.pk for vendor in vendors]
+        )
         .order_by()
         .values('vendor_ref_id')
         .annotate(
@@ -92,6 +100,7 @@ def vendor_section(user: User, vendor: Vendor) -> VendorSection:
             'last': last,
             'live_count': counts['live'],
             'trashed_count': counts['trashed'],
-            'dashboard_url': f'{reverse("receipts:dashboard")}?vendor={vendor.pk}',
         },
+        link_url=f'{reverse("receipts:dashboard")}?vendor={vendor.pk}',
+        link_label='View receipts',
     )

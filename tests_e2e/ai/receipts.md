@@ -376,7 +376,7 @@ but is refused by `complete` and kept as a failed receipt, uncharged.
 
 | # | Action | Expected result |
 |---|---|---|
-| 1 | Click **Rename vendor…**. | A modal dialog "Rename vendor" opens; the **Name** field holds "Office Depot" and has focus. Text: "All 1 receipt from Office Depot will show the new name. Receipts read as “Office Depot” will keep being matched to it." A **Vetted** checkbox (checked), **Cancel** and **Rename**. |
+| 1 | Click **Rename vendor…**. | A modal dialog "Rename vendor" opens; the **Name** field holds "Office Depot" and has focus. Text: "All 1 receipt from Office Depot will show the new name. Anything read as “Office Depot” will keep being matched to this vendor." A **Vetted** checkbox (checked), **Cancel** and **Rename**. |
 | 2 | Press Escape. | The dialog closes; focus returns to the "Rename vendor…" button. |
 | 3 | Reopen it, set **Name** to `STAPLES INC`, click **Rename**. | The dialog stays open and changes: the name field (read-only, red border) shows "STAPLES INC" and an amber box says "You already have a vendor called **Staples** (3 receipts)." and "Merge **Office Depot** into it? Its 1 receipt will show “Staples”." with a "Use a different name" link; buttons **Cancel** and **Merge into Staples**. |
 | 4 | Click **Use a different name**. | Back to the plain rename form. |
@@ -1089,7 +1089,7 @@ another from its row menu.
 | 1 | Open `A1`, select the **Vendor** text and type `heic`. | The listbox opens with a "Vetted" group holding **Heic** Shop (the typed part in bold) and its receipt count, then "Use “heic” as a new vendor". |
 | 2 | Press ArrowDown, then Enter. | The field now reads "Heic Shop", the list closes, and the form is **not** submitted (no "Saved."). |
 | 3 | Click **Save**. | "Saved."; heading "Heic Shop · <year>-01-01". |
-| 4 | On `/vendors/`, open Heic Shop's menu > **Merge into…**. | A dialog "Merge Heic Shop into another vendor": "Its 2 receipts will show the name of the vendor you choose, and its name becomes a name that vendor is also known by." A **Merge into** select (focused) with "Choose a vendor…" and "Staples (vetted) · N receipts"; the note "This changes the vendor shown on receipts you already have…"; **Cancel** and **Merge**. |
+| 4 | On `/vendors/`, open Heic Shop's menu > **Merge into…**. | A dialog "Merge Heic Shop into another vendor": "Its 2 receipts will show the name of the vendor you choose, and its name becomes a name that vendor is also known by." A **Merge into** select (focused) with "Choose a vendor…" and "Staples (vetted) · N receipts"; the note "This changes the vendor shown on everything already filed under this vendor, in every app…"; **Cancel** and **Merge**. |
 | 5 | Click **Merge** with "Choose a vendor…" still selected. | The browser's required-field check stops it; nothing is merged. |
 | 6 | Choose Staples, click **Merge**. | The page reloads with "Merged 1 vendor into Staples. <N+2> receipts now show Staples."; Heic Shop is gone and Staples' row says "Also read as “Heic Shop”". `H1` and `A1` now show Staples. |
 

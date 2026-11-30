@@ -21,4 +21,3 @@
 <p class="mt-3 text-xs text-gray-500 dark:text-gray-400">
     {% if last %}Last receipt {{ last|fdate }}. {% endif %}Processed receipts only, in the same way as the reports; currencies are never added together.{% if trashed_count %} {{ trashed_count }} more in the Trash.{% endif %}
 </p>
-<p class="mt-3 text-sm"><a href="{{ dashboard_url }}" class="text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-list mr-1" aria-hidden="true"></i>View receipts</a></p>

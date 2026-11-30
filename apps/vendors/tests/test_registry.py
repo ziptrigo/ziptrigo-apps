@@ -79,6 +79,56 @@ class TestTheRegistry:
         assert not registry.is_in_use(user.pk, vendor.pk + 1000)
 
 
+class TestUsageOf:
+    """`usage_of` reads the counts `annotate_usage` put on the vendors, and counts only what is
+    missing: one source of truth for the list, the suggestions and the merge dialogs."""
+
+    def test_the_annotations_are_read_without_counting_again(self, user):
+        vendor = make_vendor(user, 'ACME')
+        app = FakeApp(rows={1: vendor.pk, 2: vendor.pk})
+        registry.register(app.use())
+        annotated = list(registry.annotate_usage(Vendor.objects.filter(pk=vendor.pk)))
+        app.rows.clear()  # (a recount would now say nothing)
+
+        usage = registry.usage_of(user.pk, annotated)
+
+        assert [(use.label, rows) for use, rows in usage[vendor.pk] if use.label == 'fake'] == [
+            ('fake', 2)
+        ]
+
+    def test_a_vendor_loaded_without_the_annotation_is_counted(self, user):
+        vendor = make_vendor(user, 'ACME')
+        registry.register(FakeApp(rows={1: vendor.pk}).use())
+
+        usage = registry.usage_of(user.pk, [vendor])
+
+        assert [(use.label, rows) for use, rows in usage[vendor.pk]] == [('fake', 1)]
+
+    def test_an_app_without_annotate_is_counted_once_for_all_the_vendors(self, user):
+        first, second = make_vendor(user, 'ACME'), make_vendor(user, 'Beta')
+        app = FakeApp(rows={1: first.pk, 2: second.pk}, with_annotate=False)
+        counted = []
+        use = app.use()
+        registry.register(
+            registry.VendorUse(
+                label=use.label,
+                count=lambda user_id, ids: counted.append(list(ids)) or app.count(user_id, ids),
+            )
+        )
+        vendors = list(registry.annotate_usage(Vendor.objects.filter(user=user)))
+
+        usage = registry.usage_of(user.pk, vendors)
+
+        assert counted == [[first.pk, second.pk]] or counted == [[second.pk, first.pk]]
+        assert set(usage) == {first.pk, second.pk}
+
+    def test_vendors_nobody_uses_are_absent(self, user):
+        vendor = make_vendor(user, 'ACME')
+        registry.register(FakeApp().use())
+
+        assert registry.usage_of(user.pk, [vendor]) == {}
+
+
 class TestMerge:
     def test_every_app_moves_its_rows_and_hears_what_moved(self, user):
         keep, other = make_vendor(user, 'ACME'), make_vendor(user, 'Acme Supplies')

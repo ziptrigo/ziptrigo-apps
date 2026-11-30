@@ -1,6 +1,7 @@
 """What the vendor views share: ownership, the page a user came from, where an action goes next,
 and the 422 message responses."""
 
+from collections.abc import Sequence
 from typing import cast
 from urllib.parse import parse_qs, urlparse
 from uuid import UUID
@@ -34,14 +35,24 @@ def own_vendor(request: AuthenticatedHttpRequest, vendor_id: int) -> Vendor:
     return get_object_or_404(Vendor, pk=vendor_id, user=request.user)
 
 
-def parse(request_data, user) -> ParsedVendorFilters:
+def parse(
+    request_data, extra: Sequence[tuple[registry.VendorUse, registry.VendorTab]]
+) -> ParsedVendorFilters:
     """The tab, search and `from` of a query string (or of the page an htmx request was made
-    from), with the apps' extra tabs allowed."""
+    from). `extra` is the apps' extra tabs (`registry.extra_tabs(user)`, asked once per request by
+    the caller: each provider is called, and logged when it fails, once)."""
     return parse_vendor_filters(
         request_data,
-        tabs=[tab.key for _use, tab in registry.extra_tabs(user)],
+        tabs=[tab.key for _use, tab in extra],
         from_labels=[use.label for use in registry.uses()],
     )
+
+
+def from_label_of(request_data) -> str:
+    """The `from` of a query string alone (a page that has no tabs: a vendor's own)."""
+    return parse_vendor_filters(
+        request_data, from_labels=[use.label for use in registry.uses()]
+    ).from_label
 
 
 def from_query(from_label: str) -> str:

@@ -32,7 +32,7 @@
                 class="ml-auto rounded-md text-gray-500 dark:text-gray-400 hover:underline">Clear</button>
     </div>
 
-    <ul class="divide-y divide-gray-200 dark:divide-gray-700 rounded-xl border border-gray-200 dark:border-gray-700">
+    <ul class="divide-y divide-gray-200 dark:divide-gray-700 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-sm">
         <li class="hidden md:grid md:grid-cols-[{{ grid_columns }}] gap-x-4 px-4 py-2 text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">
             <span></span><span>Vendor</span>
             {% for column in columns %}<span class="{% if column.numeric %}text-right{% endif %}">{% if column.icon %}<i class="{{ column.icon }} mr-1" aria-hidden="true"></i>{% endif %}{{ column.heading }}</span>
@@ -41,10 +41,9 @@
         {% for vendor in vendors %}
         {% include 'vendors/partials/row.html' %}
         {% empty %}
-        <li class="px-4 py-12 text-center sm:px-6">
-            <p class="text-sm text-gray-500 dark:text-gray-400">
-                {% if parsed.is_filtered %}No vendors found.{% else %}No vendors yet. They appear here as your receipts are read.{% endif %}
-            </p>
+        <li>
+            {% if parsed.is_filtered %}{% include 'core/partials/empty_state.html' with icon='fas fa-magnifying-glass' title='No vendors found' text='Try other filters or a different search.' %}
+            {% else %}{% include 'core/partials/empty_state.html' with icon='fas fa-store' title='No vendors yet' text='They appear here as soon as something is filed under one.' %}{% endif %}
         </li>
         {% endfor %}
     </ul>

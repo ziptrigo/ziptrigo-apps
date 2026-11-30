@@ -38,7 +38,7 @@ def vendor_suggest(request: AuthenticatedHttpRequest) -> HttpResponse:
         annotate=registry.annotate_usage,
         popularity='usage_total' if popular else None,
     )
-    usage = registry.usage_by_vendor(user_id(request), [vendor.pk for vendor in found])
+    usage = registry.usage_of(user_id(request), found)  # (the counts came with the vendors)
     entries: list[dict[str, Any]] = [
         {
             'vendor': vendor,

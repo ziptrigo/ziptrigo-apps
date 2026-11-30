@@ -9,18 +9,22 @@ hooks where they used to touch `Receipt` directly.
 The hooks:
 
 ``count(user_id, vendor_ids) -> {vendor id: rows}``
-    How many rows of the app use each vendor, **whatever their state** (Receipts counts the ones in
-    the Trash too: a trashed receipt still references its vendor). A vendor id missing from the
-    answer, or mapped to 0, is not used. Delete is refused while any app counts a row, and an
-    unvetted vendor no app uses is dropped (`drop_if_orphan`). `user_id` rather than a user so the
-    orphan check, which runs inside a receipt's transaction, costs no extra query.
+    The **guard**: how many rows of the app reference each vendor, **whatever their state** (Receipts
+    counts the ones in the Trash and an unfinished upload too: they all reference the vendor, and the
+    database refuses to delete a vendor a row points at). A vendor id missing from the answer, or
+    mapped to 0, is not used. Delete is refused while any app counts a row, and an unvetted vendor no
+    app uses is dropped (`drop_if_orphan`). `user_id` rather than a user so the orphan check, which
+    runs inside a receipt's transaction, costs no extra query.
 ``exists(user_id, vendor_id) -> bool``
-    Optional. Whether any row of the app uses the vendor: a cheap `.exists()` for the single-vendor
-    questions (delete, `drop_if_orphan`). Without it, `count` answers.
+    Optional. The guard for one vendor: whether any row of the app references it, a cheap `.exists()`
+    for the single-vendor questions (delete, `drop_if_orphan`). Without it, `count` answers.
 ``annotate(queryset) -> queryset``
-    Optional. Adds an integer annotation named ``<label>_count`` (the same number `count` gives) to a
-    queryset of vendors, in one query, for the admin's "In use" column and its sorting; an app
-    without it is counted one vendor at a time with `count`.
+    Optional. The **display** number: adds an integer annotation named ``<label>_count`` to a queryset
+    of vendors, in the same query, for the list ("in use"), the vendor field's suggestions, the merge
+    dialogs, the admin's "In use" column and its sorting. It counts what the user can see under the
+    vendor (Receipts: finished uploads, live or in the Trash), so it can be lower than `count` by
+    rows the user can't see yet (an unfinished upload); `usage_of` reads it and asks `count` only for
+    an app without it or a vendor that was loaded without it.
 ``reassign(keep, others) -> list``
     Merge: re-point the app's rows from the vendors `others` to `keep`. Runs inside the merge
     transaction, **after** the vendor rows are locked (`FOR NO KEY UPDATE`, in id order), so an app's
@@ -45,15 +49,19 @@ app order (`apps.core.products.products_for`), a switched-off app included: its 
 ``column(user, vendors) -> VendorColumn | None``
     One column on the list, for the page's `vendors` (at most 50) in **one or two queries in all**,
     never one per row. `VendorColumn` is a heading, an icon, a template rendered once per vendor
-    with `cell` (that vendor's entry of `cells`, `{}` when it has none) and `vendor` in its context,
-    and whether the column is right-aligned (`numeric`) and how wide it is.
+    with `cell` (that vendor's entry of `cells`, `{}` when it has none) and `vendor` in its context
+    (and no request: it is rendered up to 50 times a page, so a context processor would run for each),
+    and whether the column is right-aligned (`numeric`) and how wide it is. A cell whose template
+    raises says "Not available right now" for that cell only.
 ``section(user, vendor) -> VendorSection | None``
     One section on the vendor's page: a template and its context (the shape of
-    `apps.core.app_actions.AppActions`), laid out in a card headed with the app's icon and name.
+    `apps.core.app_actions.AppActions`), laid out in a card headed with the app's icon and name and,
+    when it gives `link_url` and `link_label`, a link on the right of that header.
 ``tabs(user) -> [VendorTab]``
     Extra tabs on the list after All / To vet / Vetted (W-9 Tracker's "No W-9"). A `VendorTab` is a
     `key` (what `?status=` carries), a label and `narrow`, a function from the user's vendors
-    queryset to the ones the tab lists; its count is that queryset's length.
+    queryset to the ones the tab lists; its count is that queryset's length. A tab whose `narrow`
+    raises, or returns a queryset that fails when it is evaluated, is logged and left out.
 
 The vendor field's suggestions are ordered vetted first, then by how many rows the apps have under
 each vendor (the sum of every app's `annotate` count), then by name: an app gets its vendors
@@ -122,6 +130,9 @@ class VendorSection:
     context: dict[str, Any] = field(default_factory=dict)
     scripts: tuple[str, ...] = ()
     """Static paths of scripts the section needs, written once each as classic scripts."""
+    link_url: str = ''
+    """A link in the card's header, next to the app's name ("View receipts"); none when empty."""
+    link_label: str = ''
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,6 +250,27 @@ def usage_by_vendor(
         for vendor_id, rows in use.count(user_id, vendor_ids).items():
             if rows:
                 found.setdefault(vendor_id, []).append((use, rows))
+    return found
+
+
+def usage_of(user_id: UUID, vendors: Sequence[Vendor]) -> dict[int, list[tuple[VendorUse, int]]]:
+    """Like `usage_by_vendor` for these `vendors`, but reading the number each app's `annotate`
+    already put on them (`<label>_count`, see `annotate_usage`) instead of counting again: one
+    source of truth, no extra query. An app without `annotate`, or a vendor loaded without it, is
+    counted with `count` (one call per app for all such vendors)."""
+    found: dict[int, list[tuple[VendorUse, int]]] = {}
+    for use in uses():
+        missing: list[int] = []
+        for vendor in vendors:
+            rows = getattr(vendor, use.count_field, None) if use.annotate is not None else None
+            if rows is None:
+                missing.append(vendor.pk)
+            elif rows:
+                found.setdefault(vendor.pk, []).append((use, rows))
+        if missing:
+            for vendor_id, rows in use.count(user_id, missing).items():
+                if rows:
+                    found.setdefault(vendor_id, []).append((use, rows))
     return found
 
 

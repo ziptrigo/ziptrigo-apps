@@ -20,7 +20,7 @@
                     class="btn inline-flex items-center rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-sm hover:bg-gray-50 dark:hover:bg-gray-700">
                 <i class="fas fa-pen mr-1.5" aria-hidden="true"></i>Rename&hellip;
             </button>
-            <button type="button" hx-get="{% url 'vendors:merge' %}?from={{ vendor.pk }}&amp;next={{ self_url|urlencode:'' }}&amp;then=detail"
+            <button type="button" hx-get="{% url 'vendors:merge' %}?source={{ vendor.pk }}&amp;next={{ self_url|urlencode:'' }}&amp;then=detail"
                     hx-target="#vendor-modal" hx-swap="innerHTML" hx-disabled-elt="this"
                     class="btn inline-flex items-center rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-sm hover:bg-gray-50 dark:hover:bg-gray-700">
                 <i class="fas fa-code-merge mr-1.5" aria-hidden="true"></i>Merge into&hellip;
@@ -36,8 +36,10 @@
                 </button>
             </form>
             {% if in_use %}
-            <span aria-disabled="true" title="Only a vendor with no {{ in_use_nouns }} can be deleted. Merge it into another vendor instead."
-                  class="inline-flex cursor-not-allowed items-center rounded-lg border border-gray-200 dark:border-gray-700 px-3 py-1.5 text-sm text-gray-400 dark:text-gray-500"><i class="fas fa-trash mr-1.5" aria-hidden="true"></i>Delete</span>
+            <button type="button" aria-disabled="true" aria-describedby="vendor-delete-reason"
+                    class="inline-flex cursor-not-allowed items-center rounded-lg border border-gray-200 dark:border-gray-700 px-3 py-1.5 text-sm text-gray-400 dark:text-gray-500">
+                <i class="fas fa-trash mr-1.5" aria-hidden="true"></i>Delete
+            </button>
             {% else %}
             <button type="button" @click="show($el)"
                     data-url="{% url 'vendors:delete' vendor.pk %}?next={{ list_url|urlencode:'' }}"
@@ -51,6 +53,11 @@
         </div>
     </div>
 
+    {% if in_use %}<p id="vendor-delete-reason" class="mb-2 text-sm text-gray-600 dark:text-gray-400">Only a vendor with no {{ in_use_nouns }} can be deleted. Merge it into another vendor instead.</p>{% endif %}
+
+    {# Where a refused action says why when the dialog that asked is gone (the vendor was merged or deleted from another tab). #}
+    <div id="vendor-msg" role="status" aria-live="polite" class="mb-2 text-sm"></div>
+
     <p class="mb-6 text-sm text-gray-600 dark:text-gray-400" id="vendor-aliases">
         {% if aliases %}Also known as {% for alias in aliases %}&ldquo;{{ alias.name }}&rdquo; ({{ alias.source }}){% if not forloop.last %}, {% endif %}{% endfor %}.{% else %}No other names yet. A name this vendor is read as, merged in or renamed from is listed here.{% endif %}
     </p>
@@ -59,8 +66,11 @@
     <div class="grid gap-4 md:grid-cols-2">
         {% for section in sections %}
         <section data-vendor-section="{{ section.label }}" aria-labelledby="vendor-section-{{ section.label }}"
-                 class="rounded-xl border border-gray-200 dark:border-gray-700 p-5">
-            <h2 id="vendor-section-{{ section.label }}" class="mb-3 font-semibold text-gray-900 dark:text-gray-100"><i class="{{ section.icon }} mr-1.5 text-gray-500 dark:text-gray-400" aria-hidden="true"></i>{{ section.name }}</h2>
+                 class="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-5 shadow-sm">
+            <div class="mb-3 flex items-center justify-between gap-3">
+                <h2 id="vendor-section-{{ section.label }}" class="font-semibold text-gray-900 dark:text-gray-100"><i class="{{ section.icon }} mr-1.5 text-gray-500 dark:text-gray-400" aria-hidden="true"></i>{{ section.name }}</h2>
+                {% if section.link_url %}<a href="{{ section.link_url }}" class="text-sm text-sage-600 dark:text-sage-300 hover:underline">{{ section.link_label }}</a>{% endif %}
+            </div>
             {% if section.html %}{{ section.html }}{% else %}<p class="text-sm text-gray-500 dark:text-gray-400">Not available right now.</p>{% endif %}
         </section>
         {% endfor %}

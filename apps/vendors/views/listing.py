@@ -5,6 +5,10 @@ re-fetches `vendors:list-partial` into `#vendor-list` and `HX-Push-Url` keeps th
 in the address bar. What each app shows about a vendor is its column (`apps.vendors.registry`).
 """
 
+import logging
+from collections.abc import Sequence
+from typing import Any
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
@@ -24,6 +28,8 @@ from ..services import list_vendors, vendor_counts, with_alias_names
 from ..services.providers import attach_cells, grid_template, list_columns
 from .common import back_link, current_query, list_url, next_url, parse, user_id, with_query
 
+logger = logging.getLogger(__name__)
+
 _ALSO_READ_AS_SHOWN = 3
 
 
@@ -36,26 +42,68 @@ def in_use_nouns() -> str:
     return nouns[0] if nouns else 'records'
 
 
-def list_context(
-    request: AuthenticatedHttpRequest, parsed: ParsedVendorFilters, page: str | None
-) -> dict:
-    user = request.user
-    extra = registry.extra_tabs(user)
-    extra_by_key = {tab.key: tab for _use, tab in extra}
-
-    builtin = parsed.status if parsed.status not in extra_by_key else DEFAULT_VENDOR_TAB
-    queryset = list_vendors(user, status=builtin, q=parsed.q)
-    if parsed.status in extra_by_key:
-        queryset = extra_by_key[parsed.status].narrow(queryset)
+def _page_of(queryset, page: str | None) -> tuple[Any, list[Vendor]]:
+    """One page of `queryset`, evaluated now (so a queryset that fails does it here)."""
     page_obj = Paginator(queryset, VENDOR_PAGE_SIZE).get_page(page)
-    vendors: list[Vendor] = list(page_obj.object_list)
+    return page_obj, list(page_obj.object_list)
+
+
+def _tab_counts(
+    user, extra: Sequence[tuple[registry.VendorUse, registry.VendorTab]]
+) -> dict[str, tuple[registry.VendorTab, int]]:
+    """Each extra tab with the number of vendors it lists. A tab whose `narrow` raises, or whose
+    queryset fails when counted, is logged and left out."""
+    base = Vendor.objects.filter(user=user)
+    found: dict[str, tuple[registry.VendorTab, int]] = {}
+    for use, tab in extra:
+        try:
+            found[tab.key] = (tab, tab.narrow(base).count())
+        except Exception:
+            logger.exception('Vendor tab %s of %s failed', tab.key, use.label)
+    return found
+
+
+def list_context(
+    request: AuthenticatedHttpRequest,
+    parsed: ParsedVendorFilters,
+    page: str | None,
+    extra: Sequence[tuple[registry.VendorUse, registry.VendorTab]],
+) -> dict:
+    """The list's context. `extra` is the apps' extra tabs (`registry.extra_tabs`, asked once per
+    request by the caller). Apps' tabs are guarded: one that fails is left out and, when it was the
+    one asked for, the list falls back to All."""
+    user = request.user
+    extra_tabs = _tab_counts(user, extra)
+    if parsed.status not in extra_tabs and parsed.status not in dict(VENDOR_TABS):
+        parsed.reset_status()  # an extra tab that failed above
+
+    # (The apps' counts ride along in the same query: `in_use` and the merge dialogs read them.)
+    def plain():
+        return list_vendors(
+            user, status=parsed.status, q=parsed.q, annotate=registry.annotate_usage
+        )
+
+    page_obj = vendors = None
+    if parsed.status in extra_tabs:
+        tab = extra_tabs[parsed.status][0]
+        base = list_vendors(
+            user, status=DEFAULT_VENDOR_TAB, q=parsed.q, annotate=registry.annotate_usage
+        )
+        try:
+            page_obj, vendors = _page_of(tab.narrow(base), page)
+        except Exception:
+            logger.exception('Vendor tab %s failed when listing', tab.key)
+            del extra_tabs[parsed.status]
+            parsed.reset_status()
+    if page_obj is None or vendors is None:
+        page_obj, vendors = _page_of(plain(), page)
 
     with_alias_names(vendors)
     for vendor in vendors:
         names = getattr(vendor, 'also_read_as')
         setattr(vendor, 'also_shown', names[:_ALSO_READ_AS_SHOWN])
         setattr(vendor, 'also_more', max(len(names) - _ALSO_READ_AS_SHOWN, 0))
-    in_use = registry.usage_by_vendor(user_id(request), [vendor.pk for vendor in vendors])
+    in_use = registry.usage_of(user_id(request), vendors)
     for vendor in vendors:
         setattr(vendor, 'in_use', vendor.pk in in_use)
     columns = list_columns(user, vendors)
@@ -63,8 +111,7 @@ def list_context(
 
     counts = vendor_counts(user)
     tab_defs = [(key, label, counts[key]) for key, label in VENDOR_TABS]
-    base = Vendor.objects.filter(user=user)
-    tab_defs += [(tab.key, tab.label, tab.narrow(base).count()) for _use, tab in extra]
+    tab_defs += [(tab.key, tab.label, count) for tab, count in extra_tabs.values()]
     tabs = []
     for key, label, count in tab_defs:
         query = parsed.query(status=None if key == DEFAULT_VENDOR_TAB else key)
@@ -104,9 +151,10 @@ def list_context(
 @require_GET
 @ensure_csrf_cookie
 def vendors_page(request: AuthenticatedHttpRequest) -> HttpResponse:
-    parsed = parse(request.GET, request.user)
+    extra = registry.extra_tabs(request.user)
+    parsed = parse(request.GET, extra)
     return render(
-        request, 'vendors/list.html', list_context(request, parsed, request.GET.get('page'))
+        request, 'vendors/list.html', list_context(request, parsed, request.GET.get('page'), extra)
     )
 
 
@@ -114,12 +162,13 @@ def vendors_page(request: AuthenticatedHttpRequest) -> HttpResponse:
 @require_GET
 def vendor_list(request: AuthenticatedHttpRequest) -> HttpResponse:
     """The list partial. Opened directly (not by htmx) it goes to the full page instead."""
-    parsed = parse(request.GET, request.user)
+    extra = registry.extra_tabs(request.user)
+    parsed = parse(request.GET, extra)
     page = request.GET.get('page')
     if not is_htmx(request):
         return redirect(with_query(reverse('vendors:list'), parsed.query(page=page)))
 
-    context = list_context(request, parsed, page)
+    context = list_context(request, parsed, page, extra)
     context['oob_tabs'] = True
     response = render(request, 'vendors/partials/list.html', context)
     response['HX-Push-Url'] = with_query(reverse('vendors:list'), context['page_query'])
@@ -134,7 +183,8 @@ def list_response(request: AuthenticatedHttpRequest, *, notice: str = '') -> Htt
             messages.success(request, notice)
         return redirect(next_url(request, list_url()))
     data = current_query(request)
-    context = list_context(request, parse(data, request.user), data.get('page'))
+    extra = registry.extra_tabs(request.user)
+    context = list_context(request, parse(data, extra), data.get('page'), extra)
     context['notice'] = notice
     context['oob_tabs'] = True
     return render(request, 'vendors/partials/list.html', context)

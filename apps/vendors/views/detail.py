@@ -14,7 +14,7 @@ from .. import registry
 from ..models import VendorAlias
 from ..services import normalize_key
 from ..services.providers import page_sections
-from .common import detail_url, list_url, own_vendor, parse, user_id
+from .common import detail_url, from_label_of, list_url, own_vendor, user_id
 from .listing import in_use_nouns
 
 #: How the page says where a name came from (`VendorAliasSource`); a source added later falls back
@@ -31,7 +31,7 @@ SOURCE_WORDS = {
 @ensure_csrf_cookie
 def vendor_detail(request: AuthenticatedHttpRequest, vendor_id: int) -> HttpResponse:
     vendor = own_vendor(request, vendor_id)
-    from_label = parse(request.GET, request.user).from_label
+    from_label = from_label_of(request.GET)
     own_key = normalize_key(vendor.name)
     aliases = [
         {

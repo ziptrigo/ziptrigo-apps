@@ -2,6 +2,7 @@
 rename, merge, delete, the field's suggestions) are `apps.vendors`'; what stays here is what only
 makes sense for one receipt: the context of the field and its "Mark as vetted" button."""
 
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.http import HttpResponse
@@ -40,20 +41,32 @@ def vendor_field_context(receipt: Receipt) -> dict:
     }
 
 
+def _refused(
+    request: AuthenticatedHttpRequest, receipt: Receipt, lines: list[str] | str
+) -> HttpResponse:
+    """A refused "Mark as vetted": the message slot of the receipt's form for htmx; a flash message
+    and a redirect back to the receipt without it."""
+    if is_htmx(request):
+        return message_response(request, lines, retarget='#receipt-form-msg')
+    for line in [lines] if isinstance(lines, str) else lines:
+        messages.error(request, line)
+    return redirect('receipts:detail', receipt_id=receipt.pk)
+
+
 @login_required
 @require_POST
 def vet_vendor(request: AuthenticatedHttpRequest, receipt_id: str) -> HttpResponse:
     """The receipt page's "Mark as vetted": vet this receipt's vendor and answer the vendor field
-    again (a redirect to the receipt without htmx)."""
-    receipt = owned_receipt(request, receipt_id)  # first, so that a 404 means nothing was vetted
+    again (a redirect to the receipt without htmx). A receipt in the Trash is a 404, as the page
+    has no button for it."""
+    # (Looked up first, so that a 404 means nothing was vetted.)
+    receipt = owned_receipt(request, receipt_id, trashed=False)
     if receipt.vendor_ref_id is None:
-        return message_response(
-            request, 'This receipt has no vendor.', retarget='#receipt-form-msg'
-        )
+        return _refused(request, receipt, 'This receipt has no vendor.')
     try:
         set_vetted(request.user, [receipt.vendor_ref_id], True)
     except ValidationError as exc:
-        return message_response(request, exc.messages, retarget='#receipt-form-msg')
+        return _refused(request, receipt, exc.messages)
     receipt = owned_receipt(request, receipt_id)  # (again: its vendor was just vetted)
     if not is_htmx(request):
         return redirect('receipts:detail', receipt_id=receipt.pk)

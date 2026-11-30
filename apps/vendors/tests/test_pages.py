@@ -16,13 +16,14 @@ from django.urls import reverse
 from apps.receipts.models import ReceiptStatus
 from apps.receipts.tests.factories import create_vendor
 from apps.vendors import registry
-from apps.vendors.models import Vendor
+from apps.vendors.models import Vendor, VendorAlias, VendorAliasSource
 
 from .support import FakeApp, fake_product, make_vendor
 
 pytestmark = [pytest.mark.django_db, pytest.mark.unit]
 
 HX = {'HTTP_HX_REQUEST': 'true'}
+HX_FROM_LIST = {**HX, 'HTTP_HX_CURRENT_URL': '/vendors/?status=no_forms'}
 
 
 def column_for(user, vendors):
@@ -137,7 +138,9 @@ class TestColumns:
             vendor = create_vendor(funded_user, f'Big {index:02d}')
             make_receipt(vendor=vendor.name, vendor_ref=vendor, status=ReceiptStatus.PROCESSED)
 
-        assert queries() == few
+        # Session, user, the page's count and rows, the alias names, Receipts' column, the tab
+        # counts, the extra tab's count and the bell: the apps' own counts ride along in the rows.
+        assert queries() == few and few <= 9
 
     def test_the_receipts_cell_counts_live_and_trashed_receipts_and_links_to_the_dashboard(
         self, web, funded_user, make_receipt
@@ -205,6 +208,205 @@ class TestTabs:
         assert 'Vendor tabs of fake failed' in caplog.text
 
 
+class TestTabsThatFail:
+    """`VendorTab.narrow` is the app's code like the rest of the hooks: it is read-only and caught."""
+
+    def test_a_narrow_that_raises_leaves_the_tab_out_and_the_page_up(
+        self, web, funded_user, forms_app, caplog
+    ):
+        make_vendor(funded_user, 'Alpha')
+
+        def boom(qs):
+            raise RuntimeError('narrow broke')
+
+        registry.register(
+            replace(
+                forms_app.registered,
+                tabs=lambda user: [
+                    registry.VendorTab(key='no_forms', label='No form', narrow=boom)
+                ],
+            )
+        )
+
+        for params in ({}, {'status': 'no_forms'}):
+            with caplog.at_level(logging.ERROR):
+                response = web.get(reverse('vendors:list'), params)
+
+            content = response.content.decode()
+            assert response.status_code == 200 and 'Select Alpha' in content
+            assert 'No form' not in content
+        assert 'Vendor tab no_forms of fake failed' in caplog.text
+
+    def test_a_queryset_that_fails_when_listed_falls_back_to_all(
+        self, web, funded_user, forms_app, caplog
+    ):
+        make_vendor(funded_user, 'Alpha')
+        calls = []
+
+        def narrow(qs):
+            calls.append(1)
+            if len(calls) == 1:  # the count of the tab is fine
+                return qs
+            raise RuntimeError('page broke')  # listing it is not
+
+        registry.register(
+            replace(
+                forms_app.registered,
+                tabs=lambda user: [
+                    registry.VendorTab(key='no_forms', label='No form', narrow=narrow)
+                ],
+            )
+        )
+
+        with caplog.at_level(logging.ERROR):
+            response = web.get(reverse('vendors:list'), {'status': 'no_forms'})
+
+        content = response.content.decode()
+        assert response.status_code == 200 and 'Select Alpha' in content
+        assert 'No form' not in content and 'status=no_forms' not in content
+        assert 'Vendor tab no_forms failed when listing' in caplog.text
+
+    def test_a_queryset_that_fails_when_counted_is_left_out(self, web, funded_user, forms_app):
+        make_vendor(funded_user, 'Alpha')
+        registry.register(
+            replace(
+                forms_app.registered,
+                tabs=lambda user: [
+                    registry.VendorTab(
+                        key='no_forms',
+                        label='No form',
+                        narrow=lambda qs: qs.extra(where=['no_such_column = 1']),
+                    )
+                ],
+            )
+        )
+
+        for response in (
+            web.get(reverse('vendors:list'), {'status': 'no_forms'}),
+            web.get(reverse('vendors:list-partial'), {'status': 'no_forms'}, **HX),
+        ):
+            content = response.content.decode()
+            assert response.status_code == 200 and 'Select Alpha' in content
+            assert 'No form' not in content
+
+    def test_the_tab_providers_are_asked_once_per_request(self, web, funded_user, forms_app):
+        alpha = make_vendor(funded_user, 'Alpha')
+        asked = []
+
+        def tabs(user):
+            asked.append(1)
+            return []
+
+        registry.register(replace(forms_app.registered, tabs=tabs))
+
+        web.get(reverse('vendors:list'), {'status': 'no_forms'})
+        assert len(asked) == 1
+        web.get(reverse('vendors:list-partial'), {'status': 'no_forms'}, **HX)
+        assert len(asked) == 2
+        web.post(reverse('vendors:vet'), {'ids': [alpha.pk]}, **HX_FROM_LIST)
+        assert len(asked) == 3
+
+
+class TestCellsThatFail:
+    def test_a_cell_template_that_raises_says_so_for_that_cell_only(
+        self, web, funded_user, forms_app, caplog, tmp_path
+    ):
+        make_vendor(funded_user, 'ACME')
+        cell = tmp_path / 'vendors' / 'tests' / 'forms_cell.html'
+        cell.write_text("{% url 'no-such-url' %}")
+
+        with caplog.at_level(logging.ERROR):
+            response = web.get(reverse('vendors:list'))
+
+        content = response.content.decode()
+        forms_cell = content.split('data-app-cell="fake"')[1].split('</div>')[0]
+        assert response.status_code == 200 and 'ACME' in content
+        assert 'Not available right now.' in forms_cell
+        assert 'Vendor cell of fake failed' in caplog.text
+        assert 'aria-label="0 receipts from ACME"' in content  # Receipts' cell is fine
+
+    def test_a_template_that_cannot_be_found_fails_the_whole_column(
+        self, web, funded_user, forms_app, caplog
+    ):
+        make_vendor(funded_user, 'ACME')
+        make_vendor(funded_user, 'Beta')
+        registry.register(
+            replace(
+                forms_app.registered,
+                column=lambda user, vendors: registry.VendorColumn(
+                    heading='Forms', template='vendors/tests/missing.html'
+                ),
+            )
+        )
+
+        with caplog.at_level(logging.ERROR):
+            response = web.get(reverse('vendors:list'))
+
+        assert response.status_code == 200
+        assert response.content.decode().count('Not available right now.') == 2
+        assert 'Vendor column template of fake failed' in caplog.text
+
+
+class TestQueryCounts:
+    def get(self, web, name, *args, **params) -> int:
+        with CaptureQueriesContext(connection) as captured:
+            assert web.get(reverse(f'vendors:{name}', args=args), params, **HX).status_code == 200
+        return len(captured)
+
+    def test_a_vendors_page_costs_the_same_however_many_names_and_years_it_has(
+        self, web, funded_user, make_receipt
+    ):
+        vendor = create_vendor(funded_user, 'ACME', aliases=('Acme One',))
+        make_receipt(vendor='ACME', vendor_ref=vendor, status=ReceiptStatus.PROCESSED)
+        few = self.get(web, 'detail', vendor.pk)
+
+        for index in range(12):
+            VendorAlias.objects.create(
+                user=funded_user,
+                vendor=vendor,
+                key=f'name{index}',
+                name=f'Name {index}',
+                source=VendorAliasSource.EXTRACTED,
+            )
+            make_receipt(
+                vendor='ACME',
+                vendor_ref=vendor,
+                receipt_date=date(2000 + index, 1, 1),
+                amount=Decimal('5'),
+                currency='USD' if index % 2 else 'EUR',
+                status=ReceiptStatus.PROCESSED,
+            )
+
+        assert self.get(web, 'detail', vendor.pk) == few and few <= 9
+
+    def test_the_merge_dialogs_cost_the_same_however_many_vendors_there_are(
+        self, web, funded_user, make_receipt
+    ):
+        first = create_vendor(funded_user, 'First')
+        second = create_vendor(funded_user, 'Second')
+        make_receipt(vendor='First', vendor_ref=first, status=ReceiptStatus.PROCESSED)
+        into = self.get(web, 'merge', source=first.pk)
+        several = self.get(web, 'merge', ids=[first.pk, second.pk])
+        for index in range(30):
+            other = create_vendor(funded_user, f'Other {index:02d}')
+            make_receipt(vendor=other.name, vendor_ref=other, status=ReceiptStatus.PROCESSED)
+
+        assert self.get(web, 'merge', source=first.pk) == into and into <= 4
+        assert self.get(web, 'merge', ids=[first.pk, second.pk]) == several and several <= 3
+
+    def test_the_suggestions_cost_the_same_however_many_vendors_match(
+        self, web, funded_user, make_receipt
+    ):
+        vendor = create_vendor(funded_user, 'Shop 0')
+        make_receipt(vendor='Shop 0', vendor_ref=vendor, status=ReceiptStatus.PROCESSED)
+        few = self.get(web, 'suggest', q='Shop')
+        for index in range(1, 8):
+            other = create_vendor(funded_user, f'Shop {index}')
+            make_receipt(vendor=other.name, vendor_ref=other, status=ReceiptStatus.PROCESSED)
+
+        assert self.get(web, 'suggest', q='Shop') == few and few <= 4
+
+
 class TestFrom:
     def test_from_sets_the_back_link(self, web, funded_user):
         content = web.get(reverse('vendors:list'), {'from': 'receipts'}).content.decode()
@@ -260,7 +462,7 @@ class TestFrom:
     def test_from_is_not_a_filter(self, web, funded_user):
         content = web.get(reverse('vendors:list'), {'from': 'receipts'}).content.decode()
 
-        assert 'No vendors yet.' in content  # not "No vendors found."
+        assert 'No vendors yet' in content  # not "No vendors found."
 
 
 class TestDetail:
@@ -455,7 +657,7 @@ class TestActionsFromTheVendorPage:
 
         response = web.get(
             reverse('vendors:merge'),
-            {'from': vendor.pk, 'then': 'detail', 'next': '/vendors/'},
+            {'source': vendor.pk, 'then': 'detail', 'next': '/vendors/'},
             **HX,
         )
 
@@ -478,6 +680,142 @@ class TestActionsFromTheVendorPage:
         assert response.status_code == 302 and response['Location'] == page
         vendor.refresh_from_db()
         assert vendor.vetted_at is not None
+
+
+class TestDetailMarkup:
+    """The detail and list pages against the design checklist (docs/ui-design/README.md, 16)."""
+
+    @pytest.fixture
+    def used(self, funded_user, make_receipt):
+        vendor = create_vendor(funded_user, 'ACME', vetted=True)
+        make_receipt(
+            vendor='ACME',
+            vendor_ref=vendor,
+            receipt_date=date(2026, 10, 9),
+            amount=Decimal('5'),
+            currency='USD',
+            status=ReceiptStatus.PROCESSED,
+        )
+        return vendor
+
+    def test_the_cards_have_a_shadow_and_the_apps_link_sits_in_the_header(self, web, used):
+        content = web.get(reverse('vendors:detail', args=[used.pk])).content.decode()
+
+        card = content.split('data-vendor-section="receipts"')[1].split('</section>')[0]
+        opening = content.split('data-vendor-section="receipts"')[1].split('>')[0]
+        assert 'shadow-sm' in opening and 'bg-white' in opening
+        header, body = card.split('<table', 1)
+        assert 'View receipts' in header and 'View receipts' not in body
+        assert f'href="{reverse("receipts:dashboard")}?vendor={used.pk}"' in header
+
+    def test_a_disabled_delete_gives_its_reason_to_everyone(self, web, used):
+        content = web.get(reverse('vendors:detail', args=[used.pk])).content.decode()
+
+        assert (
+            '<button type="button" aria-disabled="true" aria-describedby="vendor-delete-reason"'
+            in content
+        )
+        reason = content.split('id="vendor-delete-reason"')[1].split('</p>')[0]
+        assert (
+            'Only a vendor with no receipts can be deleted. Merge it into another vendor' in reason
+        )
+
+    def test_a_disabled_row_delete_is_focusable_and_described(self, web, used):
+        content = web.get(reverse('vendors:list')).content.decode()
+
+        described = f'vendor-{used.pk}-delete-reason'
+        assert f'role="menuitem" aria-disabled="true" aria-describedby="{described}"' in content
+        reason = content.split(f'id="{described}"')[1].split('</p>')[0]
+        assert 'Only a vendor with no receipts can be deleted' in reason
+
+    def test_the_vendor_page_has_a_polite_message_slot(self, web, used):
+        content = web.get(reverse('vendors:detail', args=[used.pk])).content.decode()
+
+        assert '<div id="vendor-msg" role="status" aria-live="polite"' in content
+
+    def test_a_merge_for_a_vendor_that_is_gone_says_so_in_that_slot(self, web, funded_user):
+        keep = create_vendor(funded_user, 'ACME', vetted=True)
+        gone = create_vendor(funded_user, 'ACME Ind.')
+        gone_id = gone.pk
+        gone.delete()  # merged away or deleted from another tab
+
+        response = web.post(
+            reverse('vendors:merge'),
+            {'mode': 'into', 'ids': [gone_id], 'keep': keep.pk, 'then': 'detail'},
+            **HX,
+        )
+
+        assert response.status_code == 422 and response['HX-Retarget'] == '#vendor-msg'
+        assert 'Unknown vendor.' in response.content.decode()
+
+    def test_the_list_uses_the_shared_empty_state_and_pills(self, web, funded_user):
+        empty = web.get(reverse('vendors:list')).content.decode()
+
+        assert (
+            'No vendors yet' in empty
+            and 'h-11 w-11 items-center justify-center rounded-full' in empty
+        )
+        assert 'bg-white dark:bg-gray-800 shadow-sm' in empty
+
+        make_vendor(funded_user, 'ACME')
+        full = web.get(reverse('vendors:list')).content.decode()
+        tabs = full.split('aria-label="Vendor status"')[1].split('</nav>')[0]
+        assert 'inline-flex items-center whitespace-nowrap rounded-full' in tabs
+        assert 'bg-amber-50 text-amber-700' in tabs  # "To vet" is amber, the others gray
+
+    def test_a_search_with_no_match_says_so_without_an_invitation(self, web, funded_user):
+        make_vendor(funded_user, 'ACME')
+
+        content = web.get(reverse('vendors:list'), {'q': 'zzz'}).content.decode()
+
+        assert 'No vendors found' in content and 'Try other filters' in content
+
+
+class TestHostileInput:
+    def test_then_is_never_echoed_but_detail(self, web, funded_user):
+        vendor = create_vendor(funded_user, 'ACME')
+        other = create_vendor(funded_user, 'Other')
+        hostile = 'detail&next=//evil.example/'
+
+        for name, params in (
+            ('vendors:rename', {'then': hostile, 'next': '/vendors/'}),
+            ('vendors:merge', {'source': vendor.pk, 'then': hostile, 'next': '/vendors/'}),
+        ):
+            args = [vendor.pk] if name == 'vendors:rename' else []
+            content = web.get(reverse(name, args=args), params, **HX).content.decode()
+            assert 'evil' not in content and 'name="then"' not in content
+
+        # A clash re-renders the offer, which links back to the rename dialog: still nothing echoed.
+        response = web.post(
+            reverse('vendors:rename', args=[vendor.pk]),
+            {'name': other.name, 'then': hostile, 'next': '/vendors/'},
+            **HX,
+        )
+        assert response.status_code == 422 and 'evil' not in response.content.decode()
+
+        shown = web.get(
+            reverse('vendors:rename', args=[vendor.pk]), {'then': 'detail'}, **HX
+        ).content.decode()
+        assert 'name="then" value="detail"' in shown
+
+    def test_a_same_host_absolute_next_of_the_deleted_page_goes_to_the_list(self, web, funded_user):
+        vendor = create_vendor(funded_user, 'Empty Shop')
+        page = f'http://testserver{reverse("vendors:detail", args=[vendor.pk])}?from=receipts'
+
+        response = web.post(reverse('vendors:delete', args=[vendor.pk]), {'next': page})
+
+        assert response.status_code == 302 and response['Location'] == reverse('vendors:list')
+        assert not Vendor.objects.filter(pk=vendor.pk).exists()
+
+    def test_the_merge_dialog_takes_source_and_from_means_only_the_app(self, web, funded_user):
+        vendor = create_vendor(funded_user, 'ACME')
+        create_vendor(funded_user, 'Other')
+
+        by_source = web.get(reverse('vendors:merge'), {'source': vendor.pk}, **HX)
+        by_from = web.get(reverse('vendors:merge'), {'from': vendor.pk}, **HX)
+
+        assert by_source.status_code == 200 and 'Merge into' in by_source.content.decode()
+        assert by_from.status_code == 404
 
 
 class TestTheAccountMenu:

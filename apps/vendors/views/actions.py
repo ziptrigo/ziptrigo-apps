@@ -14,6 +14,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.http import HttpResponse
 from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.views.decorators.http import require_http_methods, require_POST
 
 from apps.accounts.http import AuthenticatedHttpRequest
@@ -48,6 +49,13 @@ _RENAME_NAMES_SHOWN = 3
 #: `then=detail` (from a vendor's own page): a merge that removes that vendor goes on to the page of
 #: the vendor it was merged into.
 THEN_DETAIL = 'detail'
+
+
+def _then(request: AuthenticatedHttpRequest) -> str:
+    """The `then` the page sent, normalised: `detail` or nothing, never anything else (it is
+    written into links and a hidden input, so no other value is echoed)."""
+    value = request.POST.get('then') or request.GET.get('then') or ''
+    return THEN_DETAIL if value == THEN_DETAIL else ''
 
 
 def _ids(values: list[str]) -> list[int]:
@@ -94,7 +102,7 @@ def vendor_delete(request: AuthenticatedHttpRequest, vendor_id: int) -> HttpResp
     else:
         messages.success(request, f'Deleted {name}.')
         # (A vendor's own page is gone with it.)
-        if target.split('?')[0] == detail_url(vendor_id).split('?')[0]:
+        if urlparse(target).path == reverse('vendors:detail', args=[vendor_id]):
             target = list_url()
     return redirect(target)
 
@@ -117,9 +125,7 @@ def _rename_context(
     modal says so), and the clash with another vendor when there is one."""
     with_alias_names([vendor])
     known = [vendor.name, *getattr(vendor, 'also_read_as')[:_RENAME_NAMES_SHOWN]]
-    usage = registry.usage_by_vendor(
-        user_id(request), [vendor.pk, *([clash.pk] if clash is not None else [])]
-    )
+    usage = registry.usage_of(user_id(request), [vendor, *([clash] if clash is not None else [])])
     return {
         'vendor': vendor,
         'name': vendor.name if name is None else name,
@@ -142,7 +148,7 @@ def vendor_rename(request: AuthenticatedHttpRequest, vendor_id: int) -> HttpResp
     vendor = own_vendor(request, vendor_id)
     default = list_url()
     target = next_url(request, default)
-    then = request.POST.get('then') or request.GET.get('then') or ''
+    then = _then(request)
 
     if request.method == 'GET':
         if not is_htmx(request):
@@ -226,8 +232,9 @@ def _merge_context(
     }
     if into:
         source = vendors[0]
-        targets = list(list_vendors(user).exclude(pk=source.pk))
-        usage = registry.usage_by_vendor(user_id(request), [source.pk, *(t.pk for t in targets)])
+        # (The counts come with the vendors, in the same query.)
+        targets = list(list_vendors(user, annotate=registry.annotate_usage).exclude(pk=source.pk))
+        usage = registry.usage_of(user_id(request), [source, *targets])
         _describe(targets, usage)
         targets.sort(key=_merge_order)
         _describe([source], usage)
@@ -239,7 +246,7 @@ def _merge_context(
             }
         )
     else:
-        usage = registry.usage_by_vendor(user_id(request), [vendor.pk for vendor in vendors])
+        usage = registry.usage_of(user_id(request), vendors)
         _describe(vendors, usage)
         ordered = sorted(vendors, key=_merge_order)
         context['vendors'] = ordered
@@ -267,19 +274,21 @@ def _merge_order(vendor: Vendor) -> tuple[bool, int, str]:
 @login_required
 @require_http_methods(['GET', 'POST'])
 def vendor_merge(request: AuthenticatedHttpRequest) -> HttpResponse:
-    """GET: the merge dialog for `ids` (choose the name to keep), or for `from` (one vendor:
+    """GET: the merge dialog for `ids` (choose the name to keep), or for `source` (one vendor:
     choose the vendor to merge it into). POST (`keep`, `ids`, and `mode=into` for the second kind):
     merge the others into `keep`; a refusal comes back as the form again with a 422."""
     default = list_url()
     target = next_url(request, default)
-    then = request.POST.get('then') or request.GET.get('then') or ''
+    then = _then(request)
 
     if request.method == 'GET':
         if not is_htmx(request):
             return redirect(default)
-        into = bool(request.GET.get('from'))
-        ids = _ids(request.GET.getlist('from' if into else 'ids'))
-        vendors = list(list_vendors(request.user).filter(pk__in=ids))
+        into = bool(request.GET.get('source'))
+        ids = _ids(request.GET.getlist('source' if into else 'ids'))
+        vendors = list(
+            list_vendors(request.user, annotate=registry.annotate_usage).filter(pk__in=ids)
+        )
         if len(vendors) != len(ids) or len(vendors) < (1 if into else 2):
             return HttpResponse(status=404)
         return render(
@@ -293,7 +302,10 @@ def vendor_merge(request: AuthenticatedHttpRequest) -> HttpResponse:
     keep_ids = _ids([request.POST.get('keep', '')])
     keep_id = keep_ids[0] if keep_ids else None
     by_id = {
-        vendor.pk: vendor for vendor in list_vendors(request.user).filter(pk__in={*ids, *keep_ids})
+        vendor.pk: vendor
+        for vendor in list_vendors(request.user, annotate=registry.annotate_usage).filter(
+            pk__in={*ids, *keep_ids}
+        )
     }
     selected = [by_id[pk] for pk in ids if pk in by_id]
     others = [vendor for vendor in selected if vendor.pk != keep_id]
@@ -308,7 +320,7 @@ def vendor_merge(request: AuthenticatedHttpRequest) -> HttpResponse:
     else:
         # What is filed under them now (all of it shows the kept name afterwards), told before the
         # merge moves it.
-        usage = registry.usage_by_vendor(user_id(request), list({*ids, keep_id}))
+        usage = registry.usage_of(user_id(request), [by_id[pk] for pk in {*ids, keep_id}])
         total = registry.usage_text(
             registry.merge_usage([usage.get(pk, []) for pk in {*ids, keep_id}])
         )

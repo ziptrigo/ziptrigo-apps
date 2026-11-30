@@ -17,7 +17,7 @@
     <div id="vendor-rename-clash" class="mt-3 rounded-xl border border-amber-600/40 dark:border-amber-400/40 bg-amber-50 dark:bg-gray-900 px-3 py-2 text-sm text-gray-700 dark:text-gray-300" role="alert">
         <p><i class="fas fa-triangle-exclamation mr-1 text-amber-600 dark:text-amber-400" aria-hidden="true"></i>You already have a vendor called <strong>{{ clash.name }}</strong> {% if clash_usage %}({{ clash_usage }}){% endif %}.</p>
         <p class="mt-1">Merge <strong>{{ vendor.name }}</strong> into it?{% if usage %} Its {{ usage }} will show &ldquo;{{ clash.name }}&rdquo;.{% endif %}</p>
-        <button type="button" hx-get="{% url 'vendors:rename' vendor.pk %}?next={{ next_url|urlencode:'' }}{% if then %}&amp;then={{ then }}{% endif %}"
+        <button type="button" hx-get="{% url 'vendors:rename' vendor.pk %}?next={{ next_url|urlencode:'' }}{% if then %}&amp;then={{ then|urlencode }}{% endif %}"
                 hx-target="#vendor-modal" hx-swap="innerHTML" hx-disabled-elt="unset"
                 class="mt-1 rounded-md text-sage-600 dark:text-sage-300 hover:underline">Use a different name</button>
     </div>
@@ -48,7 +48,7 @@
     {% endif %}
     <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">
         {% if usage %}All {{ usage }} from {{ vendor.name }} will show the new name.{% endif %}
-        Receipts read as {% for known in known_names %}&ldquo;{{ known }}&rdquo;{% if forloop.revcounter > 2 %}, {% elif forloop.revcounter == 2 %} or {% endif %}{% endfor %} will keep being matched to it.
+        Anything read as {% for known in known_names %}&ldquo;{{ known }}&rdquo;{% if forloop.revcounter > 2 %}, {% elif forloop.revcounter == 2 %} or {% endif %}{% endfor %} will keep being matched to this vendor.
     </p>
     <label class="mt-4 flex items-center gap-2 text-sm">
         <input type="checkbox" name="vetted" value="1" {% if vetted %}checked{% endif %}

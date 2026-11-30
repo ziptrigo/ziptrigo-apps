@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from django.http import HttpRequest
-from django.template.loader import render_to_string
+from django.template.loader import get_template, render_to_string
 from django.utils.safestring import SafeString, mark_safe
 
 from apps.accounts.models import User
@@ -48,6 +48,8 @@ class PageSection:
     icon: str
     html: SafeString | None
     scripts: tuple[str, ...] = ()
+    link_url: str = ''
+    link_label: str = ''
 
 
 def _product(label: str):
@@ -87,13 +89,35 @@ def list_columns(user: User, vendors: Sequence[Vendor]) -> list[ListColumn]:
 
 
 def attach_cells(vendors: Sequence[Vendor], columns: Sequence[ListColumn]) -> None:
-    """Set `cells` on each vendor: `[{'column': ListColumn, 'cell': dict}]`, one per column."""
+    """Set `cells` on each vendor: `[{'column': ListColumn, 'cell': dict, 'html': SafeString |
+    None}]`, one per column. Each cell is rendered here, in a `try` like a section: a column whose
+    template can't be loaded fails as a whole, one whose template raises for a vendor fails for that
+    cell, and the page stays up ("Not available right now": `html` is None). A cell is rendered
+    with `cell` and `vendor` only, with no request: it is done up to 50 times a page, and a context
+    processor would run each time."""
+    templates: dict[str, Any] = {}
+    for column in columns:
+        if column.failed:
+            continue
+        try:
+            templates[column.label] = get_template(column.template)
+        except Exception:
+            logger.exception('Vendor column template of %s failed', column.label)
+            column.failed = True
     for vendor in vendors:
-        setattr(
-            vendor,
-            'cells',
-            [{'column': column, 'cell': column.cells.get(vendor.pk, {})} for column in columns],
-        )
+        entries = []
+        for column in columns:
+            cell = column.cells.get(vendor.pk, {})
+            html: SafeString | None = None
+            if not column.failed:
+                try:
+                    html = mark_safe(
+                        templates[column.label].render({'cell': cell, 'vendor': vendor})
+                    )
+                except Exception:
+                    logger.exception('Vendor cell of %s failed', column.label)
+            entries.append({'column': column, 'cell': cell, 'html': html})
+        setattr(vendor, 'cells', entries)
 
 
 def grid_template(columns: Sequence[ListColumn]) -> str:
@@ -118,9 +142,9 @@ def page_sections(request: HttpRequest, user: User, vendor: Vendor) -> list[Page
             html: SafeString | None = mark_safe(
                 render_to_string(section.template, section.context, request=request)
             )
-            scripts = section.scripts
+            scripts, link_url, link_label = section.scripts, section.link_url, section.link_label
         except Exception:
             logger.exception('Vendor section of %s failed', use.label)
-            html, scripts = None, ()
-        sections.append(PageSection(use.label, name, icon, html, scripts))
+            html, scripts, link_url, link_label = None, (), '', ''
+        sections.append(PageSection(use.label, name, icon, html, scripts, link_url, link_label))
     return sections

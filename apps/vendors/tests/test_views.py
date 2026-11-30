@@ -126,7 +126,7 @@ class TestPage:
 
         assert 'Blue Bottle' in to_vet and 'Select ACME' not in to_vet
         assert 'Select ACME' in vetted and 'Blue Bottle' not in vetted
-        assert 'No vendors found.' in none
+        assert 'No vendors found' in none
 
     def test_a_bad_status_falls_back_to_all(self, web, acme):
         content = web.get(url('list'), {'status': 'bogus'}).content.decode()
@@ -136,7 +136,7 @@ class TestPage:
     def test_an_empty_list_says_how_vendors_appear(self, web):
         content = web.get(url('list')).content.decode()
 
-        assert 'No vendors yet.' in content
+        assert 'No vendors yet' in content
 
     def test_search_covers_the_names_vendors_were_read_as(self, web, acme, funded_user):
         create_vendor(funded_user, 'Blue Bottle')
@@ -163,7 +163,7 @@ class TestPage:
         content = web.get(url('list')).content.decode()
 
         assert url('rename', acme.pk) in content
-        assert f'{url("merge")}?from={acme.pk}' in content
+        assert f'{url("merge")}?source={acme.pk}' in content
         assert 'Mark as not vetted' in content and 'Mark as vetted' in content
         assert f'data-url="{url("delete", empty.pk)}' in content
         assert f'data-url="{url("delete", acme.pk)}' not in content
@@ -212,7 +212,7 @@ class TestVet:
         b.refresh_from_db()
         assert a.vetted_at is not None and b.vetted_at is not None
         # The list is the one the user was looking at: the To vet tab, now empty.
-        assert 'No vendors found.' in response.content.decode()
+        assert 'No vendors found' in response.content.decode()
 
     def test_one_vendor_can_be_marked_not_vetted(self, web, acme):
         response = web.post(url('vet'), {'ids': [acme.pk], 'vetted': '0'}, **HX)
@@ -468,7 +468,7 @@ class TestMerge:
     def test_one_vendor_can_be_merged_into_another(self, web, trio):
         acme, one, _ = trio
 
-        content = web.get(url('merge'), {'from': one.pk}, **HX).content.decode()
+        content = web.get(url('merge'), {'source': one.pk}, **HX).content.decode()
 
         assert 'Merge ACME Industrial Supply into another vendor' in content
         assert '<select id="vendor-merge-keep" name="keep"' in content
@@ -479,7 +479,7 @@ class TestMerge:
         assert f'<option value="{one.pk}"' not in content  # not into itself
         assert 'name="mode" value="into"' in content
 
-    @pytest.mark.parametrize('query', ['ids=1', 'from=999999', 'from=abc', ''])
+    @pytest.mark.parametrize('query', ['ids=1', 'source=999999', 'source=abc', ''])
     def test_a_selection_that_cannot_be_merged_is_a_404(self, web, query):
         assert web.get(f'{url("merge")}?{query}', **HX).status_code == 404
 

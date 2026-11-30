@@ -20,7 +20,7 @@
     {% for entry in vendor.cells %}
     <div class="col-start-2 md:col-start-auto min-w-0 text-xs md:text-sm text-gray-700 dark:text-gray-300 {% if entry.column.numeric %}md:text-right{% endif %}"
          data-app-cell="{{ entry.column.label }}">
-        {% if entry.column.failed %}<span class="text-gray-500 dark:text-gray-400">Not available right now.</span>{% else %}{% include entry.column.template with cell=entry.cell %}{% endif %}
+        {% if entry.html %}{{ entry.html }}{% else %}<span class="text-gray-500 dark:text-gray-400">Not available right now.</span>{% endif %}
     </div>
     {% endfor %}
 
@@ -46,12 +46,13 @@
                 {% if vendor.vetted %}<i class="fas fa-circle-xmark mr-2 w-4" aria-hidden="true"></i>Mark as not vetted{% else %}<i class="fas fa-circle-check mr-2 w-4" aria-hidden="true"></i>Mark as vetted{% endif %}
             </button>
             <button type="button" role="menuitem" @click="menu = false"
-                    hx-get="{% url 'vendors:merge' %}?from={{ vendor.pk }}&amp;next={{ self_url|urlencode:'' }}"
+                    hx-get="{% url 'vendors:merge' %}?source={{ vendor.pk }}&amp;next={{ self_url|urlencode:'' }}"
                     hx-target="#vendor-modal" hx-swap="innerHTML"
                     class="block w-full rounded-lg px-4 py-2 text-left text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"><i class="fas fa-code-merge mr-2 w-4" aria-hidden="true"></i>Merge into&hellip;</button>
             {% if vendor.in_use %}
-            <span role="menuitem" aria-disabled="true" title="Only a vendor with no {{ in_use_nouns }} can be deleted. Merge it into another vendor instead."
-                  class="block cursor-not-allowed rounded-md px-4 py-2 text-gray-400 dark:text-gray-500"><i class="fas fa-trash mr-2 w-4" aria-hidden="true"></i>Delete</span>
+            <button type="button" role="menuitem" aria-disabled="true" aria-describedby="vendor-{{ vendor.pk }}-delete-reason"
+                    class="block w-full cursor-not-allowed rounded-lg px-4 py-2 text-left text-gray-400 dark:text-gray-500"><i class="fas fa-trash mr-2 w-4" aria-hidden="true"></i>Delete</button>
+            <p id="vendor-{{ vendor.pk }}-delete-reason" class="px-4 pb-2 text-xs text-gray-500 dark:text-gray-400">Only a vendor with no {{ in_use_nouns }} can be deleted. Merge it into another vendor instead.</p>
             {% else %}
             <button type="button" role="menuitem" @click="menu = false; show($el)"
                     data-url="{% url 'vendors:delete' vendor.pk %}?next={{ self_url|urlencode:'' }}"
