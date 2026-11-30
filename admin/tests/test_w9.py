@@ -960,6 +960,64 @@ class TestVendorLookup:
         assert result.exit_code == 1 and len(api.made('get', VENDORS)) == 2
 
 
+class TestNotNeeded:
+    def test_marks_a_vendor_by_name(self, api):
+        api.on('get', VENDORS, ok(page({'id': 12, 'name': 'Northwind', 'aliases': []})))
+        api.on(
+            'put',
+            '/w9/not-needed',
+            ok({'vendor_id': 12, 'vendor_name': 'Northwind', 'not_needed': True}),
+        )
+
+        result = invoke('not-needed', 'local', 'Northwind')
+
+        assert result.exit_code == 0, result.output
+        assert 'Northwind: W-9 not needed.' in flat(result)
+        assert api.made('put', '/w9/not-needed')[0]['json'] == {
+            'vendor_id': 12,
+            'not_needed': True,
+        }
+
+    def test_undo_by_id(self, api):
+        api.on(
+            'put',
+            '/w9/not-needed',
+            ok({'vendor_id': 12, 'vendor_name': 'Northwind', 'not_needed': False}),
+        )
+
+        result = invoke('not-needed', 'local', '12', '--undo')
+
+        assert result.exit_code == 0 and 'Northwind needs a W-9 again.' in flat(result)
+        assert api.made('put', '/w9/not-needed')[0]['json'] == {
+            'vendor_id': 12,
+            'not_needed': False,
+        }
+
+    def test_a_refusal_is_shown(self, api):
+        api.on('put', '/w9/not-needed', error(400, 'vendor_id: Unknown vendor.'))
+
+        result = invoke('not-needed', 'local', '99')
+
+        assert result.exit_code == 1 and 'Unknown vendor.' in flat(result)
+
+    def test_the_list(self, api):
+        api.on(
+            'get',
+            '/w9/not-needed',
+            ok(page({'vendor_id': 12, 'vendor_name': 'Ross', 'marked_at': '2026-11-02T10:00:00Z'})),
+        )
+
+        result = invoke('not-needed-list', 'local')
+
+        assert result.exit_code == 0, result.output
+        assert 'Ross' in result.output and '2026-11-02' in result.output
+
+    def test_an_empty_list(self, api):
+        api.on('get', '/w9/not-needed', ok(page()))
+
+        assert 'No vendor is marked' in flat(invoke('not-needed-list', 'local'))
+
+
 class TestDecisions:
     def test_decide_by_vendor_name_with_the_apis_decision_names(self, api):
         api.on('get', VENDORS, ok(page({'id': 12, 'name': 'Northwind', 'aliases': []})))

@@ -341,6 +341,108 @@ class TestRename:
         assert result.exit_code == 1 and '400: Give the vendor a name.' in flat(result)
 
 
+class TestAliases:
+    ROSS = {
+        **vendor(20, 'Ross', vetted=True),
+        'aliases': [
+            {'id': 5, 'name': 'Ross, Inc', 'source': 'user'},
+            {'id': 6, 'name': 'Ross Dress For Less', 'source': 'extracted'},
+        ],
+    }
+
+    def test_get_shows_the_alias_ids(self, api):
+        api.on('get', '/vendors/20', self.ROSS)
+
+        result = invoke('get', 'local', '20')
+
+        assert 'Ross, Inc (user, id 5)' in flat(result)
+
+    def test_add_posts_the_name(self, api):
+        api.on('post', '/vendors/20/aliases', self.ROSS)
+
+        result = invoke('alias-add', 'local', '20', 'Ross, Inc')
+
+        assert result.exit_code == 0, result.output
+        assert api.sent('post')[0]['json'] == {'name': 'Ross, Inc'}
+        assert 'Known as: Ross (id 20' in flat(result)
+
+    def test_add_by_vendor_name(self, api):
+        api.on('get', LIST, page(self.ROSS))
+        api.on('post', '/vendors/20/aliases', self.ROSS)
+
+        result = invoke('alias-add', 'local', 'Ross', 'Ross Dress')
+
+        assert result.exit_code == 0, result.output
+        assert api.sent('post')[0]['url'].endswith('/vendors/20/aliases')
+
+    def test_a_clash_names_the_other_vendor_and_the_merge_command(self, api):
+        api.on(
+            'post',
+            '/vendors/20/aliases',
+            {
+                'detail': '"Acme" already belongs to your vendor ACME.',
+                'conflicting_vendor_id': 12,
+                'conflicting_vendor_name': 'ACME',
+            },
+            status=409,
+        )
+
+        result = invoke('alias-add', 'local', '20', 'Acme')
+
+        out = flat(result)
+        assert result.exit_code == 1
+        assert '"Acme" already belongs to your vendor "ACME" (id 12)' in out
+        assert 'vendors merge local 12 20' in out
+
+    def test_another_refusal_is_shown(self, api):
+        api.on('post', '/vendors/20/aliases', {'detail': 'Enter a name.'}, status=400)
+
+        result = invoke('alias-add', 'local', '20', ' ')
+
+        assert result.exit_code == 1 and '400: Enter a name.' in flat(result)
+
+    def test_remove_by_id_asks_first(self, api):
+        api.on('delete', '/vendors/20/aliases/5', status=204)
+
+        declined = invoke('alias-remove', 'local', '20', '5', input='n\n')
+        assert declined.exit_code == 1 and api.writes() == []
+
+        done = invoke('alias-remove', 'local', '20', '5', '--yes')
+
+        assert done.exit_code == 0, done.output
+        assert api.sent('delete')[0]['url'].endswith('/vendors/20/aliases/5')
+        assert 'Removed name 5.' in flat(done)
+
+    def test_remove_by_name_looks_the_id_up(self, api):
+        api.on('get', '/vendors/20', self.ROSS)
+        api.on('delete', '/vendors/20/aliases/6', status=204)
+
+        result = invoke('alias-remove', 'local', '20', 'ross dress for less', '--yes')
+
+        assert result.exit_code == 0, result.output
+        assert 'Removed "Ross Dress For Less".' in flat(result)
+
+    def test_remove_an_unknown_name_stops_before_deleting(self, api):
+        api.on('get', '/vendors/20', self.ROSS)
+
+        result = invoke('alias-remove', 'local', '20', 'Nope', '--yes')
+
+        assert result.exit_code == 1 and 'has no other name called "Nope"' in flat(result)
+        assert api.writes() == []
+
+    def test_remove_the_vendors_own_name_is_refused_by_the_server(self, api):
+        api.on(
+            'delete',
+            '/vendors/20/aliases/9',
+            {'detail': "A vendor's own name can't be removed."},
+            status=400,
+        )
+
+        result = invoke('alias-remove', 'local', '20', '9', '--yes')
+
+        assert result.exit_code == 1 and "own name can't be removed" in flat(result)
+
+
 class TestVet:
     def test_several_vendors(self, api):
         api.on('patch', '/vendors/12', ACME).on('patch', '/vendors/13', {**NORTH, 'vetted': True})

@@ -17,6 +17,7 @@ from apps.vendors import registry
 from apps.vendors.registry import Activity
 
 from ..models import Vendor, W9Form, W9Request, W9Status
+from .not_needed import without_not_needed
 
 TAB_TO_SEND = 'to_send'
 TAB_SENT = 'sent'
@@ -111,15 +112,18 @@ def year_choices(current: int) -> list[int]:
 
 
 def _missing_queryset(user: User, active: dict[int, Activity], *, vetted_only: bool) -> QuerySet:
-    vendors = without_live_form(Vendor.objects.filter(user=user, pk__in=list(active)))
+    # A vendor marked "W-9 not needed" is not missing one.
+    vendors = without_not_needed(
+        without_live_form(Vendor.objects.filter(user=user, pk__in=list(active)))
+    )
     if vetted_only:
         vendors = vendors.filter(vetted_at__isnull=False)
     return vendors
 
 
 def missing_vendors(user: User, year: int, *, vetted_only: bool = True) -> list[MissingRow]:
-    """The vendors with activity in `year` (any app: `registry.activity_of`) and no W-9 on file,
-    by name; `vetted_only` leaves out the ones the user never confirmed (a vendor the pipeline
+    """The vendors with activity in `year` (any app: `registry.activity_of`) and no W-9 on file
+    (leaving out the ones marked "W-9 not needed"), by name; `vetted_only` leaves out the ones the user never confirmed (a vendor the pipeline
     created from a receipt). Two queries per app that reports activity plus one for the vendors,
     however many vendors there are. Only the Missing W-9 tab needs the rows: the other tabs ask
     for `missing_count`."""

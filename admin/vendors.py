@@ -5,7 +5,9 @@ Vendors CLI
 Command line interface for the shared vendors JWT API (`/api/vendors/`, issue #360 phase 5e), on
 the model of `admin/notes.py` and `admin/w9.py`: log in, list your vendors with what each app
 (Receipts, W-9 Tracker, ...) has filed under them, read one, rename it, mark vendors as vetted,
-merge duplicates, delete one nothing uses and look up which vendor a name would be filed under.
+merge duplicates, add or remove the other names a vendor is known by (aliases, so a receipt read as
+"Ross, Inc" is filed under "Ross"), delete one nothing uses and look up which vendor a name would be
+filed under.
 
 A vendor is given by its id or its name: **an argument made only of digits is always read as the
 id** (even if a vendor is called "1800"); a name is looked up in your vendors (names and the other
@@ -243,7 +245,13 @@ def vendors_get(environment: EnvironmentAnnotation, vendor: VendorArgument):
     table.add_row('Created', data['created_at'])
     table.add_row(
         'Also known as',
-        Text('\n'.join(f'{a["name"]} ({a["source"]})' for a in data['aliases']) or '-'),
+        Text(
+            '\n'.join(
+                f'{a["name"]} ({a["source"]}{", id " + str(a["id"]) if "id" in a else ""})'
+                for a in data['aliases']
+            )
+            or '-'
+        ),
     )
     table.add_row(
         'In use by',
@@ -306,6 +314,88 @@ def vendors_rename(
     if not response.ok:
         raise _fail(api_error_text(response))
     _say(f'Renamed: {_summary(response.json())}.')
+
+
+@app.command(name='alias-add')
+def vendors_alias_add(
+    environment: EnvironmentAnnotation,
+    vendor: VendorArgument,
+    name: Annotated[str, typer.Argument(help='A name the vendor is also known by.')],
+):
+    """
+    Add a name a vendor is known by (an alias): anything read under it from now on, such as a
+    receipt's vendor, is filed under this vendor. What is already filed doesn't move. Case,
+    punctuation and endings like LLC or Inc. don't count. If another vendor already has the name,
+    nothing changes and the command says which, so you can merge the two with `merge`.
+
+    Example:
+        vendors alias-add local Ross "Ross Dress For Less"
+    """
+    select_environment(environment)
+    vendor_id = _vendor_id(vendor)
+    response = _request('post', f'/{vendor_id}/aliases', json={'name': name})
+    if response.status_code == 409:
+        try:
+            clash = response.json()
+        except ValueError:
+            clash = None
+        if isinstance(clash, dict) and 'conflicting_vendor_id' in clash:
+            other_id = clash['conflicting_vendor_id']
+            other_name = clash.get('conflicting_vendor_name') or name
+            logger.error(
+                escape(
+                    f'Not added: "{name}" already belongs to your vendor "{other_name}" '
+                    f'(id {other_id}).'
+                )
+            )
+            logger.error(
+                escape(
+                    f'To combine them, run: vendors merge {current_environment()} {other_id} '
+                    f'{vendor_id} (keeps vendor {other_id}).'
+                )
+            )
+            raise typer.Exit(1)
+    if not response.ok:
+        raise _fail(api_error_text(response))
+    _say(f'Known as: {_summary(response.json())}.')
+
+
+@app.command(name='alias-remove')
+def vendors_alias_remove(
+    environment: EnvironmentAnnotation,
+    vendor: VendorArgument,
+    alias: Annotated[
+        str,
+        typer.Argument(
+            help='The name to remove: its id (shown by `get`; digits only are always the id) or '
+            'the name itself.'
+        ),
+    ],
+    yes: YesAnnotation = False,
+):
+    """
+    Stop a vendor being known by one of its other names: what is read under it later is no longer
+    filed under the vendor (what is already filed stays). The vendor's own name stays; rename the
+    vendor to change it.
+
+    Example:
+        vendors alias-remove local Ross "Ross, Inc"
+        vendors alias-remove local 12 345 --yes
+    """
+    select_environment(environment)
+    vendor_id = _vendor_id(vendor)
+    text = alias.strip()
+    if text.isdecimal():
+        alias_id, label = int(text), f'name {text}'
+    else:
+        data = _call('get', f'/{vendor_id}')
+        found = [a for a in data['aliases'] if _norm(a['name']) == _norm(text)]
+        if not found:
+            raise _fail(f'"{data["name"]}" has no other name called "{alias}".')
+        alias_id, label = found[0]['id'], f'"{found[0]["name"]}"'
+    _confirm(f'Remove {label}? What is read under it later will no longer match the vendor.', yes)
+    _call('delete', f'/{vendor_id}/aliases/{alias_id}')
+    _say(f'Removed {label}.')
 
 
 @app.command(name='vet')

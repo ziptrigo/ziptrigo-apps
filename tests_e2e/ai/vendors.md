@@ -17,7 +17,9 @@ RCPT-29 and RCPT-36, because the cases after them build on the vendors and recei
 data that chain leaves (or on `F` from RCPT-46 on, as each says). The vendor field on a receipt's page (suggestions, rename
 dialog, Mark as vetted) stays in `receipts.md` (RCPT-14 to RCPT-18, RCPT-60); the dashboard's vendor filter is RCPT-36.
 
-The shared JWT API (`/api/vendors/`) and the `inv vendors` CLI (phase 5e) are VEND-19 and VEND-20 at the end. The older
+The shared JWT API (`/api/vendors/`) and the `inv vendors` CLI (phase 5e) are VEND-19 and VEND-20 near the end. Adding and removing the
+other names a vendor is known by (aliases, issue #381) is VEND-21 (the page) and VEND-22 (API and CLI); W-9 Tracker's "W-9 not needed"
+mark on the vendor pages is VEND-23. The older
 `/api/receipts/vendors` is unchanged and covered by the unit tests.
 
 ## Preconditions
@@ -124,7 +126,7 @@ The shared JWT API (`/api/vendors/`) and the `inv vendors` CLI (phase 5e) are VE
 | # | Action | Expected result |
 |---|---|---|
 | 1 | On `/vendors/?from=receipts` click the name **Staples**. | `/vendors/<STAPLES_ID>/?from=receipts`, `<title>` "Staples - Vendors - ZipTrigo", heading **Staples** with the green **Vetted** chip; the buttons **Rename…**, **Merge into…**, **Mark as not vetted** and **Delete** (grayed out, focusable, with the visible line "Only a vendor with no receipts can be deleted. Merge it into another vendor instead." under the heading buttons). A back link "<- Vendors". |
-| 2 | Read the line under the heading. | "Also known as “Office Depot” (set by you), “ODP” (…)" and so on: every name this vendor is known by **except its own**, each with where it came from in brackets: "read on a receipt", "set by you" or "merged". (The names come from RCPT-17, VEND-05 and VEND-07.) |
+| 2 | Read the **Also known as** section under the heading buttons. | A row of rounded chips, “Office Depot” (set by you), “ODP” (…) and so on: every name this vendor is known by **except its own**, each with where it came from in brackets ("read on a receipt", "set by you", "merged" or "from a W-9") and a small **x** button (VEND-21 uses them); below, an **Add name** box. (The names come from RCPT-17, VEND-05 and VEND-07.) |
 | 3 | Read the cards below. | One card, headed with a receipt icon and **Receipts**: a table Year / Receipts / Total with a row per year and currency (**2026**, 25 or more receipts, total shown with **USD**, never mixed with another currency), "last receipt 10/09/2026"-style text ("Last receipt 10/09/2026. Processed receipts only, in the same way as the reports; currencies are never added together."), and a **View receipts** link in the card's header, on the right of the title, to `/receipts/?vendor=<STAPLES_ID>`. The card has a border and a light shadow. |
 | 4 | Click **View receipts**. | The dashboard with the chip "Vendor: **Staples**". Press Back. |
 | 5 | Put one of Staples' receipts in the Trash (from its page, **Move to trash**), then reload the vendor page. | The card's note ends "1 more in the Trash." and the total no longer counts that receipt. Restore it afterwards. |
@@ -219,7 +221,7 @@ The shared JWT API (`/api/vendors/`) and the `inv vendors` CLI (phase 5e) are VE
 
 | # | Action | Expected result |
 |---|---|---|
-| 1 | Look at the tabs of `/vendors/`. | **All**, **To vet**, **Vetted** and **No W-9** with a badge: the number of vendors with no W-9 on file (a trashed or unfinished upload does not count as one). |
+| 1 | Look at the tabs of `/vendors/`. | **All**, **To vet**, **Vetted**, **No W-9** and **W-9 not needed**, each with a badge: **No W-9** counts the vendors with no W-9 on file (a trashed or unfinished upload does not count as one) **that are not marked "W-9 not needed"** (VEND-23). |
 | 2 | Click **No W-9**. | URL `?status=no_w9`; only those vendors, the search still works inside the tab (search `sta` keeps the tab), and the tab survives paging and a bulk action (**Mark as vetted** refreshes the tab, not All). |
 | 3 | Open a vendor's page that has a W-9. | A card headed with the W-9 icon and **W-9 Tracker**, with a link **Upload a new one** (to `/w9/upload/?vendor=<id>`): the current W-9 (legal name linking to it, "LLC (S corp) · EIN ••4417", "Signed 11/18/2026 · <status pill>"), **1099 decisions** for this year and the four before (each year three radios), and **Earlier W-9s** when there are more. |
 | 4 | Click **1099 needed** on this year's row. | The card refreshes in place with it checked; the **W-9** page of that vendor shows the amber pill. |
@@ -299,3 +301,53 @@ The shared JWT API (`/api/vendors/`) and the `inv vendors` CLI (phase 5e) are VE
 | 8 | `inv vendors lookup local "Acme, LLC"`, `lookup local Nobody Co`. | `"Acme, LLC" would be filed under ACME (id N, vetted): ...` with the reason (a vendor with that name, the same name ignoring case, punctuation and endings, or a close spelling of a vetted vendor's name); `No vendor matches "Nobody Co".`; nothing is created. |
 | 9 | `inv w9 list local --vendor "<a vendor name>"` and `--vendor Nobody`. | The W-9 CLI finds the vendor through `/api/vendors/` (names and the other names it is known by) with its own token; unknown or ambiguous names exit 1 before anything is sent. `inv receipts vendors local` still works, unchanged. |
 
+### VEND-21 Adding and removing the names a vendor is known by
+
+**Purpose:** a vendor can be known by several names (`Ross`, `Ross, Inc`, `Ross Dress For Less`), added and removed by hand on its page, so anything read under one of them is filed under the vendor (issue #381).
+**Preconditions:** VEND-08 (a vendor `V` with at least one other name and a receipt); a second vendor `W` (any, with a name no alias of `V` shares), and a third vendor `X` with a name such as `Acme Supply`.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Open `/vendors/<V>/`. | The **Also known as** section lists the other names as chips, each with a remove (x) button named "Remove the name ..."; the **Add name** box has the placeholder "Add a name, such as “Ross, Inc”" and the line "Anything read under one of these names is filed under V from now on. What is already filed doesn't move." |
+| 2 | Type `Ross Dress For Less` and press **Add name** (or Enter). | The section is replaced in place (no reload) with the new chip "(set by you)" and the green line `Added "Ross Dress For Less".`; the box is empty again. |
+| 3 | Type `ross dress for less, inc.` and **Add name**. | No second chip; the green line `V is already known as "Ross Dress For Less".` |
+| 4 | Type `Acme Supply LLC` (the name of `X`, ending differs) and **Add name**. | A red line under the box, `"Acme Supply LLC" already belongs to your vendor Acme Supply.`; the typed text stays in the box; an amber box says "If **Acme Supply** and **V** are the same vendor, merge them." with a button **Merge V into Acme Supply…**; nothing was added. |
+| 5 | Click that button. | The merge dialog opens with **Merge into** already set to `Acme Supply`; **Cancel** closes it without merging. (Merging is VEND-05.) |
+| 6 | Add the name of one of `X`'s other aliases the same way (or `x` ending in a different case). | The same refusal naming `X`. |
+| 7 | Try an empty box (clear the text, press the button), a name of 256 letters, and a name holding only spaces. | `Name: Enter a name.` (the browser may stop the empty one first: remove `required` in the inspector to see it); `The name can be at most 255 characters.`; `Name: Enter a name.`; nothing added. |
+| 8 | In Receipts, process (or edit) a receipt whose vendor the AI reads as `Ross Dress For Less` (RCPT-15 / `tests_e2e` fake AI, or use `./manage.py shell` to call `match_vendor(user, "Ross Dress For Less")`). | It is filed under **V**, not under a new vendor. Receipts already filed before step 2 did not move. |
+| 9 | Click the x of `Ross Dress For Less`. | The chip goes at once with the green line `Removed "Ross Dress For Less".`; a receipt read under that name afterwards is no longer matched to V (a new unvetted vendor appears). |
+| 10 | Reload the page and look for a way to remove V's own name. | None: its own name is never listed. (A hand-made POST to `/vendors/<V>/aliases/<id of V's own alias>/remove/` answers 422 "A vendor's own name can't be removed. Rename the vendor to change it.") |
+| 11 | Add names until V has 50 other names (a loop in the shell is fine), then look at the box. | At 50 the box is replaced by "A vendor can have at most 50 other names. Remove one to add another." |
+| 12 | Sign in as another user and POST to `/vendors/<V>/aliases/` or `.../aliases/<id>/remove/` (copy the request from the first user's browser). | 404 for both; with an alias id of another user on your own vendor the removal answers 200 and changes nothing. |
+| 13 | Turn JavaScript off (or use `curl` with the session and CSRF token) and post the add form. | A redirect back to `/vendors/<V>/` with a flash message `Added "..."` (or the refusal in red). |
+
+### VEND-22 Aliases through the API and the CLI
+
+**Purpose:** the same over HTTP and the command line (issue #381).
+**Preconditions:** VEND-19 and VEND-20 (a token; `inv vendors login local ...`); vendors `V` and `X` as in VEND-21.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | `GET /api/vendors/<V>`. | Each alias is `{id, name, source}`; the vendor's own name is not listed. |
+| 2 | `POST /api/vendors/<V>/aliases` with `{"name": "Ross Dress For Less"}`, again with `{"name": "ross dress for less, Inc."}`, then `{"name": ""}`, `{"name": "x", "y": 1}`. | 200 with the vendor (the alias listed with `"source": "user"`); 200 and unchanged; 400 `Enter a name.`; 422. |
+| 3 | `POST` `{"name": "Acme Supply LLC"}` (a name of `X`). | **409** `{detail: "\"Acme Supply LLC\" already belongs to your vendor Acme Supply.", conflicting_vendor_id: <X>, conflicting_vendor_name: "Acme Supply"}`; nothing added. |
+| 4 | `DELETE /api/vendors/<V>/aliases/<alias id>` twice, then with the id of V's own alias (not listed: find it in the database), then with an alias id of `X`. | 204 and the alias is gone; 204 again; 400 `A vendor's own name can't be removed. Rename the vendor to change it.`; **404**. |
+| 5 | The same calls for a vendor of another user, and with no token. | 404; 401. |
+| 6 | `inv vendors get local <V>`, then `inv vendors alias-add local <V> "Ross, Inc"`, `alias-add local "<V's name>" "Ross Stores"`. | `get` shows each other name with `(source, id N)`; `Known as: V (id N, ...)`; the vendor can be named. |
+| 7 | `inv vendors alias-add local <V> "Acme Supply"`. | Exit 1 `Not added: "Acme Supply" already belongs to your vendor "Acme Supply" (id X).` and the line `To combine them, run: vendors merge local X V (keeps vendor X).` |
+| 8 | `inv vendors alias-remove local <V> "Ross Stores"` (answer `n`, then `y`), `alias-remove local <V> <alias id> --yes`, `alias-remove local <V> "No such name" --yes`. | `Remove "Ross Stores"? ...` (`n` exits 1 `Cancelled; nothing was changed.`); `Removed "Ross Stores".`; `Removed name <id>.`; the last exits 1 `"V" has no other name called "No such name".` before anything is deleted. |
+
+### VEND-23 "W-9 not needed" on the vendor pages
+
+**Purpose:** a vendor marked "W-9 not needed" (issue #381, W-9 Tracker's mark; the flows on the W-9 side are `w9.md` W9-83) is shown so on the Vendors pages, and follows a merge.
+**Preconditions:** VEND-14 (a vendor `M` with a receipt this year and no W-9, so its W-9 cell says **Missing**), VEND-15.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Open `/vendors/<M>/`. The **W-9 Tracker** card has a button **Mark as W-9 not needed**; click it. | The card refreshes in place: "W-9 not needed for this vendor." with a button **W-9 needed after all**. |
+| 2 | Open `/vendors/`. | `M`'s W-9 cell says **Not needed** (gray text, no link) instead of **Missing**; the tab **No W-9** no longer counts `M`; the tab **W-9 not needed** has a badge and lists it. |
+| 3 | A marked vendor that already has a W-9 on file. | Its cell still says **On file, ...** (the W-9 wins). |
+| 4 | Merge another vendor (with no mark) into `M`, then merge `M` into a vendor with no mark. | After the first `M` is still marked; after the second the kept vendor is marked (the mark of a merged vendor is taken when the kept vendor has none; the kept vendor's own mark wins). |
+| 5 | Delete a marked vendor that nothing uses. | Allowed (the mark is a preference, not a use): the delete button is enabled, no "W-9 records" in the refusal. |
+| 6 | Click **W-9 needed after all** on a marked vendor's card. | The card reverts to **Mark as W-9 not needed**; the cell is **Missing** again while it has receipts this year. |

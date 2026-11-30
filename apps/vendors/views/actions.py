@@ -291,10 +291,20 @@ def vendor_merge(request: AuthenticatedHttpRequest) -> HttpResponse:
         )
         if len(vendors) != len(ids) or len(vendors) < (1 if into else 2):
             return HttpResponse(status=404)
+        # `keep` (with `source`) preselects the vendor to merge into: the offer of a name that
+        # already belongs to it (`vendors:alias-add`).
+        preselected = _ids([request.GET.get('keep', '')]) if into else []
         return render(
             request,
             'vendors/partials/merge_modal.html',
-            _merge_context(request, vendors, next_url=target, then=then, into=into),
+            _merge_context(
+                request,
+                vendors,
+                next_url=target,
+                then=then,
+                into=into,
+                keep_id=preselected[0] if preselected else None,
+            ),
         )
 
     into = request.POST.get('mode') == 'into'

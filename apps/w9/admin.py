@@ -26,6 +26,7 @@ from .models import (
     W9InboundEmail,
     W9InboundMessage,
     W9InboxCode,
+    W9NotNeeded,
     W9ReportStatus,
     W9Request,
     W9RequestReport,
@@ -117,6 +118,12 @@ class W9FormAdmin(ReadOnlyModelAdmin):
 class W9DecisionAdmin(ReadOnlyModelAdmin):
     list_display = ['user', 'vendor', 'tax_year', 'decision', 'decided_at']
     list_filter = ['decision', 'tax_year']
+    search_fields = ['user__email', 'vendor__name']
+    list_select_related = ['user', 'vendor']
+
+
+class W9NotNeededAdmin(ReadOnlyModelAdmin):
+    list_display = ['user', 'vendor', 'created_at']
     search_fields = ['user__email', 'vendor__name']
     list_select_related = ['user', 'vendor']
 
@@ -525,6 +532,7 @@ class W9ExportAdmin(ReadOnlyModelAdmin):
 custom_admin_site.register(W9Settings, W9SettingsAdmin)
 custom_admin_site.register(W9Form, W9FormAdmin)
 custom_admin_site.register(W9Decision, W9DecisionAdmin)
+custom_admin_site.register(W9NotNeeded, W9NotNeededAdmin)
 custom_admin_site.register(W9Export, W9ExportAdmin)
 custom_admin_site.register(W9Account, W9AccountAdmin)
 custom_admin_site.register(W9Contact, W9ContactAdmin)

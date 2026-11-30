@@ -44,6 +44,7 @@ from .files import (
     preview_url,
 )
 from .lifecycle import purge_form, purge_trash
+from .not_needed import is_not_needed, not_needed_ids, set_not_needed
 from .uploads import (
     OWNER_UPLOAD_SOURCES,
     UploadTicket,
@@ -80,9 +81,11 @@ __all__ = [
     'fill_in_myself',
     'get_account',
     'is_frozen',
+    'is_not_needed',
     'mark_many_sent',
     'mark_sent',
     'mark_unsent',
+    'not_needed_ids',
     'preview_content_type',
     'preview_name',
     'preview_url',
@@ -92,6 +95,7 @@ __all__ = [
     'resolve_vendor',
     'restore',
     'set_decision',
+    'set_not_needed',
     'start_upload',
     'trash',
     'update_w9',

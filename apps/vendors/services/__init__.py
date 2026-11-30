@@ -40,14 +40,18 @@ from .aliases import (
     vendor_for_key,
 )
 from .editing import (
+    MAX_ALIASES_PER_VENDOR,
+    OWN_NAME_MESSAGE,
+    add_alias,
     delete_vendor,
     drop_if_orphan,
     lock_vendor,
     merge_vendors,
+    remove_alias,
     rename_vendor,
     set_vetted,
 )
-from .errors import VendorNameTaken
+from .errors import AliasTaken, VendorNameTaken
 from .listing import (
     SUGGESTION_LIMIT,
     VENDOR_STATUSES,
@@ -69,6 +73,11 @@ from .matching import (
 from .names import LEGAL_FORMS, check_name, clean_name, normalize_key
 
 __all__ = [
+    'MAX_ALIASES_PER_VENDOR',
+    'OWN_NAME_MESSAGE',
+    'AliasTaken',
+    'add_alias',
+    'remove_alias',
     'LEGAL_FORMS',
     'MIN_NEAR_LENGTH',
     'NEAR_RATIO',

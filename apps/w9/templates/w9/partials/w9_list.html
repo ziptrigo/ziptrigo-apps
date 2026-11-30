@@ -15,7 +15,7 @@
 </div>
 
 {% if parsed.tab == 'missing' %}
-<p class="mb-3 max-w-3xl text-sm text-gray-600 dark:text-gray-400">Vendors you have receipts from in the year chosen with no W-9 on file. The amounts come from Receipts (processed receipts, by receipt date). Upload their W-9, or ask them to email it to <a href="{% url 'w9:settings' %}#w9-email-title" class="text-sage-600 dark:text-sage-300 hover:underline">your W-9 address</a>.</p>
+<p class="mb-3 max-w-3xl text-sm text-gray-600 dark:text-gray-400">Vendors you have receipts from in the year chosen with no W-9 on file. The amounts come from Receipts (processed receipts, by receipt date). Upload their W-9, or ask them to email it to <a href="{% url 'w9:settings' %}#w9-email-title" class="text-sage-600 dark:text-sage-300 hover:underline">your W-9 address</a>. A vendor that doesn't need one can be marked <strong>Not needed</strong>: it leaves this list (undo it from the vendor's page).</p>
 <div class="mb-4 flex flex-wrap items-center gap-x-6 gap-y-2">
     <div class="flex items-center gap-2">
         <label for="w9-year" class="text-sm font-medium">Receipts in</label>
@@ -66,6 +66,9 @@
                         {% endif %}
                         <a href="{{ upload_url }}?vendor={{ row.vendor.pk }}"
                            class="btn inline-flex items-center whitespace-nowrap rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1 text-sm hover:bg-gray-50 dark:hover:bg-gray-700"><i class="fas fa-arrow-up-from-bracket mr-2" aria-hidden="true"></i>Upload W-9</a>
+                        <button type="button" hx-post="{% url 'w9:not-needed' row.vendor.pk %}" hx-vals='{"ctx": "list", "not_needed": "1"}'
+                                hx-target="#w9-list" hx-swap="innerHTML" hx-disabled-elt="this" hx-sync="this:replace" data-not-needed-vendor="{{ row.vendor.pk }}"
+                                class="btn inline-flex items-center whitespace-nowrap rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1 text-sm hover:bg-gray-50 dark:hover:bg-gray-700"><i class="fas fa-ban mr-2" aria-hidden="true"></i>Not needed<span class="sr-only"> for {{ row.vendor.name|tin_safe }}</span></button>
                     </div>
                 </td>
             </tr>

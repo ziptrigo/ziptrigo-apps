@@ -42,6 +42,12 @@ from .inbox import (
     W9InboxUpdateSchema,
     W9SettingsSchema,
 )
+from .not_needed import (
+    W9NotNeededItemSchema,
+    W9NotNeededListSchema,
+    W9NotNeededSchema,
+    W9NotNeededSetSchema,
+)
 from .request import (
     W9RequestConflictSchema,
     W9RequestCreateSchema,
@@ -87,6 +93,10 @@ __all__ = [
     'W9InboxUpdateSchema',
     'W9MissingSchema',
     'W9MissingVendorSchema',
+    'W9NotNeededItemSchema',
+    'W9NotNeededListSchema',
+    'W9NotNeededSchema',
+    'W9NotNeededSetSchema',
     'W9ReadingSchema',
     'W9RequestConflictSchema',
     'W9RequestCreateSchema',

@@ -92,7 +92,7 @@ apps/w9/              W-9 Tracker (issue #360, phases 3a, 3b, 4, 5a, 5b, 5c and 
                       go to accounting, and sent to accounting as an emailed link opened with a code. Uploads to S3 (optional storage settings), read by the AI (1 credit a
                       reading, in the `receipts` queue) or typed in (only the last 4 digits of the taxpayer
                       ID), filed under a shared vendor, mark as sent, 1099 decisions per vendor and tax year,
-                      the "Missing W-9" list fed by Receipts' activity through the vendors registry, the
+                      the "Missing W-9" list fed by Receipts' activity through the vendors registry (a vendor can be marked "W-9 not needed", issue #381), the
                       Trash, storage billing, accounting contacts, the shared `/w9s/<code>` pages and the `/w9r/<code>` page a vendor opens to send a W-9, exports (zip files of the W-9s with two CSVs, a free CSV; see "W-9 Tracker"), the JWT API (`/api/w9/`) and the `admin/w9.py` CLI (phase 5d), and the target of Receipts' "Move to W-9 Tracker" (phase 5f).
 admin/                Typer CLIs for lint/test/server/pip/api/aws/email/users/qrcode/filetransfer/
                       receipts/shorturl/todo/notes/worldtime/w9. Via `inv`.
@@ -219,6 +219,7 @@ inv w9 read local <form-id> [--yes] | fill-in local <form-id>   # read quotes th
 inv w9 download local <form-id> [--out w9.pdf --force]          # .part then rename, no API token on the storage URL
 inv w9 decide local Northwind 2026 needed|not-needed|undecided [--note ...] | decisions local [--vendor ... --year 2026]
 inv w9 missing local [--year 2026 --all-vendors]
+inv w9 not-needed local <vendor> [--undo] | not-needed-list local   # "W-9 not needed": a permanent per-vendor mark that takes it out of Missing (issue #381)
 inv w9 contacts local | contact-add local Pat Ledger --email pat@x.org | contact-edit local pat@x.org --name ... | contact-delete local pat@x.org [--yes]
 inv w9 send local <form-id>... --to "Pat Ledger" --to books@x.org [--message ... --yes]   # a link is emailed, never the files
 inv w9 shares local | share-get local <share-id> | unshare local <share-id> [--yes]
@@ -229,6 +230,7 @@ inv w9 inbox local | regenerate local [--yes] | settings local
 inv vendors login local <email>                 # password: VENDORS_PASSWORD, else a hidden prompt (never an argument); the shared vendors (issue #360, phase 5e)
 inv vendors list local [--to-vet | --vetted --q acme --limit 20 --offset 0]   # id, name, vetted, what each app has filed under it
 inv vendors get local 12|ACME | rename local 12|ACME "ACME, LTD" [--not-vetted] | vet local 12 ACME... [--unvet]   # a vendor is an id or a name (looked up strictly)
+inv vendors alias-add local <vendor> "Ross, Inc" | alias-remove local <vendor> <alias id or name> [--yes]   # the other names a vendor is known by (issue #381); a clash with another vendor exits 1 naming it and the merge command
 inv vendors merge local <keep> <id>... [--yes] | delete local <id> [--yes] | lookup local "Acme, LLC"   # merge shows which is kept first; delete refuses a used vendor; lookup creates nothing
 inv users create local me@example.com [<password>] [--superuser | --staff] [--confirm]
 inv users confirm local me@example.com          # what following the emailed link does, without the email
@@ -3880,6 +3882,29 @@ moved the Vendors page out of Receipts into `/vendors/` and added the vendor pag
   registry; the receipt statistics (`receipt_count`, `trashed_count`, `last_receipt_date`) stay Receipts':
   `list_vendors` and `suggest_vendors` take an `annotate` function (and `suggest_vendors` a `popularity`
   annotation to break ties by), which `apps.receipts.services.vendors.list_vendors` / `suggest_vendors` pass.
+- **Aliases by hand** (issue #381). A vendor's page lists the other names it is known by (`VendorAlias`, any source) and lets the
+  user add and remove them: `services.add_alias(vendor, name)` and `services.remove_alias(vendor, alias_id)` (`editing.py`, lock
+  order as everywhere: `lock_vendor` first; `MAX_ALIASES_PER_VENDOR` 50 other names, `OWN_NAME_MESSAGE`). Matching already reads
+  `VendorAlias.key`, so a hand-made alias (`VendorAliasSource.USER`, cleaned like a name: `clean_name`, at most 255 characters, stored under
+  `normalize_key`) makes **future** matching (a receipt's vendor, a W-9's names) land on the vendor; **nothing already filed moves**
+  (that is a rename or a merge), and later teaching (`point_alias`) can still re-point it. Rules: a name the vendor already has under
+  that key (its own name's key included) is a no-op (`add_alias` returns `(alias, False)`; the page says "already known as", the
+  API is a 200); a key (or a name, ignoring case) another vendor of the user has is refused with `AliasTaken` (a `VendorNameTaken`
+  subclass carrying `.other` and the typed name: `"X" already belongs to your vendor Y.`), nothing is written, and the page offers
+  **Merge V into Y...** (the merge dialog opened with `?source=<V>&keep=<Y>`, which preselects Y); `remove_alias` takes any
+  source but **never the alias of the vendor's own name** (a `ValidationError`), one already gone or another vendor's changes
+  nothing (`False`). Another user's vendor is a 404. **Web** (`views/aliases.py`, `forms/alias.py`, `partials/aliases.html`): the
+  `#vendor-aliases` section (chips with a remove button each, an "Add name" box, `#vendor-alias-msg`) is swapped in place
+  (`POST /vendors/<id>/aliases/` `vendors:alias-add`, `POST /vendors/<id>/aliases/<alias id>/remove/` `vendors:alias-remove`), a refusal is a
+  422 with the section again (the typed text kept, the message under the box, the clash's merge offer); an alias id of **another user**
+  reads as already gone (200), one of **another of the user's vendors** is a 404, so an id can't be probed; without htmx a flash
+  message and a redirect. No rate limit (one row, bounded by the cap, like the other writes on the user's own vendor list).
+  **API**: `POST /api/vendors/{id}/aliases` `{name}` (200 with the vendor, idempotent; **409** `VendorsConflictSchema` with
+  `conflicting_vendor_id` / `conflicting_vendor_name` on a clash; 400 for an empty or too long name or the cap) and `DELETE
+  /api/vendors/{id}/aliases/{alias_id}` (204, idempotent; 400 for the vendor's own name; 404 for an alias of another of the caller's
+  vendors); `VendorsAliasSchema` gained `id` (OpenAPI 2.26.0). **CLI**: `inv vendors alias-add` / `alias-remove` (an alias by id, digits only,
+  or by name; `get` prints each alias's id). Tests: `apps/vendors/tests/test_aliases.py`, `admin/tests/test_vendors.py`; AI cases
+  VEND-21 and VEND-22.
 - **The registry** (`registry.py`): each app that uses vendors registers one frozen `VendorUse` from its
   `AppConfig.ready()` (`registry.register(use)`; the label is the key, registering it again replaces it;
   `registry.registered(*uses)` is the context manager tests use and `apps/vendors/tests/conftest.py` restores
@@ -3973,7 +3998,7 @@ moved the Vendors page out of Receipts into `/vendors/` and added the vendor pag
   - **A vendor's page** (`views/detail.py`, `detail.html`): the name, the Vetted / New vendor chip, **Rename...**,
     **Merge into...**, **Mark as (not) vetted** (a plain POST form, `next` = the page), **Delete** (confirmation modal;
     disabled while any app uses it: a focusable `aria-disabled` button described by a visible line giving the reason, in the row
-    menu too), "Also known as" (each alias except the one for the vendor's own name, with its
+    menu too), "Also known as" (each alias except the one for the vendor's own name, with a remove button, and an "Add name" box: see "Aliases by hand"; each with its
     source: "read on a receipt", "set by you", "merged"; a source added later shows its choice label), then an empty `#vendor-msg` (`role="status"`, `aria-live="polite"`: where a merge that finds its vendor gone says so), then **one card per
     app that has a `section` hook**, in the user's order (a bordered `shadow-sm` card, the app's link in the header as in the mock). Rename and merge are the same dialogs as on the list, fetched into
     `#vendor-modal`; `then=detail` rides along (normalised by the views to `detail` or nothing, so nothing else is ever written into a link), so a **merge of this vendor into another continues to the kept vendor's
@@ -9055,6 +9080,29 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
   (inside the swapped partial, so the usual `from:` listeners would be lost). Three queries however many vendors. **The rows
   are built only on the Missing tab**: the other tabs' number is `listing.missing_count` (the apps' activity, the heavy part,
   and one `COUNT`, no vendor rows, totals or sort).
+- **"W-9 not needed"** (issue #381; `models/not_needed.py`, `services/not_needed.py`, `views/not_needed.py`, `api/not_needed.py`,
+  migration `0013_w9_not_needed`). Not every vendor needs a W-9 (a corporation, a utility, a store), so a vendor can be marked so,
+  **permanently** (not per tax year: the 1099 decisions are the per-year part). `W9NotNeeded` is one row per `(user, vendor)` (unique
+  `w9_not_needed_user_vendor`; `vendor` is `CASCADE`): a row means "not needed", **no row is the normal state**. It is a
+  **preference, not a use of the vendor**: it is not counted by `count_by_vendor` / `exists_for_vendor` and never blocks deleting the
+  vendor (the row goes with it); a merge keeps the kept vendor's mark, else takes the oldest of the merged vendors' (`_merge_not_needed`).
+  `services.not_needed`: `set_not_needed(user, vendor, bool)` (idempotent, returns whether it changed; the vendor locked first with
+  `lock_vendor`, read again under the lock, `UnknownVendorError` when it is another user's or gone), `is_not_needed`,
+  `not_needed_ids(user, ids)` (one query), `with_not_needed` / `without_not_needed` (queryset filters). **Effects**: the vendor is
+  left out of **Missing W-9** (`listing._missing_queryset`, so the rows, `missing_count`, the tab badge and `GET /api/w9/missing`); its
+  cell on the shared Vendors page says **Not needed** (`cell_state(..., not_needed=)` -> `not_needed`; a W-9 **on file wins**: the
+  on-file state shows, and a marked vendor's activity is not even asked for); its W-9 card says "W-9 not needed for this vendor." and
+  offers **W-9 needed after all** (an unmarked one offers **Mark as W-9 not needed**); the Vendors page's tabs are now **No W-9**
+  (no W-9 on file **and not marked**: the vendors still to chase) and **W-9 not needed** (key `w9_not_needed`, the marked ones, where it is undone;
+  `no_w9_tabs`). **Web**: `POST /w9/vendors/<id>/not-needed/` (`w9:not-needed`: `not_needed=1|0`, `ctx=list|vendor`): another
+  user's vendor is a 404; **`W9_EDIT_USER` is charged only when the state really changes** (a repeat spends nothing), after the vendor was
+  checked, a 429 retargeted to the slot; htmx answers the Missing list as the user was looking at it (`HX-Current-URL`, with a notice,
+  like the bulk "Mark as sent") for `ctx=list` (each Missing row has a **Not needed** button) and the vendor card for `ctx=vendor`; without
+  htmx a flash message and a redirect to the same-site `next` (else the vendor's page). **API**: `GET /api/w9/not-needed`
+  (`{count, limit, offset, results: [{vendor_id, vendor_name, marked_at}]}`, by vendor name) and `PUT /api/w9/not-needed`
+  (`{vendor_id, not_needed}` -> `{vendor_id, vendor_name, not_needed}`; a `vendor_id` that isn't yours is a 400 `vendor_id: Unknown vendor.`, a
+  repeat spends nothing; OpenAPI 2.26.0). **CLI**: `inv w9 not-needed <vendor> [--undo]` and `not-needed-list`. Read-only `W9NotNeededAdmin`.
+  Tests: `apps/w9/tests/test_not_needed.py`, `test_api_not_needed.py`, `admin/tests/test_w9.py`; AI cases W9-83, W9-84, VEND-23.
 - **On the shared Vendors pages** (`services/vendors.py`, registered from `W9Config.ready()` as `VENDOR_USE`, label
   `w9`, `noun='W-9 records'`, `singular='W-9 record'`: a W-9, a decision or (5b) a request for a W-9, any blocks a delete): `count` / `exists` (the guards: **W-9s of any state, the Trash and unfinished uploads included,
   decisions and requests**), `annotate` (`w9_count`, the display number: finished uploads not in the Trash, so a vendor with only a trashed
@@ -9067,7 +9115,7 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
   `/w9/upload/?vendor=<id>`) for a vendor with no W-9 and activity this year, else a dash; one query for the forms plus the
   activity of this year), `section` (the card: the current W-9, **1099 decisions** for five years, each with radios that
   post to `w9:decision` with `ctx=vendor`, and **Earlier W-9s**; the header link reads "Upload a new one" or "Upload a W-9") and
-  `tabs` (**No W-9**, key `no_w9`: `without_live_form`, an `Exists`). A switched-off W-9 Tracker keeps its column and card, and
+  `tabs` (**No W-9**, key `no_w9`: no live W-9 and not marked "W-9 not needed", and **W-9 not needed**, key `w9_not_needed`). A switched-off W-9 Tracker keeps its column and card, and
   the account menu's **Vendors** item shows while Receipts *or* W-9 Tracker is on.
 - **Trash** (`views/trash.py`, `/w9/trash/`): trashed W-9s with the days left (`W9Settings.trash_days`); **Restore** and
   **Delete forever** (a confirmation modal, plain POSTs with flash messages). `lifecycle.purge_form(form, trashed_before=)`
@@ -9795,7 +9843,7 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
     zip file with **no API token** to `.<name>.part`, size-checked and renamed (Ctrl-C waiting or downloading leaves the paid export
     and prints the `export-download` command; a zip folder with files of the same name is refused before quoting);
     `export-csv` streams the free CSV the same way. Tests: `admin/tests/test_w9.py` (HTTP mocked, no Django).
-  - *Tests*: `apps/w9/tests/test_api_wiring.py` (mounted, tagged, a token on every route (43 operations), schema names unique and
+  - *Tests*: `apps/w9/tests/test_api_wiring.py` (mounted, tagged, a token on every route (45 operations), schema names unique and
     prefixed, bodies forbid unknown keys), `test_api_forms.py`, `test_api_uploads.py`, `test_api_decisions.py`,
     `test_api_contacts.py`, `test_api_shares.py`, `test_api_requests.py`, `test_api_exports.py`, `test_api_inbox_settings.py`
     (every endpoint and status, other users' 404s, refusals that spend no budget, the 409s, only `tin_last4` and no echo of a

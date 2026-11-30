@@ -87,6 +87,9 @@ class VendorAlias(models.Model):
     objects: ClassVar['Manager']
     DoesNotExist: ClassVar[type[ObjectDoesNotExist]]
 
+    # The implicit auto primary key, which `ty` types as the `AutoField` itself.
+    pk: int
+
     user = cast(
         'User',
         models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='+'),

@@ -22,8 +22,10 @@ AliasSource = Literal[tuple(choice.value for choice in VendorAliasSource)]  # ty
 class VendorsAliasSchema(Schema):
     """A name a vendor is known by besides its own: `source` says where it came from (`extracted`:
     read by the AI on a receipt, `user`: a name or a rename you set, `merge`: the name of a vendor
-    merged into this one, `w9`: read on a W-9)."""
+    merged into this one, `w9`: read on a W-9). `id` is what `DELETE /{vendor_id}/aliases/{id}`
+    takes."""
 
+    id: int
     name: str
     source: AliasSource
 
@@ -98,6 +100,17 @@ class VendorsUpdateSchema(Schema):
 
     name: str | None = None
     vetted: bool | None = None
+
+
+class VendorsAliasCreateSchema(Schema):
+    """Body for `POST /{id}/aliases`: a name the vendor is also known by. Anything read under it
+    (a receipt's vendor, a W-9's business name) is filed under this vendor from then on; what is
+    already filed doesn't move. Case, punctuation and endings like `LLC` or `Inc.` don't count: a
+    name the vendor already has under that key is already there."""
+
+    model_config = ConfigDict(extra='forbid')
+
+    name: str
 
 
 class VendorsMergeSchema(Schema):

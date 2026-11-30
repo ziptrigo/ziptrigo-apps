@@ -39,7 +39,7 @@ def test_every_operation_is_tagged():
 
 def test_every_route_needs_a_token(client):
     found = operations()
-    assert len(found) == 8  # a new endpoint is a deliberate change here
+    assert len(found) == 10  # a new endpoint is a deliberate change here
     for method, path in found:
         url = re.sub(r'\{(?:[a-z_]+)\}', str(uuid.uuid4().int % 1000), path)
         response = client.generic(method, url, data='{}', content_type='application/json')

@@ -31,6 +31,7 @@ from .inbox import (
     W9InboundMessageStatus,
     W9InboxCode,
 )
+from .not_needed import W9NotNeeded
 from .request import W9Request, W9VendorEmail
 from .request_report import W9ReportReason, W9ReportStatus, W9RequestReport
 from .settings import DEFAULT_ALLOWED_TYPES, W9Settings
@@ -68,6 +69,7 @@ __all__ = [
     'W9InboundMessage',
     'W9InboundMessageStatus',
     'W9InboxCode',
+    'W9NotNeeded',
     'W9ReportReason',
     'W9ReportStatus',
     'W9Request',

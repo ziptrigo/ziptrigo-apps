@@ -1,6 +1,6 @@
 {% load datetime_format %}
 {% comment %} W-9 Tracker's cell on the Vendors page (`VendorColumn`): the vendor's current W-9 and where it stands with
-   accounting (`cell.state`: sent, to_send, needs_review), "Missing" when there is none and the vendor has
+   accounting (`cell.state`: sent, to_send, needs_review), "Not needed" when the vendor is marked so and has none, "Missing" when there is none and the vendor has
    receipts this year, or a dash. Needs `cell` and `vendor`. {% endcomment %}
 {% if cell.state == 'sent' %}
 <a href="{% url 'w9:detail' cell.form_id %}" class="text-sage-600 dark:text-sage-300 hover:underline" data-w9-cell="sent"><i class="fas fa-check mr-1 text-green-600 dark:text-green-400" aria-hidden="true"></i>On file, sent</a>
@@ -10,6 +10,8 @@
 <a href="{% url 'w9:detail' cell.form_id %}" class="text-sage-600 dark:text-sage-300 hover:underline" data-w9-cell="needs_review"><i class="fas fa-triangle-exclamation mr-1 text-amber-600 dark:text-amber-400" aria-hidden="true"></i>On file, needs review</a>
 {% elif cell.state == 'missing' %}
 <a href="{% url 'w9:upload' %}?vendor={{ vendor.pk }}" class="font-medium text-amber-700 dark:text-amber-400 hover:underline" data-w9-cell="missing" aria-label="Missing a W-9 for {{ vendor.name }}: upload one">Missing</a>
+{% elif cell.state == 'not_needed' %}
+<span class="text-gray-600 dark:text-gray-400" data-w9-cell="not_needed">Not needed</span>
 {% else %}
 <span class="text-gray-500 dark:text-gray-400" data-w9-cell="none">&mdash;</span>
 {% endif %}

@@ -58,9 +58,7 @@
     {# Where a refused action says why when the dialog that asked is gone (the vendor was merged or deleted from another tab). #}
     <div id="vendor-msg" role="status" aria-live="polite" class="mb-2 text-sm"></div>
 
-    <p class="mb-6 text-sm text-gray-600 dark:text-gray-400" id="vendor-aliases">
-        {% if aliases %}Also known as {% for alias in aliases %}&ldquo;{{ alias.name }}&rdquo; ({{ alias.source }}){% if not forloop.last %}, {% endif %}{% endfor %}.{% else %}No other names yet. A name this vendor is read as, merged in or renamed from is listed here.{% endif %}
-    </p>
+    {% include 'vendors/partials/aliases.html' %}
 
     {% if sections %}
     <div class="grid gap-4 md:grid-cols-2">
