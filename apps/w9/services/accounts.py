@@ -57,17 +57,32 @@ def add_stored_bytes(user_id: object, delta: int) -> None:
     )
 
 
-def intake_slots_remaining(user: User, limit: int) -> int:
-    """How many more W-9s the account may add right now, by an unlocked read -- a plan, not a
-    reservation (`take_intake_slot` is the one that counts, under the row lock)."""
-    account = get_account(user)
+def _window_counts(account: W9Account, now) -> tuple[int, int]:
+    """`(intake_count, email_intake_count)` of the account's current window (zeros once it ended)."""
     started = account.intake_window_started_at
-    if started is None or timezone.now() - started >= INTAKE_WINDOW:
-        return limit
-    return max(limit - account.intake_count, 0)
+    if started is None or now - started >= INTAKE_WINDOW:
+        return 0, 0
+    return account.intake_count, account.email_intake_count
 
 
-def take_intake_slot(user: User, limit: int) -> None:
+def intake_slots_remaining(user: User, limit: int, email_limit: int | None = None) -> int:
+    """How many more W-9s the account may add right now, by an unlocked read -- a plan, not a
+    reservation (`take_intake_slot` is the one that counts, under the row lock). With
+    `email_limit` (the plan of an emailed file) it is also bounded by what email may still take."""
+    used, emailed = _window_counts(get_account(user), timezone.now())
+    remaining = max(limit - used, 0)
+    if email_limit is not None:
+        remaining = min(remaining, max(email_limit - emailed, 0))
+    return remaining
+
+
+def email_slots_remaining(user: User, email_limit: int) -> int:
+    """How many more W-9s email may add right now by the email sub-cap alone (an unlocked read)."""
+    _, emailed = _window_counts(get_account(user), timezone.now())
+    return max(email_limit - emailed, 0)
+
+
+def take_intake_slot(user: User, limit: int, *, email_limit: int | None = None) -> None:
     """Count one more W-9 against the account's daily cap, or raise `DailyLimitExceededError`.
 
     Receipts' cap, for both ways a W-9 comes in (a web upload and an email: one budget). It is a
@@ -77,17 +92,26 @@ def take_intake_slot(user: User, limit: int) -> None:
     W-9 (forever, even) doesn't hand its slot back. Like any fixed window it allows up to twice
     the cap across a window boundary. Call it in the same transaction that creates the W-9, so a
     failed creation gives the slot back.
+
+    `email_limit` marks the slot as an emailed W-9's: it is also counted in `email_intake_count`,
+    and refused once email has taken `email_limit` of the window's slots (so a flood of mail can
+    never use up the slots web uploads need). A web upload passes none.
     """
     now = timezone.now()
     with transaction.atomic():
         account = W9Account.objects.select_for_update().get(pk=get_account(user).pk)
         started = account.intake_window_started_at
         if started is None or now - started >= INTAKE_WINDOW:
-            started, count = now, 0
-        else:
-            count = account.intake_count
+            started = now
+        count, emailed = _window_counts(account, now)
         if count >= limit:
             raise DailyLimitExceededError(f'You can add up to {limit} W-9s per day.')
+        if email_limit is not None:
+            if emailed >= email_limit:
+                raise DailyLimitExceededError(
+                    f'Up to {email_limit} W-9s a day can be received by email.'
+                )
+            emailed += 1
         W9Account.objects.filter(pk=account.pk).update(
-            intake_window_started_at=started, intake_count=count + 1
+            intake_window_started_at=started, intake_count=count + 1, email_intake_count=emailed
         )

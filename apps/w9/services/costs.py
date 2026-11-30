@@ -12,14 +12,21 @@ def cost_section(user: User) -> CostSection:
     config = W9Settings.load()
     price = config.price_per_file
     reading_note = (
-        "Charged when a W-9 is uploaded. A file that can't be read is refunded."
+        'Charged when a W-9 is uploaded, or arrives by email from one of your accepted senders. '
+        "A file that can't be read is refunded."
         if ai.reading_enabled(config)
         else 'Reading is switched off on this site: you fill in the details yourself and nothing '
         'is charged.'
     )
     lines = [
         charge('Read a W-9 with AI', price, 'per file', reading_note),
-        charge('Read a W-9 again', price, 'per run', 'You confirm the cost first.'),
+        charge(
+            'Read a W-9 again',
+            price,
+            'per run',
+            'You confirm the cost first. The same for "Read it" on a W-9 emailed to you by a '
+            'sender you have not listed: those are kept for you to check, not read automatically.',
+        ),
         storage(
             'Store W-9s',
             'The W-9 files you upload, W-9s in the Trash included.',

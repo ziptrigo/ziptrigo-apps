@@ -248,11 +248,13 @@ class W9InboundEmailInline(admin.TabularInline):
 
 
 class W9InboundMessageAdmin(ReadOnlyModelAdmin):
-    """The S3 objects found under `w9/inbound/`: filter by status to find failures, read
-    `last_error`, and retry. (The message's own key is SES's message id, not a W-9's location.)"""
+    """The messages found under `w9/inbound/`: filter by status to find failures, read
+    `last_error`, and retry. **Never the S3 keys** (`s3_key`, `failed_key`): they locate raw
+    emails whose attachments may hold full taxpayer IDs, so, like a W-9's file key, they are in no
+    list, page, search or query-string lookup."""
 
     list_display = [
-        's3_key',
+        'message_number',
         'status',
         'attempts',
         'short_error',
@@ -261,9 +263,19 @@ class W9InboundMessageAdmin(ReadOnlyModelAdmin):
         'processed_at',
     ]
     list_filter = ['status', 'created_at']
-    search_fields = ['s3_key', 'last_error']
+    search_fields = ['last_error']
+    exclude = ['s3_key', 'failed_key']
     inlines = [W9InboundEmailInline]
     actions = ['retry_action']
+
+    def lookup_allowed(self, lookup: str, value, request: HttpRequest | None = None) -> bool:
+        if lookup.split(LOOKUP_SEP)[0] in ('s3_key', 'failed_key'):
+            return False
+        return super().lookup_allowed(lookup, value, request)
+
+    @admin.display(description='Message', ordering='pk')
+    def message_number(self, obj: W9InboundMessage) -> str:
+        return f'Message {obj.pk}'
 
     @admin.display(description='Last error')
     def short_error(self, obj: W9InboundMessage) -> str:

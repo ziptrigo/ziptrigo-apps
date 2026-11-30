@@ -33,7 +33,7 @@ from ..models import (
     W9Settings,
     W9Status,
 )
-from ..services import get_account, inbound, uploads
+from ..services import get_account, inbound, processing, uploads
 from ..services.accounts import take_intake_slot
 from ..services.errors import DailyLimitExceededError
 from ..services.inbox import inbox_address_for, regenerate_inbox_code
@@ -229,8 +229,24 @@ class TestAcceptedForm:
         assert str(form.pk) in response.content.decode()
 
 
+def list_sender(user, *addresses: str) -> None:
+    """The account's accepted senders (the way W-9s sent by email get read automatically)."""
+    W9Account.objects.filter(pk=get_account(user).pk).update(
+        sender_allowlist=list(addresses) or ['orders@staples.com']
+    )
+
+
 class TestReading:
-    def test_reading_on_reads_and_charges_each_w9(self, deliver, inbox, funded_user, reader):
+    """A W-9 is read automatically only when the sender matched a non-empty allowlist (and SES
+    authenticated it): with "Anyone" nobody vouches for the sender and a reading costs credits."""
+
+    @pytest.fixture
+    def listed(self, funded_user):
+        list_sender(funded_user)
+
+    def test_a_listed_sender_is_read_and_charged_per_w9(
+        self, listed, deliver, inbox, funded_user, reader
+    ):
         before = get_balance(funded_user)
 
         message = deliver(mail(inbox, attachments=[jpeg('a.jpg'), jpeg('b.jpg')]))
@@ -242,8 +258,44 @@ class TestReading:
         price = W9Settings.load().price_per_file
         assert get_balance(funded_user) == before - 2 * price
         assert all(f.credits_charged == price for f in forms)
+        assert one_email(message).note == ''
 
-    def test_reading_is_queued_not_done_inline(self, fake_storage, inbox, reader, funded_user):
+    def test_anyone_is_stored_unread_and_nothing_is_charged(
+        self, deliver, inbox, funded_user, reader
+    ):
+        before = get_balance(funded_user)
+
+        message = deliver(mail(inbox, attachments=[jpeg('a.jpg'), jpeg('b.jpg')]))
+
+        forms = forms_of(message)
+        assert [f.status for f in forms] == [W9Status.NEEDS_REVIEW] * 2
+        assert all(f.never_read and f.legal_name == '' for f in forms)
+        assert reader.calls == []
+        assert get_balance(funded_user) == before
+        assert one_email(message).note == inbound.NOT_READ_NOTE
+
+    def test_unauthenticated_mail_from_a_listed_address_is_rejected_not_read(
+        self, listed, deliver, inbox, reader
+    ):
+        raw = build_email(
+            attachments=[pdf()], ses=Ses(recipient=inbox, spf=None, dkim=None, dmarc=None)
+        )
+
+        email = one_email(deliver(raw))
+
+        assert email.status == W9InboundEmailStatus.REJECTED_SENDER
+        assert reader.calls == []
+
+    def test_a_note_about_reading_is_only_for_a_site_that_reads(
+        self, deliver, inbox, funded_user, monkeypatch
+    ):
+        monkeypatch.setattr(inbound.ai, 'reading_enabled', lambda config=None: False)
+
+        assert one_email(deliver(mail(inbox))).note == ''
+
+    def test_reading_is_queued_not_done_inline(
+        self, listed, fake_storage, inbox, reader, funded_user
+    ):
         """Without the on-commit callbacks run, the W-9 is stored and `received`."""
         key = f'{INBOUND_PREFIX}{uuid.uuid4()}'
         fake_storage.seed(key, mail(inbox))
@@ -253,28 +305,148 @@ class TestReading:
 
         assert the_form(message).status in (W9Status.RECEIVED, W9Status.READY)
 
-    def test_a_frozen_account_still_stores_them_and_the_reading_waits(
-        self, deliver, inbox, funded_user, reader, fake_storage
+    def test_an_emailed_w9_has_an_attempt_so_it_is_charged_once(
+        self, listed, deliver, inbox, funded_user, reader
     ):
-        W9Account.objects.filter(pk=get_account(funded_user).pk).update(frozen_at=timezone.now())
+        """It never relies on `processing.claim`'s fallback for a row from before reading
+        existed: the attempt is set at creation, as `complete_upload` does."""
+        form = the_form(deliver(mail(inbox)))
 
-        message = deliver(mail(inbox))
+        assert form.attempt_id is not None
+        assert form.charged_attempt_id == form.attempt_id
+        price = W9Settings.load().price_per_file
+        assert form.credits_charged == price
+        before = get_balance(funded_user)
+        processing.process(str(form.pk))  # a stray duplicate task
+        assert get_balance(funded_user) == before
+        assert len(reader.calls) == 1
 
-        form = the_form(message)
-        assert form.status == W9Status.WAITING_FOR_CREDITS
-        assert fake_storage.objects[form.file_key]
-        assert reader.calls == []
-        assert get_account(funded_user).stored_bytes == form.size_bytes
+    def test_an_unread_emailed_w9_has_an_attempt_too(self, deliver, inbox):
+        form = the_form(deliver(mail(inbox)))
 
-    def test_without_credits_the_w9_is_stored_and_waits(self, deliver, inbox, reader, db):
+        assert form.attempt_id is not None and form.charged_attempt_id is None
+
+    def test_without_credits_a_listed_senders_w9_is_stored_and_waits(self, deliver, reader, db):
         from apps.receipts.tests.factories import make_user
 
         poor = make_user()
+        list_sender(poor)
 
         message = deliver(mail(inbox_address_for(poor)))
 
         assert the_form(message).status == W9Status.WAITING_FOR_CREDITS
         assert reader.calls == []
+
+
+class TestReadIt:
+    """A W-9 stored unread asks to be read from its page, through the "Read again" flow with its
+    cost confirmation."""
+
+    def test_the_page_offers_read_it_with_the_cost(self, deliver, inbox, web, reader):
+        form = the_form(deliver(mail(inbox)))
+        price = W9Settings.load().price_per_file
+
+        html = web.get(f'/w9/{form.pk}/').content.decode()
+
+        assert 'id="w9-unread-email"' in html and 'has not been read' in html
+        assert 'Read this W-9?' in html and 'Read this W-9 again?' not in html
+        assert f'Read it ({price} credit' in html and 'Read again' not in html
+
+    def test_reading_it_charges_once_and_then_it_is_read_again_wording(
+        self, deliver, inbox, web, funded_user, reader, django_capture_on_commit_callbacks
+    ):
+        form = the_form(deliver(mail(inbox)))
+        before = get_balance(funded_user)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            response = web.post(f'/w9/{form.pk}/reprocess/', HTTP_HX_REQUEST='true')
+
+        assert response.status_code in (200, 204)
+        form.refresh_from_db()
+        assert form.legal_name == 'Northwind Studio LLC'
+        assert not form.never_read
+        assert get_balance(funded_user) == before - W9Settings.load().price_per_file
+        html = web.get(f'/w9/{form.pk}/').content.decode()
+        assert 'id="w9-unread-email"' not in html
+        assert 'Read this W-9 again?' in html
+
+    def test_an_uploaded_w9_is_never_called_unread_email(self, web, make_w9):
+        form = make_w9()
+
+        html = web.get(f'/w9/{form.pk}/').content.decode()
+
+        assert 'id="w9-unread-email"' not in html
+
+    def test_a_listed_senders_w9_that_was_read_says_read_again(
+        self, deliver, inbox, web, funded_user, reader
+    ):
+        list_sender(funded_user)
+        form = the_form(deliver(mail(inbox)))
+
+        html = web.get(f'/w9/{form.pk}/').content.decode()
+
+        assert 'id="w9-unread-email"' not in html
+        assert 'Read again' in html
+
+    def test_the_flash_after_the_first_reading(self, deliver, inbox, web, reader):
+        form = the_form(deliver(mail(inbox)))
+
+        web.post(f'/w9/{form.pk}/reprocess/')
+        page = web.get(f'/w9/{form.pk}/').content.decode()
+
+        assert 'Reading the W-9. This usually takes a few seconds.' in page
+
+
+class TestFrozenAccount:
+    def test_a_frozen_account_stores_nothing(self, deliver, inbox, funded_user, fake_storage):
+        W9Account.objects.filter(pk=get_account(funded_user).pk).update(frozen_at=timezone.now())
+        list_sender(funded_user)
+
+        message = deliver(mail(inbox, attachments=[pdf('a.pdf'), pdf('b.pdf')]))
+
+        email = one_email(message)
+        assert email.status == W9InboundEmailStatus.ACCEPTED
+        assert email.note == 'files skipped: storage is paused'
+        assert not W9Form.objects.exists()
+        assert user_objects(fake_storage, funded_user) == []
+        account = get_account(funded_user)
+        assert account.stored_bytes == 0 and account.intake_count == 0
+        assert message.status == W9InboundMessageStatus.DONE
+        assert not fake_storage.list_keys(INBOUND_PREFIX)
+
+    def test_the_settings_page_does_not_claim_a_w9_was_received(
+        self, deliver, inbox, funded_user, web
+    ):
+        W9Account.objects.filter(pk=get_account(funded_user).pk).update(frozen_at=timezone.now())
+        deliver(mail(inbox))
+
+        html = web.get('/w9/settings/').content.decode()
+
+        assert 'nothing stored' in html and 'W-9 received' not in html
+        assert 'files skipped: storage is paused' in html
+
+    def test_nothing_attached_is_still_no_attachment(self, deliver, inbox, funded_user):
+        W9Account.objects.filter(pk=get_account(funded_user).pk).update(frozen_at=timezone.now())
+
+        email = one_email(deliver(mail(inbox, attachments=[])))
+
+        assert email.status == W9InboundEmailStatus.NO_ATTACHMENT
+
+    def test_a_flood_cannot_pile_up_objects_for_an_abandoned_account(
+        self, deliver, inbox, funded_user, fake_storage
+    ):
+        W9Account.objects.filter(pk=get_account(funded_user).pk).update(frozen_at=timezone.now())
+        for _ in range(3):
+            deliver(mail(inbox))
+
+        assert user_objects(fake_storage, funded_user) == []
+
+    def test_it_stores_again_once_unfrozen(self, deliver, inbox, funded_user):
+        W9Account.objects.filter(pk=get_account(funded_user).pk).update(frozen_at=timezone.now())
+        deliver(mail(inbox))
+        W9Account.objects.filter(pk=get_account(funded_user).pk).update(frozen_at=None)
+
+        assert len(forms_of(deliver(mail(inbox)))) == 1
 
 
 class TestRecipients:
@@ -698,12 +870,12 @@ class TestDailyCap:
         real = inbound.intake_slots_remaining
         answers = iter([2])  # the first look says 2, but a web upload then takes one
 
-        def planned(user, limit):
+        def planned(user, limit, email_limit=None):
             value = next(answers, None)
             if value is not None:
                 take_intake_slot(user, limit)
                 return value
-            return real(user, limit)
+            return real(user, limit, email_limit)
 
         monkeypatch.setattr(inbound, 'intake_slots_remaining', planned)
 
@@ -715,6 +887,174 @@ class TestDailyCap:
         assert len(forms_of(message)) == 1
         assert get_account(funded_user).intake_count == 2
         assert len(user_objects(fake_storage, funded_user)) == 1  # the second object was removed
+
+    def test_a_lost_race_keeps_the_objects_it_still_needs_and_writes_them_once(
+        self, fake_storage, inbox, funded_user, django_capture_on_commit_callbacks, monkeypatch
+    ):
+        self.set_cap(3)
+        key = f'{INBOUND_PREFIX}{uuid.uuid4()}'
+        fake_storage.seed(key, mail(inbox, attachments=[pdf('a.pdf'), pdf('b.pdf'), pdf('c.pdf')]))
+        message = W9InboundMessage.objects.create(s3_key=key)
+        real = inbound.intake_slots_remaining
+        answers = iter([3])  # the first look says 3; a web upload then takes one
+
+        def planned(user, limit, email_limit=None):
+            value = next(answers, None)
+            if value is not None:
+                take_intake_slot(user, limit)
+                return value
+            return real(user, limit, email_limit)
+
+        monkeypatch.setattr(inbound, 'intake_slots_remaining', planned)
+        puts: list[str] = []
+        original = fake_storage.put_object
+        monkeypatch.setattr(
+            fake_storage,
+            'put_object',
+            lambda k, body, **kw: (puts.append(k), original(k, body, **kw))[1],
+        )
+
+        with django_capture_on_commit_callbacks(execute=True):
+            inbound.ingest(message.pk)
+
+        forms = forms_of(message)
+        assert len(forms) == 2  # two slots were left
+        assert len(puts) == len(set(puts)) == 3  # each object written once, none re-uploaded
+        assert sorted(user_objects(fake_storage, funded_user)) == sorted(f.file_key for f in forms)
+
+    def test_a_cap_that_keeps_changing_deletes_what_it_wrote(
+        self, fake_storage, inbox, funded_user, monkeypatch
+    ):
+        self.set_cap(2)
+        key = f'{INBOUND_PREFIX}{uuid.uuid4()}'
+        fake_storage.seed(key, mail(inbox, attachments=[pdf('a.pdf'), pdf('b.pdf')]))
+        message = W9InboundMessage.objects.create(s3_key=key)
+
+        def always_full(user, limit, **kwargs):
+            raise DailyLimitExceededError('another upload took the slot')
+
+        monkeypatch.setattr(inbound, 'intake_slots_remaining', lambda *args: 2)
+        monkeypatch.setattr(inbound, 'take_intake_slot', always_full)
+        monkeypatch.setattr(inbound, '_cap_reason', lambda user, config: 'x')
+
+        inbound.ingest(message.pk)
+
+        message.refresh_from_db()
+        assert message.status == W9InboundMessageStatus.PENDING  # a retry decides again
+        assert 'kept changing' in message.last_error
+        assert user_objects(fake_storage, funded_user) == []
+        assert not W9Form.objects.exists()
+
+
+class TestEmailCap:
+    """Email may take at most `max_email_files_per_day` of the shared daily slots, so a flood of
+    mail can't use up what web uploads need."""
+
+    def set_caps(self, *, total: int = 50, email: int) -> None:
+        W9Settings.objects.update_or_create(
+            pk=1, defaults={'max_files_per_user_per_day': total, 'max_email_files_per_day': email}
+        )
+
+    def test_files_beyond_the_email_cap_are_skipped_with_a_note(self, deliver, inbox, funded_user):
+        self.set_caps(email=2)
+
+        message = deliver(mail(inbox, attachments=[pdf(f'{n}.pdf') for n in 'abcd']))
+
+        email = one_email(message)
+        assert email.status == W9InboundEmailStatus.ACCEPTED
+        assert len(forms_of(message)) == 2
+        assert email.note == '2 of 4 files skipped: limit of 2 W-9s a day by email reached.'
+        account = get_account(funded_user)
+        assert (account.intake_count, account.email_intake_count) == (2, 2)
+
+    def test_none_fitting_is_rejected_cap_with_the_email_wording(
+        self, deliver, inbox, fake_storage, funded_user
+    ):
+        self.set_caps(email=1)
+        deliver(mail(inbox))
+
+        message = deliver(mail(inbox))
+
+        email = one_email(message)
+        assert email.status == W9InboundEmailStatus.REJECTED_CAP
+        assert email.note == 'Limit of 1 W-9s a day by email reached.'
+        assert len(user_objects(fake_storage, funded_user)) == 1
+
+    def test_an_email_flood_leaves_the_web_uploads_their_slots(self, deliver, inbox, funded_user):
+        self.set_caps(total=3, email=2)
+        deliver(mail(inbox, attachments=[pdf('a.pdf'), pdf('b.pdf'), pdf('c.pdf')]))
+
+        ticket = uploads.start_upload(
+            funded_user, 'x.pdf', 10, 'application/pdf', _checksum(b'0123456789')
+        )
+
+        assert ticket.form.source == FormSource.UPLOAD
+        with pytest.raises(DailyLimitExceededError):
+            uploads.start_upload(funded_user, 'y.pdf', 10, 'application/pdf', _checksum(b'x'))
+
+    def test_web_uploads_do_not_count_toward_the_email_cap(self, deliver, inbox, funded_user):
+        self.set_caps(total=5, email=2)
+        for n in range(3):
+            uploads.start_upload(
+                funded_user, f'{n}.pdf', 10, 'application/pdf', _checksum(b'0123456789')
+            )
+
+        message = deliver(mail(inbox, attachments=[pdf('a.pdf'), pdf('b.pdf')]))
+
+        assert len(forms_of(message)) == 2  # the shared total is 5: 3 + 2
+        assert get_account(funded_user).email_intake_count == 2
+
+    def test_the_total_cap_still_binds_first_when_it_is_smaller(self, deliver, inbox):
+        self.set_caps(total=1, email=20)
+
+        message = deliver(mail(inbox, attachments=[pdf('a.pdf'), pdf('b.pdf')]))
+
+        assert one_email(message).note == '1 of 2 files skipped: daily limit of 1 W-9s reached.'
+
+    def test_the_window_resets_the_email_count_too(self, deliver, inbox, funded_user):
+        self.set_caps(email=1)
+        deliver(mail(inbox))
+        W9Account.objects.filter(pk=funded_user.pk).update(
+            intake_window_started_at=timezone.now() - timedelta(hours=25)
+        )
+
+        assert one_email(deliver(mail(inbox))).status == W9InboundEmailStatus.ACCEPTED
+        assert get_account(funded_user).email_intake_count == 1
+
+    def test_the_slot_function_refuses_past_the_email_limit_only_for_email(self, funded_user):
+        take_intake_slot(funded_user, 10, email_limit=1)
+
+        with pytest.raises(DailyLimitExceededError, match='received by email'):
+            take_intake_slot(funded_user, 10, email_limit=1)
+        take_intake_slot(funded_user, 10)  # a web upload is not limited by it
+
+    def test_a_race_on_the_email_cap_plans_again(
+        self, fake_storage, inbox, funded_user, django_capture_on_commit_callbacks, monkeypatch
+    ):
+        self.set_caps(email=2)
+        key = f'{INBOUND_PREFIX}{uuid.uuid4()}'
+        fake_storage.seed(key, mail(inbox, attachments=[pdf('a.pdf'), pdf('b.pdf')]))
+        message = W9InboundMessage.objects.create(s3_key=key)
+        real = inbound.intake_slots_remaining
+        answers = iter([2])
+
+        def planned(user, limit, email_limit=None):
+            value = next(answers, None)
+            if value is not None:
+                take_intake_slot(user, limit, email_limit=email_limit)  # another delivery
+                return value
+            return real(user, limit, email_limit)
+
+        monkeypatch.setattr(inbound, 'intake_slots_remaining', planned)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            inbound.ingest(message.pk)
+
+        message.refresh_from_db()
+        assert message.status == W9InboundMessageStatus.DONE
+        assert len(forms_of(message)) == 1
+        assert get_account(funded_user).email_intake_count == 2
+        assert len(user_objects(fake_storage, funded_user)) == 1
 
 
 def _checksum(data: bytes) -> str:
@@ -1282,6 +1622,120 @@ class TestPurge:
         with pytest.raises(RuntimeError):
             inbound.purge_done_messages()
         assert W9InboundMessage.objects.count() == 1
+
+
+class TestPurgeFailed:
+    """A failed message is a raw email, taxpayer IDs and all: it is kept for the admin to retry for
+    `FAILED_MESSAGE_RETENTION` and then deleted, object first."""
+
+    def failed(self, fake_storage, name: str, *, days: int = 31, parked: bool = True):
+        key = f'{INBOUND_PREFIX}{name}'
+        message = W9InboundMessage.objects.create(s3_key=key, status='failed', attempts=3)
+        stamp = timezone.now() - timedelta(days=days)
+        W9InboundMessage.objects.filter(pk=message.pk).update(processed_at=stamp, created_at=stamp)
+        if parked:
+            parked_key = failed_key_for(key)
+            fake_storage.seed(parked_key, b'raw email with a full SSN')
+            W9InboundMessage.objects.filter(pk=message.pk).update(failed_key=parked_key)
+        else:
+            fake_storage.seed(key, b'raw')
+        message.refresh_from_db()
+        return message
+
+    def test_an_old_failed_message_goes_with_its_parked_object(self, fake_storage):
+        message = self.failed(fake_storage, 'old')
+
+        assert inbound.purge_failed_messages() == 1
+
+        assert not W9InboundMessage.objects.exists()
+        assert message.failed_key not in fake_storage.objects
+
+    def test_the_original_goes_too_when_the_move_never_finished(self, fake_storage):
+        message = self.failed(fake_storage, 'half', parked=False)
+
+        inbound.purge_failed_messages()
+
+        assert message.s3_key not in fake_storage.objects
+        assert not W9InboundMessage.objects.exists()
+
+    def test_a_recent_failure_stays_for_a_retry(self, fake_storage):
+        message = self.failed(fake_storage, 'recent', days=5)
+
+        assert inbound.purge_failed_messages() == 0
+
+        assert W9InboundMessage.objects.filter(pk=message.pk).exists()
+        assert message.failed_key in fake_storage.objects
+
+    def test_the_age_is_counted_from_when_it_failed(self, fake_storage):
+        message = self.failed(fake_storage, 'late', days=40)
+        W9InboundMessage.objects.filter(pk=message.pk).update(
+            processed_at=timezone.now() - timedelta(days=2)
+        )
+
+        assert inbound.purge_failed_messages() == 0
+
+    def test_a_row_without_a_failure_time_falls_back_to_when_it_was_created(self, fake_storage):
+        message = self.failed(fake_storage, 'nostamp')
+        W9InboundMessage.objects.filter(pk=message.pk).update(processed_at=None)
+
+        assert inbound.purge_failed_messages() == 1
+
+    def test_pending_and_done_ones_are_not_touched(self, fake_storage):
+        for status in ('pending', 'done'):
+            message = self.failed(fake_storage, status)
+            W9InboundMessage.objects.filter(pk=message.pk).update(status=status)
+
+        assert inbound.purge_failed_messages() == 0
+        assert W9InboundMessage.objects.count() == 2
+
+    def test_its_email_lines_go_with_it_and_the_w9s_stay(self, deliver, inbox, fake_storage):
+        message = deliver(mail(inbox))
+        form = the_form(message)
+        stamp = timezone.now() - timedelta(days=40)
+        parked = failed_key_for(message.s3_key)
+        fake_storage.seed(parked, b'raw')
+        W9InboundMessage.objects.filter(pk=message.pk).update(
+            status='failed', processed_at=stamp, failed_key=parked
+        )
+
+        assert inbound.purge_failed_messages() == 1
+
+        assert not W9InboundEmail.objects.exists()
+        form.refresh_from_db()
+        assert form.inbound_email_id is None and fake_storage.objects[form.file_key]
+
+    def test_a_storage_error_leaves_the_rows_for_the_next_run(self, fake_storage, monkeypatch):
+        self.failed(fake_storage, 'old')
+
+        def broken(keys):
+            raise RuntimeError('S3 is down')
+
+        monkeypatch.setattr(fake_storage, 'delete_objects', broken)
+
+        with pytest.raises(RuntimeError):
+            inbound.purge_failed_messages()
+        assert W9InboundMessage.objects.count() == 1
+
+    def test_it_works_in_batches(self, fake_storage, monkeypatch):
+        monkeypatch.setattr(inbound, 'PURGE_BATCH', 2)
+        for index in range(5):
+            self.failed(fake_storage, f'm{index}')
+
+        assert inbound.purge_failed_messages() == 5
+        assert not fake_storage.objects
+
+    def test_a_message_retried_meanwhile_is_not_deleted(self, fake_storage, monkeypatch):
+        message = self.failed(fake_storage, 'retried')
+        real = fake_storage.delete_objects
+
+        def retried_then_delete(keys):
+            W9InboundMessage.objects.filter(pk=message.pk).update(status='pending')
+            return real(keys)
+
+        monkeypatch.setattr(fake_storage, 'delete_objects', retried_then_delete)
+
+        assert inbound.purge_failed_messages() == 0
+        assert W9InboundMessage.objects.filter(pk=message.pk).exists()
 
 
 def test_uploads_still_work_with_the_cap_in_place(funded_user):

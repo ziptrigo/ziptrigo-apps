@@ -121,7 +121,8 @@ class W9Config(AppConfig):
                 description=(
                     'Deletes the bookkeeping rows (and any leftover objects) of inbound W-9 '
                     'emails that were processed more than 30 days ago and produced nothing to '
-                    'show the user.'
+                    'show the user, and the kept copy and row of emails that could not be '
+                    'processed more than 30 days ago.'
                 ),
                 interval=timedelta(hours=24),
                 lease=timedelta(hours=1),

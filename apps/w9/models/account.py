@@ -64,6 +64,16 @@ class W9Account(models.Model):
             'not free up the cap.',
         ),
     )
+    email_intake_count = cast(
+        int,
+        models.PositiveIntegerField(
+            default=0,
+            db_default=0,
+            help_text='Of `intake_count`, the W-9s received by email in the current window. '
+            'Email may take at most `W9Settings.max_email_files_per_day` of the shared slots, so '
+            "a flood of mail cannot use up the uploads' allowance. Reset with the window.",
+        ),
+    )
 
     stored_bytes = cast(
         int,

@@ -115,6 +115,8 @@ class TestDatabaseDefaults:
         account = W9Account.objects.get(pk=funded_user.pk)
         assert (account.stored_bytes, account.billed_days, account.accrued) == (0, 0, Decimal('0'))
         assert W9Settings.objects.get(pk=1).trash_days == 30
+        assert account.email_intake_count == 0
+        assert W9Settings.objects.get(pk=1).max_email_files_per_day == 20
 
     def test_a_decision_row(self, funded_user):
         from django.db import connection
@@ -312,6 +314,14 @@ class TestCosts:
         assert [line.storage for line in section.lines] == [False, False, True, False]
         assert [line.free for line in section.lines] == [False, False, False, True]
         assert section.footnote
+
+    def test_the_notes_say_which_emailed_w9s_are_read_and_which_are_asked_for(
+        self, funded_user, reader
+    ):
+        section = cost_section(funded_user)
+
+        assert 'arrives by email from one of your accepted senders' in section.lines[0].note
+        assert '"Read it"' in section.lines[1].note
 
     def test_the_reading_lines_follow_the_price_setting(self, funded_user):
         from ..models import W9Settings

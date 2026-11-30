@@ -1248,11 +1248,12 @@ ADM-40, or ones made in the shell).
 | 3 | `/admin/w9/w9account/<user id>/change/` for `qa.user`. | The **Inbox codes** inline lists every `w9+` code (the old, retired ones included, with their dates), read-only. |
 | 4 | `/admin/w9/w9form/`. | Filter **Source** (Uploaded / Emailed) and the column; search by the sender's address finds the emailed W-9. A W-9's page shows its source and sender; still no file key or SHA-256. |
 | 5 | (shell step) Write `big.eml`: a `From:` line, a `Subject:` line of 70,000 `x` characters, a blank line and `hi`. Run `python tests_e2e/ai/manage.py w9_ingest_eml <path>/big.eml`. | Exits with an error: "Ingest failed after 1 attempt(s): A header is over 65536 bytes. (the object is at w9/failed/local-<uuid>)". |
-| 6 | Session A: `/admin/w9/w9inboundmessage/` (filter **Status** = failed): the `w9/inbound/local-...` message with its error. Tick it and choose **Retry selected failed messages**. | "Reset 1 failed message(s) to pending."; the status is **pending** with 0 attempts (the poller then picks it up again and, the message being the same, fails it again and parks it under `w9/failed/`). |
+| 6 | Session A: `/admin/w9/w9inboundmessage/` (filter **Status** = failed): a row **Message <n>** with its status, attempts, last error and dates (**no S3 key anywhere**: not in the list, not on the message's page, and searching for part of `w9/inbound/local-...` finds nothing; a hand-made `?s3_key__startswith=` or `?failed_key__...` lookup is refused). Tick it and choose **Retry selected failed messages**. | "Reset 1 failed message(s) to pending."; the status is **pending** with 0 attempts (the poller then picks it up again and, the message being the same, fails it again and parks it under `w9/failed/`). |
 | 7 | Session B (view only): the list opens; post the retry action by hand (`action=retry_action`). | Nothing changes: the message stays failed. |
 | 8 | As `qa.admin` give `qa.staff` **Can change inbound W-9 message** and repeat step 7. | The action works and shows the same message. |
 | 9 | `/admin/core/scheduledjob/` after the scheduler ran (ADM-49). | `w9.poll_inbound` (every minute) and `w9.purge_inbound_messages` (daily) are listed, each with its plain-words description. |
-| 10 | `/admin/w9/w9settings/`. | Also **W-9s per user per day** (50) and **Inbound emails listed per user per day** (500) with their help texts. |
+| 10 | `/admin/w9/w9settings/`. | Also **W-9s per user per day** (50), **W-9s received by email per user per day** (20) and **Inbound emails listed per user per day** (500) with their help texts. |
+| 11 | Open `w9.purge_inbound_messages` under `/admin/core/scheduledjob/`. | Its description also says it deletes the kept copy and row of emails that could not be processed more than 30 days ago. |
 
 ## Out of scope
 

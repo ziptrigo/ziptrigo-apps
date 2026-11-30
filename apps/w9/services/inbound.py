@@ -27,18 +27,28 @@ nothing, `ingest` returns without claiming anything).
      file *really is*, from its bytes: `W9Settings.allowed_types`) within `max_file_bytes`, tiny
      inline images (logos, signatures) not counted: `no_attachment`; when something was left out
      for its size: `rejected_too_large`.
+   - A **frozen** storage account (the web refuses uploads then): nothing is stored; the email is
+     `accepted` with no W-9 and the note `FROZEN_NOTE` (To-do's behaviour).
    - The daily cap (`W9Settings.max_files_per_user_per_day`, **the same counter web uploads use**,
-     `accounts.take_intake_slot`): files beyond it are skipped and said so in the email's `note`;
-     none fitting is `rejected_cap`.
+     `accounts.take_intake_slot`) and the email sub-cap (`max_email_files_per_day`: email may take
+     at most that many of the shared slots, so a flood of mail can't use up the uploads'
+     allowance): files beyond either are skipped and said so in the email's `note`; none fitting
+     is `rejected_cap`.
    - Otherwise one `W9Form` per file: `source='email'`, `uploaded`, the sniffed type, the SHA-256,
-     the sender (`email_from`, and whether SES authenticated it), the bytes added to the account's
-     `stored_bytes`, and its reading queued on commit exactly as a completed web upload's is
-     (status `received`, charged per W-9 as usual; with reading off, `needs_review`). A **frozen**
-     storage account still gets them stored (the reading then waits for credits, see
-     `services.processing`).
+     the sender (`email_from`, and whether SES authenticated it), a fresh `attempt_id`, the bytes
+     added to the account's `stored_bytes`. **It is read automatically (status `received`, its
+     reading queued on commit, charged per W-9 as usual) only when the account has accepted senders
+     set, which the sender had to match and SES to authenticate**; with "Anyone" nobody vouches for
+     the sender and a reading costs credits, so the W-9 is stored as `needs_review`, nothing is
+     charged, and the user chooses "Read it" on its page (the "Read again" flow with its cost
+     confirmation). With reading off altogether it is `needs_review` too.
 
    A rejected email keeps its metadata only (from, subject, time, status, note). **No `.eml` copy
    is stored** and nothing of the body is kept.
+
+**Retention.** A `done` message with no email line is bookkeeping and goes after
+`DONE_MESSAGE_RETENTION`. A `failed` one is parked under `w9/failed/` and deleted (object first,
+then the row, which takes its email lines with it) after `FAILED_MESSAGE_RETENTION`.
 
 **Retries.** A claim bumps `attempts` and sets `next_attempt_at` to a lease. A failure puts the row
 back to `pending` with a backoff (1 min, then 5 min) and the poller re-queues it when due; after
@@ -102,7 +112,12 @@ from ..models import (
     W9Status,
 )
 from . import ai, sniff
-from .accounts import add_stored_bytes, intake_slots_remaining, take_intake_slot
+from .accounts import (
+    add_stored_bytes,
+    email_slots_remaining,
+    intake_slots_remaining,
+    take_intake_slot,
+)
 from .errors import DailyLimitExceededError
 from .processing import enqueue_processing
 from .storage import INBOUND_PREFIX, failed_key_for, file_key, get_storage, is_configured
@@ -124,6 +139,19 @@ PENDING_STALE_AFTER = timedelta(minutes=10)
 #: may only go once its object is gone. `purge_done_messages` deletes the object itself before the
 #: row; the expiry is the second guard, for an object that is somehow still there.
 DONE_MESSAGE_RETENTION = timedelta(days=30)
+#: A message that could not be processed is parked under `w9/failed/` for the admin to retry. It is
+#: a raw email, with whatever full taxpayer IDs its attachments hold, so it must not be kept
+#: forever: `purge_failed_messages` deletes the parked object and the row this long after it
+#: failed. **The `infra` repo's lifecycle expiry on `w9/failed/` (35 days) is the second guard and
+#: must stay above this**, so the job normally deletes first and the row never points at a vanished
+#: object for long.
+FAILED_MESSAGE_RETENTION = timedelta(days=30)
+#: The note of an email whose files were not stored because the account's storage is paused (like
+#: To-do's: the web refuses uploads then too).
+FROZEN_NOTE = 'files skipped: storage is paused'
+#: The note of an email whose W-9s were stored but not read, because nothing vouches for who sent
+#: them (no accepted senders are set) and a reading costs credits.
+NOT_READ_NOTE = 'Not read automatically: no accepted senders are set.'
 #: Rows per batch: short transactions and small WAL bursts on a table that was never pruned.
 PURGE_BATCH = 1000
 #: Don't queue the same message again within this window (a slow queue would otherwise collect a
@@ -229,6 +257,39 @@ def purge_done_messages() -> int:
         total += W9InboundMessage.objects.filter(
             pk__in=[pk for pk, _, _ in batch], emails__isnull=True
         ).delete()[0]
+
+
+def purge_failed_messages() -> int:
+    """Delete `failed` messages older than `FAILED_MESSAGE_RETENTION` (from when they failed,
+    `processed_at`, else `created_at`), in batches: the parked object (`failed_key`) and the
+    original (`s3_key`, in case the move out of the polled prefix never finished) first, then the
+    row. The row takes the `W9InboundEmail` lines it had made before failing along (the W-9s keep
+    existing: `W9Form.inbound_email` is `SET_NULL`).
+
+    A message that fails holds a raw email, with whatever taxpayer IDs its attachments carry, and
+    anyone can make one fail, so it must not be kept forever. A storage error propagates, leaving
+    the rows for the next run (and the scheduler records it as the job's `last_error`): a row
+    whose object is still there would be a leak nobody can see. Idempotent; returns how many rows
+    went."""
+    cutoff = timezone.now() - FAILED_MESSAGE_RETENTION
+    total = 0
+    while True:
+        batch = list(
+            W9InboundMessage.objects.filter(
+                Q(processed_at__lte=cutoff) | Q(processed_at__isnull=True, created_at__lte=cutoff),
+                status=W9InboundMessageStatus.FAILED,
+            ).values_list('pk', 's3_key', 'failed_key')[:PURGE_BATCH]
+        )
+        if not batch:
+            return total
+        keys = [key for _, s3_key, failed_key in batch for key in (s3_key, failed_key) if key]
+        get_storage().delete_objects(keys)
+        # Only the rows still `failed`: one retried from the admin meanwhile is pending again (its
+        # object was moved back, and the next retry will say it is missing).
+        deleted = W9InboundMessage.objects.filter(
+            pk__in=[pk for pk, _, _ in batch], status=W9InboundMessageStatus.FAILED
+        ).delete()[1]
+        total += deleted.get('w9.W9InboundMessage', 0)
 
 
 def _register(key: str) -> None:
@@ -594,7 +655,27 @@ def _ingest_for_recipient(context: _Context, recipient: mime.InboxRecipient) -> 
         _record_unaccepted(email, user, config, message.s3_key)
         return
 
-    _store(context, config, user, email, analysis, files)
+    if account.is_frozen:
+        # The web refuses uploads while storage is unpaid, and the days a frozen account holds are
+        # never billed: store nothing, or a forgotten account would keep collecting objects at our
+        # cost. (To-do's rule.)
+        email.status = W9InboundEmailStatus.ACCEPTED
+        email.note = FROZEN_NOTE
+        _record_unaccepted(email, user, config, message.s3_key)
+        return
+
+    # A reading costs credits: only an email from a sender the user listed (and SES authenticated:
+    # `_rejection` already checked) is read without being asked to.
+    auto_read = bool(account.sender_allowlist)
+    _store(context, config, user, email, analysis, files, auto_read=auto_read)
+
+
+def _cap_reason(user: User, config: W9Settings) -> str:
+    """Which cap is the binding one, in words for the email's note."""
+    total_left = intake_slots_remaining(user, config.max_files_per_user_per_day)
+    if email_slots_remaining(user, config.max_email_files_per_day) < total_left:
+        return f'limit of {config.max_email_files_per_day} W-9s a day by email reached.'
+    return f'daily limit of {config.max_files_per_user_per_day} W-9s reached.'
 
 
 def _store(
@@ -604,28 +685,67 @@ def _store(
     email: W9InboundEmail,
     analysis: mime.Analysis,
     files: list[_File],
+    *,
+    auto_read: bool,
 ) -> None:
-    """Store the files (as many as the daily cap allows) and create the rows.
+    """Store the files (as many as the daily caps allow) and create the rows.
 
     The objects are written first, outside any transaction; then one short transaction takes the
     cap slots (locking the account row only for its own duration), creates the rows and adds the
     bytes. If the transaction fails the objects are deleted again. The number of files is planned
-    from an unlocked look at the cap; if another upload takes slots in between, the plan is made
-    again."""
+    from an unlocked look at the caps; if another upload takes slots in between, the plan is made
+    again, **keeping the objects already written** (their keys are the same on every try) and
+    deleting only those the new plan no longer includes."""
     limit = config.max_files_per_user_per_day
-    for _ in range(STORE_ROUNDS):
-        planned = files[: intake_slots_remaining(user, limit)]
-        if not planned:
-            email.status = W9InboundEmailStatus.REJECTED_CAP
-            email.note = f'Daily limit of {limit} W-9s reached.'
-            _record_unaccepted(email, user, config, context.message.s3_key)
+    email_limit = config.max_email_files_per_day
+    storage = get_storage()
+    written: set[str] = set()
+    try:
+        for _ in range(STORE_ROUNDS):
+            planned = files[: intake_slots_remaining(user, limit, email_limit)]
+            _discard(storage, written - {file_key(user.pk, item.form_id) for item in planned})
+            reason = _cap_reason(user, config)
+            if not planned:
+                email.status = W9InboundEmailStatus.REJECTED_CAP
+                email.note = reason[0].upper() + reason[1:]
+                _record_unaccepted(email, user, config, context.message.s3_key)
+                return
+            try:
+                _store_round(
+                    context,
+                    config,
+                    user,
+                    email,
+                    analysis,
+                    files,
+                    planned,
+                    reason,
+                    written,
+                    auto_read=auto_read,
+                )
+            except _SlotsChangedError:
+                continue
             return
+        raise RuntimeError('The daily W-9 cap kept changing while storing; will retry.')
+    except BaseException:
+        # Another worker may have finished this very recipient meanwhile (the keys are the same
+        # for both of us): then the objects are its, and must stay.
+        if not W9InboundEmail.objects.filter(
+            message=email.message, recipient=email.recipient
+        ).exists():
+            _discard(storage, written)
+        raise
+
+
+def _discard(storage, keys: set[str]) -> None:
+    """Delete objects this ingest wrote and no longer needs, forgetting them. A failure is logged
+    (the object is then orphaned, unbilled: it goes with the user's prefix)."""
+    for key in list(keys):
         try:
-            _store_round(context, config, user, email, analysis, files, planned)
-        except _SlotsChangedError:
-            continue
-        return
-    raise RuntimeError('The daily W-9 cap kept changing while storing; will retry.')
+            storage.delete_object(key)
+        except ClientError, BotoCoreError:
+            logger.exception('Could not delete the orphaned object %s', key)
+        keys.discard(key)
 
 
 def _store_round(
@@ -636,14 +756,16 @@ def _store_round(
     analysis: mime.Analysis,
     files: list[_File],
     planned: list[_File],
+    reason: str,
+    written: set[str],
+    *,
+    auto_read: bool,
 ) -> None:
-    limit = config.max_files_per_user_per_day
+    """One try at storing `planned`. `written` holds the keys already put in the bucket by earlier
+    rounds of this ingest; it gains the ones this round writes and is the caller's to clean up."""
     notes = []
     if len(planned) < len(files):
-        notes.append(
-            f'{len(files) - len(planned)} of {len(files)} files skipped: daily limit of '
-            f'{limit} W-9s reached.'
-        )
+        notes.append(f'{len(files) - len(planned)} of {len(files)} files skipped: {reason}')
     if analysis.too_large:
         notes.append(
             f'{len(analysis.too_large)} file(s) over the {_megabytes(config.max_file_bytes)} MB '
@@ -652,64 +774,56 @@ def _store_round(
     unsupported = [a for a in analysis.attachments if a.skip == mime.SKIP_UNSUPPORTED]
     if unsupported:
         notes.append(f'{len(unsupported)} file(s) of another type skipped.')
+    reading = auto_read and ai.reading_enabled(config)
+    if not auto_read and ai.reading_enabled(config):
+        notes.append(NOT_READ_NOTE)
     email.status = W9InboundEmailStatus.ACCEPTED
     email.note = ' '.join(notes)[:255]
 
-    reading = ai.reading_enabled(config)
     storage = get_storage()
-    written: list[str] = []
-    try:
-        for item in planned:
-            key = file_key(user.pk, item.form_id)
-            storage.put_object(key, item.data, content_type=item.content_type)
-            written.append(key)
+    for item in planned:
+        key = file_key(user.pk, item.form_id)
+        if key in written:
+            continue
+        storage.put_object(key, item.data, content_type=item.content_type)
+        written.add(key)
 
-        with transaction.atomic():
-            for _ in planned:
-                try:
-                    take_intake_slot(user, limit)
-                except DailyLimitExceededError:
-                    raise _SlotsChangedError from None
-            email.save(force_insert=True)
-            W9Form.objects.bulk_create(
-                W9Form(
-                    id=item.form_id,
-                    user=user,
-                    source=FormSource.EMAIL,
-                    inbound_email=email,
-                    email_from=email.from_address,
-                    email_from_authenticated=email.sender_authenticated,
-                    original_filename=item.filename,
-                    content_type=item.content_type,
-                    file_key=file_key(user.pk, item.form_id),
-                    size_bytes=len(item.data),
-                    sha256=hashlib.sha256(item.data).hexdigest(),
-                    uploaded=True,
-                    # Read automatically when it can be; else the user types the details in.
-                    status=W9Status.RECEIVED if reading else W9Status.NEEDS_REVIEW,
+    with transaction.atomic():
+        for _ in planned:
+            try:
+                take_intake_slot(
+                    user,
+                    config.max_files_per_user_per_day,
+                    email_limit=config.max_email_files_per_day,
                 )
-                for item in planned
+            except DailyLimitExceededError:
+                raise _SlotsChangedError from None
+        email.save(force_insert=True)
+        W9Form.objects.bulk_create(
+            W9Form(
+                id=item.form_id,
+                user=user,
+                source=FormSource.EMAIL,
+                inbound_email=email,
+                email_from=email.from_address,
+                email_from_authenticated=email.sender_authenticated,
+                original_filename=item.filename,
+                content_type=item.content_type,
+                file_key=file_key(user.pk, item.form_id),
+                size_bytes=len(item.data),
+                sha256=hashlib.sha256(item.data).hexdigest(),
+                uploaded=True,
+                # What `complete_upload` sets: this attempt is the one `processing.claim` charges
+                # for (never the fallback for a row from before reading existed).
+                attempt_id=uuid.uuid4(),
+                status=W9Status.RECEIVED if reading else W9Status.NEEDS_REVIEW,
             )
-            add_stored_bytes(user.pk, sum(len(item.data) for item in planned))
-            if reading:
-                for item in planned:
-                    enqueue_processing(item.form_id)
-    except BaseException as exc:
-        # Another worker may have finished this very recipient meanwhile (the keys are the same
-        # for both of us): then the objects are its, and must stay.
-        completed_elsewhere = (
-            not isinstance(exc, _SlotsChangedError)
-            and W9InboundEmail.objects.filter(
-                message=email.message, recipient=email.recipient
-            ).exists()
+            for item in planned
         )
-        if not completed_elsewhere:
-            for key in written:
-                try:
-                    storage.delete_object(key)
-                except ClientError, BotoCoreError:
-                    logger.exception('Could not delete the orphaned object %s', key)
-        raise
+        add_stored_bytes(user.pk, sum(len(item.data) for item in planned))
+        if reading:
+            for item in planned:
+                enqueue_processing(item.form_id)
 
 
 def _record_unaccepted(
@@ -793,5 +907,6 @@ __all__ = [
     'ingest_message',
     'poll',
     'purge_done_messages',
+    'purge_failed_messages',
     'reset_message_for_retry',
 ]

@@ -367,7 +367,7 @@ W-9 Tracker's storage (issue #360) is the opposite: **optional, not in `config/s
 `AWS_REGION`, `W9_S3_ENDPOINT_URL`; the same bucket, keys under `w9/`), because the infra side (the IAM
 scope for `w9/*`) did not exist when it was built and the site must deploy without it. See "W-9 Tracker"
 > "Storage". Receiving W-9s by email (phase 5a) is off while that storage is off and needs no other setting beyond
-`W9_INBOUND_ADDRESS` (`w9@ziptrigo.com`, `w9-staging@ziptrigo.com` on staging: not a secret). Reading a W-9 with the AI (phase 3b) is optional too: `OPENAI_W9_MODEL` (falls back to
+`W9_INBOUND_ADDRESS` (`w9@ziptrigo.com`; **staging must set `w9-staging@ziptrigo.com`**, since the default is the production address and SES would route what staging tells users to production; not a secret; see "W-9 Tracker" > "Receiving W-9s by email" > "Deploy checklist"). Reading a W-9 with the AI (phase 3b) is optional too: `OPENAI_W9_MODEL` (falls back to
 `OPENAI_RECEIPTS_MODEL`), `W9_AI_TIMEOUT_SECONDS` (60), `W9_AI_MAX_RETRIES` (1) and the `W9_DOCUMENT_*` budget of
 the child process (the `RECEIPTS_DOCUMENT_*` defaults) are not in `config/secret_checks.py`: without a key and a
 model reading is off and a W-9 is typed in (`w9.W002` warns about a key with no model).
@@ -8837,7 +8837,7 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
   tasks run on the **`default` queue** (the reading's own task is on `receipts`, below: no worker or compose change either
   way). The `credits_added` receiver also acts for a user whose W-9s are `waiting_for_credits` (see "Reading a W-9"). The email goes to a
   confirmed address of an active account only, its HTML autoescaped, nothing user-controlled in the subject.
-- **Costs page** (`services/costs.py`): "Store W-9s" at the shared storage rate, and a free line; the usage lines say what is stored
+- **Costs page** (`services/costs.py`): the reading line says it is charged on upload or on an email from an accepted sender, "Read a W-9 again" also covers "Read it" on an emailed W-9 nobody vouched for, "Store W-9s" at the shared storage rate, and a free line; the usage lines say what is stored
   (`storage_usage`) and whether storage is paused; it creates no account. It also lists "Read a W-9 with AI" (per file,
   charged on upload, refunded when unreadable) and "Read a W-9 again" (per run, "You confirm the cost first"), both from
   `W9Settings.price_per_file`, **always shown**; the first line's note says reading is not switched on when it is off.
@@ -9131,7 +9131,7 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
     code from `/__e2e__/mail/`, a download and the zip, the owner's log and notice, revoke) and the AI plan
     `tests_e2e/ai/w9.md` (W9-26 to W9-43) with MAIL-33, MAIL-34, NOTIF-38, ADM-72 and CORE-27.
 - **Receiving W-9s by email** (phase 5a; `models/inbox.py`, `services/inbound.py`, `services/inbox.py`, `forms/inbox.py`,
-  `views/inbox.py`, `management/commands/w9_ingest_eml.py`, migration `0006_receive_by_email`). A vendor emails their W-9 to
+  `views/inbox.py`, `management/commands/w9_ingest_eml.py`, migrations `0006_receive_by_email` and `0007_email_intake_cap`). A vendor emails their W-9 to
   `w9+<code>@ziptrigo.com`; each attachment that is a W-9 file becomes a `W9Form`. It is To-do's intake ("To-do" > "Email
   intake", itself Receipts' "Email intake": read those for the SES header shapes, the sender authentication, the parser
   limits, parking and the rows ceiling) reproduced for `w9/inbound/`, on the shared `apps.core.services.mail`.
@@ -9141,7 +9141,7 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
     `failed_key_for`). **Everything is off while `storage.is_configured()` is false**: `w9.poll_inbound` and
     `w9.purge_inbound_messages` return at once, `ingest` returns without claiming, `w9_ingest_eml` refuses, and the Settings
     page says mail sent to the address is not read (the address itself still shows). `W9Settings.max_files_per_user_per_day`
-    (50) and `max_inbound_rows_per_day` (500).
+    (50), `max_email_files_per_day` (20, the email sub-cap below) and `max_inbound_rows_per_day` (500).
   - **Models** (every column has a `db_default`, and `test_wiring.TestDatabaseDefaults` inserts rows naming only the old
     columns). `W9InboxCode` (per `W9Account`, `related_name='codes'`: 8 characters from To-do's alphabet without look-alikes,
     one active per account by the partial constraint, retired ones kept forever, unique across all rows),
@@ -9162,50 +9162,105 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
     and takes the slots in its own transaction (a race with another upload plans again, up to 3 rounds).
   - **Ingest** (`services.inbound`; its docstring is the long version): `poll` (job `w9.poll_inbound`, every minute, lease
     2 min), `ingest_message` on the **`default`** queue (no worker change), claim/lease/retry (1 and 5 minutes, 3 attempts),
-    failures parked under `w9/failed/` and retried from the admin (`reset_message_for_retry`), `purge_done_messages` (daily
-    job `w9.purge_inbound_messages`: `done` rows with no email line after 30 days, the object deleted first). Per recipient (an
+    failures parked under `w9/failed/` and retried from the admin (`reset_message_for_retry`), `purge_done_messages` and
+    `purge_failed_messages` (both run by the daily job `w9.purge_inbound_messages`, which always runs both and raises the first
+    error afterwards: see "Failed messages are not kept forever"). Per recipient (an
     *active* inbox code of an active user), the first that applies decides: SES spam or virus `FAIL`
     (`rejected_spam`/`rejected_virus`), the allowlist (empty accepts anyone; else `From` or the envelope sender must match **and**
     `Verdicts.vouches_for` must authenticate the matching address, the rule Receipts and To-do use) -> `rejected_sender`, then
     the attachments, then the cap. **Only attachments become W-9s, never the body** (`mime.analyze` without `html_to_text`
     chooses no body): eligible means the **sniffed** type is in `W9Settings.allowed_types` (W-9's own sniffer) and the file fits
     `max_file_bytes`, tiny `cid:` images (under 150 px) skipped; nothing eligible is `rejected_too_large` when something was over
-    the size, else `no_attachment` (`No PDF, JPG, PNG, HEIC or WebP file attached.`). Files beyond the cap are skipped and the
-    `note` says `2 of 4 files skipped: daily limit of 50 W-9s reached.` (also `N file(s) over the X MB limit skipped.` and `N
-    file(s) of another type skipped.`); none fitting is `rejected_cap`. The objects are written first at the normal key
+    the size, else `no_attachment` (`No PDF, JPG, PNG, HEIC or WebP file attached.`). **A frozen account stores nothing**
+    (the web refuses uploads then, and frozen days are never billed, so an abandoned account would otherwise keep collecting
+    objects at our cost; To-do's rule): the email is `accepted` with **no W-9** and the note `files skipped: storage is paused`
+    (`inbound.FROZEN_NOTE`; the Settings page calls it "nothing stored", not "W-9 received"; it is recorded through the rows
+    ceiling like any email that makes nothing). Files beyond either cap are skipped and the
+    `note` says `2 of 4 files skipped: daily limit of 50 W-9s reached.` or `... limit of 20 W-9s a day by email reached.` (also
+    `N file(s) over the X MB limit skipped.` and `N file(s) of another type skipped.`); none fitting is `rejected_cap`
+    (`Daily limit of 50 W-9s reached.` / `Limit of 20 W-9s a day by email reached.`). The objects are written first at the normal key
     (`w9/users/<user>/files/<form id>`, ids `uuid5` of message, recipient and part, so a retry overwrites), outside any
     transaction; then one transaction takes the slots, creates the `W9InboundEmail`, the forms (`uploaded`, the sniffed type, the
-    SHA-256, `source='email'`, status `received` when reading is on, else `needs_review`, exactly as `complete_upload` decides),
-    adds `stored_bytes` and queues each reading on commit (`processing.enqueue_processing`: charged per W-9 as usual; a
-    **frozen** account still stores them and the reading waits for credits; a balance that can't pay parks them in
-    `waiting_for_credits`); if it fails the objects are deleted again. No vendor is chosen (the reading or the user files it,
-    as for an upload). **No `.eml` copy and no body is stored**, and nothing about it is sent or notified to the owner
+    SHA-256, `source='email'`, **`attempt_id=uuid4()` at creation** (what `complete_upload` sets, so `processing.claim` never
+    needs its fallback for rows from before reading existed and charges once per attempt), adds `stored_bytes`; if it fails the
+    objects are deleted again. **Reading is automatic only for a sender the user listed**: when the account's
+    `sender_allowlist` is non-empty (so `_rejection` already required the sender to match **and** SES to authenticate it) and
+    reading is on, the status is `received` and each reading is queued on commit (`processing.enqueue_processing`: charged per
+    W-9 as usual; a balance that can't pay parks it in `waiting_for_credits`). **With "Anyone" (empty allowlist) nobody vouches
+    for the sender and a reading costs credits, so the W-9 is stored `needs_review`, unread, nothing charged**, and the email's
+    note says `Not read automatically: no accepted senders are set.` (`inbound.NOT_READ_NOTE`; only while reading is on).
+    **"Read it"**: `W9Form.never_read` (`charged_attempt_id is None`: no reading was ever paid for) makes the W-9's page show
+    the note "This W-9 arrived by email and has not been read ..." (`unread_email`, a `needs_review`/`ready` emailed W-9 while
+    reading is on) and word the existing reprocess button and its confirmation "Read it (N credits)" / "Read this W-9?"
+    instead of "Read again" (the flash says "Reading the W-9."); it is the unchanged `reprocess` flow (cost confirmed,
+    `check_reprocess`, `W9_REPROCESS_USER`), and after the first reading the wording is "Read again". No vendor is chosen
+    (the reading or the user files it, as for an upload). **No `.eml` copy and no body is stored**, and nothing about it is sent or notified to the owner
     (the Settings page lists it). An email that creates nothing gets its row only while the user has fewer than
-    `max_inbound_rows_per_day` rows from the last 24 hours (accepted mail never dropped). **Accepted risk:** with an empty
-    allowlist anyone who knows the address can add W-9s that cost the owner a reading and daily storage each, up to the cap;
-    the allowlist and Regenerate are the controls.
+    `max_inbound_rows_per_day` rows from the last 24 hours (accepted mail never dropped). **Cost exposure, closed in two ways**
+    (the address is meant to be handed to vendors): an unlisted sender's W-9 is never read automatically (above), and **email
+    has its own sub-cap**, `W9Settings.max_email_files_per_day` (20): `W9Account.email_intake_count` counts the emailed slots of
+    the same 24-hour window (reset with it), `take_intake_slot(..., email_limit=)` refuses an email slot past it (a web upload
+    passes none and is never limited by it), and `intake_slots_remaining(user, limit, email_limit)` plans with both, so a flood
+    can use at most 20 of the 50 shared slots and uploads always keep 30. **Still accepted:** with "Anyone" a stranger can fill
+    the 20 slots a day with stored files (about 15 MB each at most, billed as storage until the user trashes them and the Trash
+    is purged); the allowlist and Regenerate are the controls.
+  - **A lost race keeps its objects** (`_store`/`_store_round`): when another upload takes slots between the plan and the
+    transaction, the plan is made again (up to 3 rounds) **without deleting and re-uploading** the objects whose keys (`uuid5`
+    ids) are unchanged; only objects no longer in the plan are deleted (`_discard`), and everything written is deleted on any
+    other failure (unless the recipient's email row exists: another worker finished it and the keys are the same).
+  - **Failed messages are not kept forever** (`inbound.purge_failed_messages`, run by `w9.purge_inbound_messages` after
+    `purge_done_messages`; `FAILED_MESSAGE_RETENTION` 30 days from `processed_at` (when it failed), else `created_at`): a failed
+    message is a raw email with whatever full taxpayer IDs its attachments hold, parked outside `w9/users/<id>/`, so neither a
+    user's deletion nor the infra lifecycle on `w9/inbound/` reaches it, and anyone can make a message fail. A batch's objects
+    (`failed_key`, and `s3_key` in case the move never finished) are deleted **first**, then the rows (still `failed`: one
+    retried meanwhile is left), which take the email lines the message had made before failing with them (the W-9s stay,
+    `inbound_email` `SET_NULL`). A storage error propagates and keeps the rows. The two purges always both run, and the first
+    error is raised afterwards, so one can't starve the other. **Infra: a lifecycle expiry on `w9/failed/` of 35 days** is the
+    second guard (above the 30 so this job normally deletes first).
   - **The Settings page** (`/w9/settings/`, below the accounting contacts): "Receive W-9s by email" with the address and Copy,
     Regenerate (`POST /w9/settings/regenerate/`, the shared confirmation modal, `W9_REGENERATE_USER` 5/hour, a flash and
     `HX-Redirect`; the old code stays retired and mail to it is dropped), **Accepted senders** (`POST /w9/settings/inbox/`,
     Anyone / Only these over a textarea of addresses and `*@domain` through `parse_allowlist`, `W9_EDIT_USER` charged after the
     form validated, a 422 into `#inbox-settings-msg`) and the 20 most recent inbound emails (from, subject, time, outcome,
-    note, links to up to 5 of the W-9s it made, two queries). The Missing W-9 list's help text points at it.
+    note, links to up to 5 of the W-9s it made, two queries; **an unverified From reads "claiming to be from <address>"**, like the
+    W-9 page, and an accepted email that stored nothing reads "nothing stored"). The section also says, with reading on, "With
+    Anyone, emailed W-9s are kept for you to check and are not read automatically; add senders to have them read (N credits
+    each). You can always choose Read it on a W-9's page." (or that reading is off), and the caps ("Up to 50 W-9s a day ...;
+    email can take at most 20 of them"). The Missing W-9 list's help text points at it.
   - **Admin**: read-only `W9InboundMessageAdmin` (a **retry** action that needs `w9.change_w9inboundmessage`, an admin action
-    ignoring `has_change_permission`; shows SES's message key, never a W-9's file key), `W9InboundEmailAdmin`, the account's
+    ignoring `has_change_permission`; **never an S3 key**: `s3_key` and `failed_key` are excluded from the page, out of the list
+    and the search, and refused as query-string lookups, since they locate raw emails that may hold taxpayer IDs; a row is
+    "Message <n>" with status, attempts, last error and dates), `W9InboundEmailAdmin`, the account's
     codes inline on `W9AccountAdmin`; `W9FormAdmin` lists and filters `source` and searches `email_from`. **Command**:
     `./manage.py w9_ingest_eml file.eml --to w9+<code>@ziptrigo.com` runs the real ingest inline on a local file (uploaded to
     `w9/inbound/local-<uuid>`).
-  - **Privacy Policy** gained the email lines (the sender's address, the subject and what we did with the email are kept; the
-    message text and other attachments are not). `TERMS_VERSION` stays `2026-11-30` (phase 4 bumped it today): a bump is only
-    visible to users when the date changes, so if phase 4 was already released before these lines, bump it.
-  - **Deploy notes (the `infra` repo, not done)**: an SES receipt rule for `w9+*@ziptrigo.com` (and `w9-staging+*@...`) that
-    writes to `w9/inbound/` of each environment's bucket; the IAM scope of the `W9_AWS_*` user for `w9/inbound/*` and
-    `w9/failed/*` (it already needs `w9/*` for the files); a **lifecycle expiry on `w9/inbound/` of 14 days**, shorter than
-    `DONE_MESSAGE_RETENTION` (30 days), as for Receipts and To-do. Until then the poller finds nothing.
+  - **Privacy Policy** gained the email lines: the sender's address as written, **the envelope sender (Return-Path)**, the subject,
+    the time and what we did with the email are kept (the list on the Settings page, until the account is deleted); the message
+    text and other attachments are not; the email is deleted from intake storage once processed and **one we could not process
+    is kept up to 30 days (then deleted)**, which is what `purge_failed_messages` does; the emails are described as sent to the
+    user's address by others (a vendor), not "you". `TERMS_VERSION` / `EFFECTIVE_DATE` stay `2026-11-30` (phase 4's bump is
+    unreleased and these lines ship with it); a test pins it.
+  - **Deploy checklist (the `infra` repo, not done; until the first three exist the poller finds nothing)**:
+    1. `W9_INBOUND_ADDRESS` in each environment's env file: `w9@ziptrigo.com` in `.env.prod`, **`w9-staging@ziptrigo.com` in
+       `.env.staging`** (the default is production's, so an unset staging would show users, and tell them to give vendors, an
+       address SES routes to production).
+    2. An SES receipt rule for `w9+*@ziptrigo.com` (and `w9-staging+*@...`) that writes to `w9/inbound/` of each environment's
+       bucket.
+    3. The IAM scope of the `W9_AWS_*` user for `w9/inbound/*` and `w9/failed/*` (it already needs `w9/*` for the files).
+    4. A **lifecycle expiry on `w9/inbound/` of 14 days** (shorter than `DONE_MESSAGE_RETENTION`, 30 days, as for Receipts and
+       To-do) and **on `w9/failed/` of 35 days** (above `FAILED_MESSAGE_RETENTION`, 30 days: the second guard for raw emails).
+    5. Run `./manage.py migrate` (0006 and 0007 only add tables and columns with database defaults, so the previous release's
+       container keeps working while they run).
+    **The daily cap is new for web uploads** (50 W-9s per user per 24 hours, shared with email): before this, uploads had none.
+    `start_upload` takes a slot when the upload *starts*, so **an abandoned, rejected (bad checksum, sniff mismatch) or never
+    completed upload keeps its slot** (as in Receipts; deleting a W-9 never gives one back); a support question "You can add
+    up to 50 W-9s per day" is this. Email can take at most 20 of the 50.
   - **Tests**: `apps/w9/tests/test_inbound.py` (the decision order, the allowlist with and without authentication, attachments
-    stored/skipped/over-size/other types/inline logos, the shared cap with web uploads, reading queued and a frozen account,
-    the rows ceiling, retries/lease/parking, atomicity, poll, purge) and `test_inbox_settings.py` (the address, the page and
-    its endpoints, rate limits, the command, jobs, admin); the AI plan cases W9-46 to W9-52 with ADM-74.
+    stored/skipped/over-size/other types/inline logos, the shared cap with web uploads, **reading only for a listed sender
+    (`TestReading`), "Read it" (`TestReadIt`), a frozen account storing nothing (`TestFrozenAccount`), the email sub-cap
+    (`TestEmailCap`), a lost race keeping its objects**, the rows ceiling, retries/lease/parking, atomicity, poll, purge of `done`
+    and of `failed` messages (`TestPurgeFailed`)) and `test_inbox_settings.py` (the address, the page and its endpoints, rate
+    limits, the command, jobs, admin without keys, the privacy lines); the AI plan cases W9-46 to W9-56 with ADM-74.
 - **Not done / follow-ups**: requesting a W-9 from a vendor, exports, the JWT API and CLI (the rest of phase 5);
   `docs/ui-design/mocks/w9-tracker-vendors.html` screens 1 to 5 and 6 are built; the document runner is a copy of
   Receipts' (promoting it to `core` is a follow-up); no notification or email when a reading fails (the page and the

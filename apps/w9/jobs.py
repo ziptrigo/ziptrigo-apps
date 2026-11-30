@@ -9,7 +9,8 @@ scheduler is at-least-once, so every job is idempotent, and each does its per-ro
 - `cleanup_uploads` (hourly): remove uploads never completed within 24 hours.
 - `purge_shares` (daily): delete the zips of shares that are over, and shares expired for 90 days.
 - `purge_share_ips` (daily): forget the IP of share downloads after 90 days.
-- `poll_inbound` (every minute) and `purge_inbound_messages` (daily): the email intake (`services.inbound`),
+- `poll_inbound` (every minute) and `purge_inbound_messages` (daily: old `done` bookkeeping and old `failed`
+  parked emails): the email intake (`services.inbound`),
   both doing nothing while W-9 storage isn't set up.
 - `retry_due` (every 5 minutes): queue W-9s waiting for a retry, recover W-9s stuck in `processing`
   and queue ones that were never picked up (see `services.processing`).
@@ -208,7 +209,17 @@ def poll_inbound() -> None:
 
 def purge_inbound_messages() -> None:
     """Daily: delete the bookkeeping rows (and objects) of old `done` messages that produced no
-    email line. Errors propagate to `ScheduledJob.last_error`."""
+    email line, and the parked objects and rows of messages that failed more than 30 days ago (raw
+    emails that may hold taxpayer IDs). Both always run; the first error is raised afterwards, so
+    it reaches `ScheduledJob.last_error` without one purge starving the other."""
     if not is_configured():
         return
-    inbound.purge_done_messages()
+    error: Exception | None = None
+    for purge in (inbound.purge_done_messages, inbound.purge_failed_messages):
+        try:
+            purge()
+        except Exception as exc:
+            logger.exception('%s failed', purge.__name__)
+            error = error or exc
+    if error is not None:
+        raise error

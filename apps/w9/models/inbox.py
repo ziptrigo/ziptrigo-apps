@@ -161,7 +161,7 @@ class W9InboundMessage(models.Model):
         ordering = ['-created_at']
 
     def __str__(self) -> str:
-        return f'{self.s3_key} ({self.status})'
+        return f'Message {self.pk} ({self.status})'
 
 
 class W9InboundEmailStatus(models.TextChoices):

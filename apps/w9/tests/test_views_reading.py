@@ -2,6 +2,7 @@
 failed panels of a W-9's page, "Read again", the dashboard's new statuses, deleting one that is
 being read."""
 
+import uuid
 from datetime import timedelta
 from html import unescape
 
@@ -248,7 +249,7 @@ class TestThePanels:
 
 class TestReadAgainButton:
     def test_a_w9_that_needs_review_can_be_read_again_naming_the_cost(self, web, make_w9, reader):
-        form = make_w9(status=W9Status.NEEDS_REVIEW)
+        form = make_w9(status=W9Status.NEEDS_REVIEW, charged_attempt_id=uuid.uuid4())
 
         content = web.get(url(form)).content.decode()
 
@@ -260,7 +261,7 @@ class TestReadAgainButton:
     def test_a_free_reading_says_free(self, web, make_w9, reader):
         set_price(0)
 
-        content = web.get(url(make_w9())).content.decode()
+        content = web.get(url(make_w9(charged_attempt_id=uuid.uuid4()))).content.decode()
 
         assert 'Read again (free)' in content
         assert 'This is free.' in content
@@ -317,6 +318,14 @@ class TestReprocessView:
         assert form.legal_name == 'Typed'  # kept
         assert form.business_name == 'Northwind Studio'
         assert get_balance(funded_user) == 99
+        messages = [m.message for m in response.wsgi_request._messages]
+        assert messages[0].startswith('Reading the W-9. ')  # never read before: not "again"
+
+    def test_a_second_reading_says_again(self, web, form, django_capture_on_commit_callbacks):
+        W9Form.objects.filter(pk=form.pk).update(charged_attempt_id=uuid.uuid4())
+
+        response = web.post(url(form, 'w9:reprocess'))
+
         messages = [m.message for m in response.wsgi_request._messages]
         assert 'Reading the W-9 again.' in messages[0]
 

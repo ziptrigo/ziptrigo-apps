@@ -15,6 +15,7 @@ from apps.core.services.mail.addresses import parse_allowlist
 
 from ..models import W9Account, W9Form, W9InboundEmail, W9InboundEmailStatus, W9InboxCode
 from .accounts import get_account
+from .inbound import FROZEN_NOTE
 
 #: How many of the latest emails the Settings page lists.
 RECENT_EMAILS = 20
@@ -30,6 +31,8 @@ OUTCOMES = {
     W9InboundEmailStatus.REJECTED_TOO_LARGE: 'too large',
     W9InboundEmailStatus.NO_ATTACHMENT: 'no W-9 attached',
 }
+#: The outcome of an email that was accepted but stored nothing (the account's storage was paused).
+NOTHING_STORED = 'nothing stored'
 
 
 def active_inbox_code(account: W9Account) -> W9InboxCode:
@@ -121,8 +124,9 @@ def recent_emails(user: User) -> list[W9InboundEmail]:
         .order_by('-created_at')[:RECENT_EMAILS]
     )
     for email in emails:
-        email.accepted = email.status == W9InboundEmailStatus.ACCEPTED
-        email.outcome = OUTCOMES.get(email.status, '')
+        paused = email.status == W9InboundEmailStatus.ACCEPTED and email.note == FROZEN_NOTE
+        email.accepted = email.status == W9InboundEmailStatus.ACCEPTED and not paused
+        email.outcome = NOTHING_STORED if paused else OUTCOMES.get(email.status, '')
         forms = email.all_forms
         email.linked_forms = forms[:LINKED_FORMS]
         email.more_forms = max(len(forms) - LINKED_FORMS, 0)

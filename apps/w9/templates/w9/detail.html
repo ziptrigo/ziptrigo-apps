@@ -80,6 +80,11 @@
         <div id="w9-panel">
             {% comment %} The banner for a failed reading or a pending one goes above the form, never in place of it: the user can
                always type the W-9 in (and file it, mark it sent, decide on a 1099). Only a W-9 being read right now has no form. {% endcomment %}
+            {% if unread_email %}
+            <p id="w9-unread-email" class="mb-4 rounded-lg border border-sage-300 dark:border-sage-600 bg-sage-50 dark:bg-sage-900/20 px-3 py-2 text-sm text-gray-700 dark:text-gray-200">
+                <i class="fas fa-envelope mr-1" aria-hidden="true"></i>This W-9 arrived by email and has not been read (emailed W-9s are read automatically only from your accepted senders). Check it, fill in the details yourself, or choose <strong>Read it</strong> ({% if price_per_file %}{{ price_per_file }} credit{{ price_per_file|pluralize }}{% else %}free{% endif %}) to have it read for you.
+            </p>
+            {% endif %}
             {% if failed %}
             {% include 'w9/partials/detail_failed.html' %}
             {% elif in_progress %}

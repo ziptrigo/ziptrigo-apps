@@ -119,6 +119,18 @@ class W9Settings(models.Model):
             'Deleting W-9s does not give a slot back.',
         ),
     )
+    max_email_files_per_day = cast(
+        int,
+        models.PositiveIntegerField(
+            default=20,
+            db_default=20,
+            validators=[MinValueValidator(1)],
+            verbose_name='W-9s received by email per user per day',
+            help_text='How many of the shared daily slots (W-9s per user per day) emailed W-9s '
+            'may take in 24 hours. Files over it are skipped with a note, so a flood of mail '
+            'cannot use up what the user can upload.',
+        ),
+    )
     max_inbound_rows_per_day = cast(
         int,
         models.PositiveIntegerField(

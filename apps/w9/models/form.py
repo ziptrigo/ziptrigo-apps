@@ -456,6 +456,12 @@ class W9Form(models.Model):
         return self.source == FormSource.EMAIL
 
     @property
+    def never_read(self) -> bool:
+        """No reading was ever paid for: it was stored without being read (reading off, or an
+        emailed W-9 from a sender nobody vouched for), so "Read it" is the word, not "Read again"."""
+        return self.charged_attempt_id is None
+
+    @property
     def in_progress(self) -> bool:
         """Still being read (or waiting to be): the form is not the user's to edit yet."""
         return self.status in IN_PROGRESS_STATUSES
