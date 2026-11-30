@@ -52,6 +52,7 @@ urlpatterns = [
     path('<uuid:receipt_id>/body/', views.body_view, name='body'),
     path('<uuid:receipt_id>/download/', views.download, name='download'),
     path('<uuid:receipt_id>/reprocess/', views.reprocess_receipt, name='reprocess'),
+    path('<uuid:receipt_id>/move/<slug:target>/', views.move_to_target, name='move'),
     path('<uuid:receipt_id>/rename/', views.rename_receipt_file, name='rename-file'),
     # The receipt page's vendor field (the Vendors pages are `apps.vendors`').
     path('<uuid:receipt_id>/vendor/vet/', views.vet_vendor, name='vet-vendor'),

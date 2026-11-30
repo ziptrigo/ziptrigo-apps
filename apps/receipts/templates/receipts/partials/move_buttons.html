@@ -1,0 +1,16 @@
+{% comment %} "Move to <app>" for each place that takes this file (`move_offers`: `services.move.offers`). It opens the
+   page's confirmation modal (the enclosing `x-data="confirmModal"`), which posts `confirm_cost` (the cost shown here) to
+   `receipts:move`. `prominent` makes it the primary button of the failure panel. {% endcomment %}
+{% for offer in move_offers %}
+<button type="button" @click="show($el)" data-move-target="{{ offer.label }}"
+        data-url="{% url 'receipts:move' receipt.pk offer.label %}"
+        data-title="Move to {{ offer.name }}?"
+        data-body="The file is copied into {{ offer.name }}{% if offer.cost %} and read automatically for {{ offer.cost }} credit{{ offer.cost|pluralize }}{% else %} (free){% endif %}, and this receipt is moved to the Trash{% if trash_days %}: you can restore it from there for {{ trash_days }} days{% endif %}."
+        data-label="Move to {{ offer.name }}{% if offer.cost %} ({{ offer.cost }} credit{{ offer.cost|pluralize }}){% endif %}"
+        data-cost="{{ offer.cost }}"
+        data-tone="primary"
+        {% if prominent %}class="btn group inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg text-gray-900 bg-brand-primary hover:bg-sage-400"
+        {% else %}class="btn inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"{% endif %}>
+    <i class="{{ offer.icon }} mr-2" aria-hidden="true"></i>Move to {{ offer.name }}
+</button>
+{% endfor %}

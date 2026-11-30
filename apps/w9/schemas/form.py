@@ -47,7 +47,9 @@ class W9FormSchema(Schema):
     later reading never overwrites.
 
     `source`: `upload` (the website), `api`, `email` or `request` (a vendor sent it through a
-    request link). For one that came by email, `email_from` is the From address as written there
+    request link). A W-9 moved here from Receipts reports `upload`: it was added through the
+    website, and the `receipts` source the website shows ("Moved from Receipts") is reported as
+    `upload` until the next major version of the API. For one that came by email, `email_from` is the From address as written there
     and `email_from_authenticated` whether SES vouched for it: **an unproven address is just text**.
     `sent_at` is when accounting got it (sent through a link, or marked as sent). `deleted_at` is
     set for a W-9 in the Trash.

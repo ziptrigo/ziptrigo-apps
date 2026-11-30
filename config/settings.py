@@ -808,6 +808,10 @@ RATELIMIT_RULES: dict[str, tuple[int, int]] = {
     # Re-running extraction spends credits and an AI call every time, so a runaway client (or a
     # stuck "Re-run" button) should hit a wall long before it drains a balance.
     'RECEIPTS_REPROCESS_USER': (30, 60 * 60),
+    # Moving a receipt's file to another product ("Move to W-9 Tracker", issue #360): one S3 read
+    # and a copy that may cost the target's reading price; charged after the checks that need no
+    # write (state, target, confirmed cost, balance), so a refused request spends none of it.
+    'RECEIPTS_MOVE_USER': (30, 60 * 60),
     # A CSV export walks every matching row; a handful an hour is plenty for a human.
     'RECEIPTS_EXPORT_USER': (10, 60 * 60),
     # A report (issue #351) is one aggregate query and a small file; the three downloads share

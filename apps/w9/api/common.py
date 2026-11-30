@@ -60,7 +60,7 @@ from apps.core.services.export_errors import (
     ExportPartMissingError,
 )
 
-from ..models import ExportStatus, Vendor, W9Export, W9Form
+from ..models import ExportStatus, FormSource, Vendor, W9Export, W9Form
 from ..services.errors import (
     AccountFrozenError,
     BeingReadError,
@@ -255,7 +255,10 @@ def form_data(form: W9Form) -> dict[str, Any]:
         'id': form.pk,
         'status': form.status,
         'failure_reason': form.failure_reason,
-        'source': form.source,
+        # A W-9 moved here from Receipts was added through the website: the API's `source` has no
+        # value of its own for it until the next major version (a new value in a response enum
+        # breaks clients with strict enums; the mapping is documented on `W9FormSchema`).
+        'source': 'upload' if form.source == FormSource.RECEIPTS else form.source,
         'original_filename': form.safe_filename,
         'content_type': form.content_type,
         'size_bytes': form.size_bytes,

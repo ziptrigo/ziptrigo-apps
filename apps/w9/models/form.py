@@ -52,6 +52,7 @@ class FormSource(models.TextChoices):
     EMAIL = 'email', 'Emailed'
     REQUEST = 'request', 'Requested'
     API = 'api', 'API'
+    RECEIPTS = 'receipts', 'Moved from Receipts'
 
 
 class FailureReason(models.TextChoices):
