@@ -1,0 +1,22 @@
+{% load w9_ui %}
+{# Above the form of a W-9 that could not be read: why, and what to do next. The form stays below: type it in instead. #}
+<div class="mb-6 rounded-xl border border-red-600/40 dark:border-red-400/40 px-4 py-6" data-w9-failed>
+    <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">
+        <i class="fas fa-circle-xmark mr-2 text-red-600 dark:text-red-400" aria-hidden="true"></i>{{ w9.failure_reason|failure_reason_text }}
+    </h2>
+    <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">{{ w9.failure_reason|failure_next_step }}</p>
+    <p class="mt-1 text-sm text-gray-600 dark:text-gray-400" data-w9-type-it-in>You can also fill in the details below yourself.</p>
+    {% if refunded %}
+    <p class="mt-2 text-sm text-gray-600 dark:text-gray-400" data-w9-refunded>Your credits for this attempt were returned.</p>
+    {% endif %}
+    <div class="mt-4 flex flex-wrap items-center justify-end gap-3">
+        {% if can_reprocess %}{% include 'w9/partials/reprocess_button.html' %}{% endif %}
+        {% if not trashed %}
+        <button type="button" hx-post="{% url 'w9:trash-form' w9.pk %}" hx-disabled-elt="this"
+                hx-target="#w9-form-msg" hx-swap="innerHTML"
+                class="inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg text-red-600 dark:text-red-400 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors">
+            <i class="fas fa-trash mr-2" aria-hidden="true"></i>Move to trash
+        </button>
+        {% endif %}
+    </div>
+</div>

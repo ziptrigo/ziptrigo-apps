@@ -20,3 +20,7 @@ def png_bytes() -> bytes:
     buffer = io.BytesIO()
     Image.new('RGB', (4, 4), 'white').save(buffer, 'PNG')
     return buffer.getvalue()
+
+
+def heic_bytes() -> bytes:
+    return receipt_samples.heic_bytes()

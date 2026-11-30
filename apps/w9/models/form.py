@@ -19,16 +19,40 @@ MAX_ADDRESS_LENGTH = 500
 
 
 class W9Status(models.TextChoices):
-    """In this release an upload completes to `NEEDS_REVIEW` (the user types the fields in) and
-    saving the form with a vendor and a legal name makes it `READY`. `RECEIVED`, `PROCESSING` and
-    `FAILED` are for reading the form automatically, which comes later; Trash is not a status, it
-    is `W9Form.deleted_at`."""
+    """`RECEIVED` (stored, waiting for a worker, or between retries) -> `PROCESSING` -> `READY`,
+    `NEEDS_REVIEW` or `FAILED` when the W-9 is read automatically (`services.processing`).
+    `WAITING_FOR_CREDITS` is where a W-9 waits when the owner can't pay for the reading (or the
+    account is frozen); it is picked up again on a top-up. Without the AI configured an upload
+    completes straight to `NEEDS_REVIEW` (the user types the details in), and saving the form with
+    a vendor and a legal name makes it `READY`. Trash is not a status, it is `W9Form.deleted_at`."""
 
     RECEIVED = 'received', 'Received'
     PROCESSING = 'processing', 'Processing'
+    WAITING_FOR_CREDITS = 'waiting_for_credits', 'Waiting for credits'
     READY = 'ready', 'Ready'
     NEEDS_REVIEW = 'needs_review', 'Needs review'
     FAILED = 'failed', 'Failed'
+
+
+#: Statuses in which the reading still owns the W-9: the user's edits of what is read from the form
+#: are refused while it does, so they cannot race the result being applied.
+IN_PROGRESS_STATUSES = (
+    W9Status.RECEIVED,
+    W9Status.PROCESSING,
+    W9Status.WAITING_FOR_CREDITS,
+)
+
+
+class FailureReason(models.TextChoices):
+    NOT_A_W9 = 'not_a_w9', 'Not a W-9'
+    MULTIPLE_FORMS = 'multiple_forms', 'Several forms in one file'
+    UNREADABLE = 'unreadable', 'Unreadable file'
+    TOO_LARGE = 'too_large', 'File too large'
+    EXTRACTION_ERROR = 'extraction_error', 'Reading error'
+
+
+#: Failures a re-run can't fix: the file itself is beyond what can be read.
+NOT_REPROCESSABLE = (FailureReason.TOO_LARGE,)
 
 
 class TaxClassification(models.TextChoices):
@@ -145,13 +169,98 @@ class W9Form(models.Model):
         ),
     )
 
+    preview_key = cast(
+        str,
+        models.CharField(
+            max_length=255,
+            blank=True,
+            default='',
+            db_default='',
+            help_text='The JPEG made from a HEIC original, which browsers cannot show.',
+        ),
+    )
+    preview_size_bytes = cast(
+        int,
+        models.PositiveBigIntegerField(
+            default=0, db_default=0, help_text='What the preview adds to the stored bytes.'
+        ),
+    )
+
+    # -- Reading the form (`services.processing`) ----------------------------------------------
+    attempt_id = cast(
+        'UUID | None',
+        models.UUIDField(
+            default=uuid.uuid4,
+            null=True,
+            editable=False,
+            help_text='Identifies one paid reading (a re-run takes a new one). Null only on a '
+            'row written before reading existed.',
+        ),
+    )
+    attempts = cast(
+        int,
+        models.PositiveSmallIntegerField(
+            default=0,
+            db_default=0,
+            help_text='Failed tries of the current reading (transient AI errors).',
+        ),
+    )
+    next_attempt_at = cast(
+        'datetime | None',
+        models.DateTimeField(
+            null=True, blank=True, help_text='When to retry after a transient failure.'
+        ),
+    )
+    queued_at = cast(
+        'datetime | None',
+        models.DateTimeField(
+            null=True,
+            blank=True,
+            help_text='When its reading was last queued and not yet claimed: `w9.retry_due` '
+            'queues it again at most every 5 minutes.',
+        ),
+    )
+    processing_started_at = cast(
+        'datetime | None',
+        models.DateTimeField(
+            null=True,
+            blank=True,
+            help_text='When a worker claimed it; `w9.retry_due` recovers one stuck here.',
+        ),
+    )
+    charged_attempt_id = cast(
+        'UUID | None',
+        models.UUIDField(null=True, blank=True, help_text='The attempt_id that has been paid for.'),
+    )
+    credits_charged = cast(
+        int,
+        models.PositiveIntegerField(
+            default=0,
+            db_default=0,
+            help_text='What the current reading cost, i.e. what a refund returns.',
+        ),
+    )
+    refunded_at = cast('datetime | None', models.DateTimeField(null=True, blank=True))
+    ai_confidence = cast('float | None', models.FloatField(null=True, blank=True))
+    last_error = cast(str, models.CharField(max_length=255, blank=True, default='', db_default=''))
+
     status = cast(
         str,
         models.CharField(
-            max_length=16,
+            max_length=24,
             choices=W9Status.choices,
             default=W9Status.RECEIVED,
             db_default=W9Status.RECEIVED,
+        ),
+    )
+    failure_reason = cast(
+        str,
+        models.CharField(
+            max_length=24,
+            choices=FailureReason.choices,
+            blank=True,
+            default='',
+            db_default='',
         ),
     )
 
@@ -289,6 +398,17 @@ class W9Form(models.Model):
         if self.vendor_id is not None and self.vendor is not None:
             return self.vendor.name
         return self.original_filename or 'W-9'
+
+    @property
+    def in_progress(self) -> bool:
+        """Still being read (or waiting to be): the form is not the user's to edit yet."""
+        return self.status in IN_PROGRESS_STATUSES
+
+    @property
+    def retry_scheduled(self) -> bool:
+        """The last try failed and `w9.retry_due` will try again at `next_attempt_at` (the claim
+        clears that field)."""
+        return self.status == W9Status.RECEIVED and self.next_attempt_at is not None
 
     @property
     def is_ready(self) -> bool:

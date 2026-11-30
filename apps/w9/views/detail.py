@@ -23,6 +23,7 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from apps.accounts.http import AuthenticatedHttpRequest
+from apps.billing.services import InsufficientCreditsError
 from apps.core import ratelimit
 from apps.core.field_errors import message_lines, validation_lines
 from apps.core.htmx import hx_redirect, is_htmx
@@ -31,6 +32,7 @@ from apps.vendors.services import lookup_vendor
 from ..forms import W9Form as W9PageForm
 from ..models import (
     MAX_NOTES_LENGTH,
+    NOT_REPROCESSABLE,
     Decision,
     LlcTaxClass,
     TaxClassification,
@@ -42,17 +44,22 @@ from ..models import (
 from ..services import (
     AccountFrozenError,
     StorageNotConfiguredError,
+    ai,
     can_preview,
+    check_reprocess,
     current_tax_year,
     decisions_for,
     download_url,
+    fill_in_myself,
     get_account,
     mark_sent,
     mark_unsent,
     preview_url,
+    reprocess,
     trash,
     update_w9,
 )
+from ..services.actions import FILL_IN_GONE, may_take_over
 from ..services.listing import live_forms
 from ..services.storage import is_configured
 from .common import form_error_lines, message_response, owned_form, render_page
@@ -61,6 +68,9 @@ logger = logging.getLogger(__name__)
 
 #: The message slot of the form, and where a refused "mark as sent" says why.
 FORM_SLOT = '#w9-form-msg'
+
+#: Polls of the in-progress page for its result, every 3 s, before it stops asking.
+_MAX_AUTO_POLLS = 40
 
 _LABELS = {
     'vendor': 'Vendor',
@@ -91,10 +101,10 @@ def _preview(form: W9Form, frozen: bool, unconfigured: bool) -> dict:
     if unconfigured:
         return {'kind': 'unconfigured'}
     if not can_preview(form):
-        return {
-            'kind': 'none',
-            'message': 'There is no preview for this kind of file. Download it to open it.',
-        }
+        message = 'There is no preview for this kind of file. Download it to open it.'
+        if form.in_progress:
+            message = 'The preview appears once the W-9 has been read.'
+        return {'kind': 'none', 'message': message}
     try:
         url = preview_url(form)
     except AccountFrozenError:
@@ -136,8 +146,44 @@ def detail_context(request: AuthenticatedHttpRequest, form: W9Form) -> dict:
             .exclude(pk=form.pk)
             .order_by(F('signed_on').desc(nulls_last=True), '-created_at')
         )
+    config = W9Settings.load()
+    reading = ai.reading_enabled(config)
+    in_progress = form.in_progress
+    trashed = form.deleted_at is not None
+    try:
+        polls = max(int(request.GET.get('polls', '0')), 0)
+    except ValueError:
+        polls = 0
+    poll_url = ''
+    # A W-9 the user may fill in meanwhile keeps its form: a poll would replace it under their hands.
+    show_form = not in_progress or may_take_over(form)
+    if (
+        not show_form
+        and form.status in (W9Status.RECEIVED, W9Status.PROCESSING)
+        and not form.retry_scheduled
+        and polls < _MAX_AUTO_POLLS
+    ):
+        poll_url = f'{reverse("w9:detail", args=[form.pk])}?polls={polls + 1}'
     return {
         'w9': form,
+        'in_progress': in_progress,
+        'waiting': form.status == W9Status.WAITING_FOR_CREDITS,
+        'reading_off': not reading,
+        'failed': form.status == W9Status.FAILED,
+        # A W-9 being read right now has no form; one waiting for credits, one failed and one
+        # nothing is reading (reading off) keep it (see `detail.html`).
+        'show_form': show_form,
+        'poll_url': poll_url,
+        'refunded': form.refunded_at is not None,
+        'price_per_file': config.price_per_file,
+        'can_reprocess': (
+            reading
+            and not trashed
+            and not in_progress
+            and form.uploaded
+            and bool(form.file_key)
+            and form.failure_reason not in NOT_REPROCESSABLE
+        ),
         'preview': _preview(form, frozen, unconfigured),
         'frozen': frozen,
         'trashed': form.deleted_at is not None,
@@ -155,8 +201,8 @@ def detail_context(request: AuthenticatedHttpRequest, form: W9Form) -> dict:
         'dashboard_url': reverse('w9:dashboard'),
         'self_url': reverse('w9:detail', args=[form.pk]),
         'notes_max': MAX_NOTES_LENGTH,
-        'missing': form.missing_required_fields if form.status != W9Status.FAILED else [],
-        'trash_days': W9Settings.load().trash_days,
+        'missing': form.missing_required_fields,
+        'trash_days': config.trash_days,
         'can_mark_sent': form.status == W9Status.READY,
         'show_other': form.tax_classification == TaxClassification.OTHER,
         'show_llc': form.tax_classification == TaxClassification.LLC,
@@ -185,11 +231,12 @@ def _fail(
     lines: list[str] | str,
     *,
     slot: str = FORM_SLOT,
+    top_up: bool = False,
 ) -> HttpResponse:
     """A refused action: the message slot for htmx (422), a flash message and a redirect back
-    otherwise."""
+    otherwise. `top_up` adds a link to the credits page."""
     if is_htmx(request):
-        return message_response(request, lines, retarget=slot)
+        return message_response(request, lines, retarget=slot, top_up=top_up)
     for line in [lines] if isinstance(lines, str) else lines:
         messages.error(request, line)
     return redirect('w9:detail', form_id=form.pk)
@@ -243,6 +290,58 @@ def send_unmark(request: AuthenticatedHttpRequest, form_id: str) -> HttpResponse
         return _fail(request, form, message_lines(exc), slot='#w9-sent-msg')
     if done:
         messages.success(request, 'Marked as not sent.')
+    return hx_redirect(request, reverse('w9:detail', args=[form.pk]))
+
+
+def _reprocess_refusal(request: AuthenticatedHttpRequest, form: W9Form, exc: Exception):
+    if isinstance(exc, AccountFrozenError):
+        return _fail(request, form, exc.message, top_up=True)
+    if isinstance(exc, InsufficientCreditsError):
+        return _fail(
+            request, form, "You don't have enough credits to read this W-9 again.", top_up=True
+        )
+    if isinstance(exc, ValidationError):
+        return _fail(request, form, exc.messages)
+    raise exc
+
+
+@login_required
+@require_POST
+def reprocess_form(request: AuthenticatedHttpRequest, form_id: str) -> HttpResponse:
+    """Read the W-9 again (another `price_per_file` credits; what the user typed and the notes are
+    kept). Every refusal that needs no write is told *before* the rate limit is charged, so a
+    refused request spends none of it."""
+    form = owned_form(request, form_id)
+    try:
+        check_reprocess(form)
+    except (AccountFrozenError, InsufficientCreditsError, ValidationError) as exc:
+        return _reprocess_refusal(request, form, exc)
+    limited = ratelimit.hit_user(request.user, 'W9_REPROCESS_USER')
+    if not limited.allowed:
+        return ratelimit.web_response(request, limited, retarget=FORM_SLOT)
+    try:
+        reprocess(form)
+    except (AccountFrozenError, InsufficientCreditsError, ValidationError) as exc:
+        return _reprocess_refusal(request, form, exc)
+    messages.success(request, 'Reading the W-9 again. This usually takes a few seconds.')
+    return hx_redirect(request, reverse('w9:detail', args=[form.pk]))
+
+
+@login_required
+@require_POST
+def fill_in_form(request: AuthenticatedHttpRequest, form_id: str) -> HttpResponse:
+    """ "Fill it in yourself instead": cancel the pending reading of a W-9 waiting for credits and
+    show its form. Nothing was charged while it waited, so nothing is refunded; a W-9 a worker
+    claimed meanwhile is simply read (the page says so). No rate limit: one owner-only write."""
+    form = owned_form(request, form_id)
+    try:
+        done = fill_in_myself(form)
+    except ValidationError as exc:
+        return _fail(request, form, exc.messages)
+    if done:
+        messages.success(request, 'Fill in the details below. Nothing was charged.')
+    else:
+        messages.info(request, FILL_IN_GONE)
     return hx_redirect(request, reverse('w9:detail', args=[form.pk]))
 
 

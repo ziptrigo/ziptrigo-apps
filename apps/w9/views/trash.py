@@ -77,7 +77,7 @@ def delete_form_forever(request: AuthenticatedHttpRequest, form_id: str) -> Http
     form = owned_form(request, form_id, trashed=True)
     label = _label(form)
     try:
-        purge_form(form)
+        purged = purge_form(form)
     except StorageNotConfiguredError as exc:
         messages.error(request, exc.messages[0])
         return redirect('w9:trash')
@@ -87,6 +87,14 @@ def delete_form_forever(request: AuthenticatedHttpRequest, form_id: str) -> Http
     except ClientError, BotoCoreError:
         logger.exception('Could not delete W-9 %s forever', form.pk)
         messages.error(request, "We couldn't delete it just now. Try again in a moment.")
+        return redirect('w9:trash')
+    if not purged:
+        # Restored meanwhile, or being read right now (the reading would write for a ghost).
+        messages.error(
+            request,
+            f"{label} can't be deleted just now: it is being read, or is no longer in the "
+            'Trash. Try again in a minute.',
+        )
         return redirect('w9:trash')
     messages.success(request, f'Deleted {label} forever.')
     return redirect('w9:trash')

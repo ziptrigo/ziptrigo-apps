@@ -8,7 +8,9 @@ pattern (read `apps.receipts.services.uploads` for the long version):
 3. `complete_upload` checks the object landed with the declared size, reads it back, **sniffs its
    magic bytes** (the claimed type is never trusted), computes the SHA-256 server-side and checks it
    against the declared checksum whatever S3 echoed back, then counts the bytes against the
-   account's storage. The form is then `needs_review`: in this release the user types what is on it.
+   account's storage. With the AI configured the form is then `received` and queued to be read
+   (`services.processing`: it costs `W9Settings.price_per_file`); without it, it is `needs_review`
+   and the user types what is on it.
 
 An upload that is never completed is cleaned up after 24 hours (`abandon_upload`, by the
 `cleanup_uploads` job). Nothing is billed for an upload until it completes.
@@ -19,6 +21,7 @@ import binascii
 import logging
 import os
 import unicodedata
+import uuid
 from dataclasses import dataclass
 from datetime import timedelta
 from hashlib import sha256
@@ -27,14 +30,16 @@ from typing import NoReturn
 from botocore.exceptions import BotoCoreError, ClientError
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.core.services.storage import ObjectTooLargeError
 
 from ..models import Vendor, W9Form, W9Settings, W9Status
-from . import sniff
+from . import ai, sniff
 from .accounts import add_stored_bytes, get_account
 from .errors import AccountFrozenError, StorageNotConfiguredError
+from .processing import enqueue_processing
 from .storage import PUT_URL_EXPIRES_SECONDS, file_key, get_storage, is_configured
 
 logger = logging.getLogger(__name__)
@@ -250,16 +255,22 @@ def complete_upload(form: W9Form) -> W9Form:
     if form.content_type and sniffed != form.content_type:
         _reject(form, "The file's contents do not match its type.")
 
+    reading = ai.reading_enabled(config)
     with transaction.atomic():
         won = W9Form.objects.filter(pk=form.pk, uploaded=False).update(
             uploaded=True,
             content_type=sniffed,
             sha256=digest.hexdigest(),
             size_bytes=len(data),
-            status=W9Status.NEEDS_REVIEW,
+            # Read automatically when it can be; else the user types the details in.
+            status=W9Status.RECEIVED if reading else W9Status.NEEDS_REVIEW,
+            attempt_id=uuid.uuid4(),
+            updated_at=timezone.now(),  # `retry_due` judges "nobody queued it" by this
         )
         if won:
             add_stored_bytes(form.user_id, len(data))
+            if reading:
+                enqueue_processing(form.pk)
     form.refresh_from_db()
     return form
 

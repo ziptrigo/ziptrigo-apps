@@ -1,0 +1,49 @@
+{% load billing_ui %}
+{% comment %} The right-hand panel while the W-9 is still being read. The poller refreshes this panel (and the heading
+   and the added line, out of band) until it settles. {% endcomment %}
+<div {% if poll_url %}hx-get="{{ poll_url }}" hx-trigger="every 3s" hx-target="#w9-panel" hx-select="#w9-panel"
+        hx-select-oob="#w9-heading,#w9-added{% if preview.kind == 'none' %},#w9-preview{% endif %}" hx-swap="outerHTML"{% endif %}
+     class="{% if show_form %}mb-6 {% endif %}rounded-xl border border-gray-200 dark:border-gray-700 px-4 py-6" data-w9-progress>
+    {% if w9.status == 'waiting_for_credits' %}
+    <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100"><i class="fas fa-coins mr-2 text-gray-400" aria-hidden="true"></i>Waiting for credits</h2>
+    <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+        We'll read this W-9 as soon as you add credits.
+        <a href="{% credits_url 'history' %}" class="text-sage-600 dark:text-sage-300 hover:underline">Top up</a>
+    </p>
+    {% if not trashed %}
+    <form method="post" action="{% url 'w9:fill-in' w9.pk %}" class="mt-4" data-w9-fill-in>
+        {% csrf_token %}
+        <button type="submit" id="w9-fill-in"
+                class="btn inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700">
+            <i class="fas fa-pen mr-2" aria-hidden="true"></i>Fill it in yourself instead
+        </button>
+        <span class="ml-2 text-xs text-gray-500 dark:text-gray-400">Free. Cancels the reading.</span>
+    </form>
+    {% endif %}
+    {% elif reading_off and show_form %}
+    <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100"><i class="fas fa-pen mr-2 text-gray-400" aria-hidden="true"></i>Reading is switched off</h2>
+    <p class="mt-1 text-sm text-gray-600 dark:text-gray-400" data-w9-reading-off>
+        W-9s aren't being read automatically on this site. Fill in the details below; nothing is charged.
+    </p>
+    {% elif w9.retry_scheduled %}
+    <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100"><i class="fas fa-clock-rotate-left mr-2 text-blue-600 dark:text-blue-400" aria-hidden="true"></i>Trying again shortly</h2>
+    <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+        We couldn't read this W-9 on the last try. We'll try again in {{ w9.next_attempt_at|timeuntil }};
+        if it still doesn't work, you get the credits back. Reload the page to check.
+    </p>
+    {% else %}
+    <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100"><i class="fas fa-spinner fa-spin mr-2 text-blue-600 dark:text-blue-400" aria-hidden="true"></i>Reading your W-9&hellip;</h2>
+    <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+        {% if poll_url %}This usually takes a few seconds. The page updates by itself.{% else %}This is taking longer than usual. Reload the page to check again.{% endif %}
+    </p>
+    {% endif %}
+    {% if not trashed %}
+    <div class="mt-6 flex items-center justify-end">
+        <button type="button" hx-post="{% url 'w9:trash-form' w9.pk %}" hx-disabled-elt="this"
+                hx-target="#w9-form-msg" hx-swap="innerHTML"
+                class="inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg text-red-600 dark:text-red-400 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors">
+            <i class="fas fa-trash mr-2" aria-hidden="true"></i>Move to trash
+        </button>
+    </div>
+    {% endif %}
+</div>

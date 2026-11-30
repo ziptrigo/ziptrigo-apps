@@ -23,9 +23,16 @@ def _require_available(form: W9Form) -> None:
 
 
 def can_preview(form: W9Form) -> bool:
-    """Whether a browser can show the file inline (a PDF or a JPEG/PNG/WebP image; HEIC is not
-    shown: download it)."""
-    return bool(form.file_key and form.uploaded and form.content_type in INLINE_CONTENT_TYPES)
+    """Whether a browser can show the W-9 inline: a PDF or a JPEG/PNG/WebP image, or a HEIC through
+    the JPEG made from it when it was read (until then, or with reading off, download it)."""
+    if not (form.file_key and form.uploaded):
+        return False
+    return form.content_type in INLINE_CONTENT_TYPES or bool(form.preview_key)
+
+
+def preview_content_type(form: W9Form) -> str:
+    """What `preview_url` shows: the file's own type, or JPEG for the preview made from a HEIC."""
+    return 'image/jpeg' if form.preview_key else form.content_type
 
 
 def download_url(form: W9Form) -> str:
@@ -40,15 +47,17 @@ def preview_url(form: W9Form) -> str:
     """A short-lived URL to show the W-9 inline in the browser.
 
     Raises:
-        ValidationError: there is nothing a browser can show inline (a HEIC file).
+        ValidationError: there is nothing a browser can show inline (a HEIC not read yet).
     """
     _require_available(form)
-    if form.content_type not in INLINE_CONTENT_TYPES:
+    if not can_preview(form):
         raise ValidationError('There is no preview for this kind of file. Download it to open it.')
     disposition: Disposition = 'inline'
+    # A HEIC is shown through the JPEG made from it; the original is only ever downloaded.
+    key = form.preview_key or form.file_key
     return get_storage().presigned_get_url(
-        form.file_key,
+        key,
         form.original_filename or 'w9',
         disposition=disposition,
-        content_type=form.content_type,
+        content_type=preview_content_type(form),
     )

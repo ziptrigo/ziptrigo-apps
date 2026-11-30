@@ -8,6 +8,8 @@
 {% include 'w9/partials/tabs.html' with oob=True %}
 {% endif %}
 
+{% if poll_url %}<div hidden hx-get="{{ poll_url }}" hx-trigger="load delay:3s" hx-target="#w9-list" hx-swap="innerHTML" hx-sync="#w9-filters:replace"></div>{% endif %}
+
 <div id="w9-msg" class="mb-4 text-sm" aria-live="polite">
     {% if notice %}<p class="text-green-700 dark:text-green-400" role="status">{{ notice }}</p>{% endif %}
 </div>

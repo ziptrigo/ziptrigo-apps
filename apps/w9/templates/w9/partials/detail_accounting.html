@@ -1,0 +1,47 @@
+{% load datetime_format %}
+{% comment %} The Accounting box: whether accounting has this W-9, and the 1099 decision. Shown with the form (not while the
+   W-9 is being read or has failed). {% endcomment %}
+<section id="w9-accounting" aria-labelledby="w9-accounting-title"
+         class="mt-6 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-5 shadow-sm">
+    <h2 id="w9-accounting-title" class="mb-2 font-semibold text-gray-900 dark:text-gray-100">Accounting</h2>
+    {% if w9.sent_at %}
+    <p class="text-sm text-gray-700 dark:text-gray-300" data-w9-sent>Sent to accounting {{ w9.sent_at|fdate }}.{% if w9.sent_note %} <span class="text-gray-500 dark:text-gray-400">{{ w9.sent_note }}</span>{% endif %}</p>
+    {% else %}
+    <p class="text-sm text-gray-600 dark:text-gray-400" data-w9-sent>Not sent yet.</p>
+    {% endif %}
+    {% if not trashed %}
+    <div class="mt-3 flex flex-wrap items-start gap-3" x-data="{ noting: false }">
+        {% if w9.sent_at %}
+        <form method="post" action="{% url 'w9:mark-unsent' w9.pk %}">
+            {% csrf_token %}
+            <button type="submit" class="btn inline-flex items-center rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-sm hover:bg-gray-50 dark:hover:bg-gray-700">Mark as not sent</button>
+        </form>
+        {% elif can_mark_sent %}
+        <button type="button" x-show="!noting" @click="noting = true"
+                class="btn inline-flex items-center rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-sm hover:bg-gray-50 dark:hover:bg-gray-700">
+            <i class="fas fa-check mr-2" aria-hidden="true"></i>Mark as sent
+        </button>
+        <form x-show="noting" style="display: none" method="post" action="{% url 'w9:mark-sent' w9.pk %}"
+              class="flex flex-wrap items-center gap-2">
+            {% csrf_token %}
+            <label for="id_sent_note" class="sr-only">Note (optional)</label>
+            <input id="id_sent_note" name="sent_note" type="text" maxlength="255" placeholder="Note (optional), e.g. emailed to Sam"
+                   class="min-w-[14rem] rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-1.5 text-sm">
+            <button type="submit" class="btn inline-flex items-center rounded-lg bg-brand-primary px-3 py-1.5 text-sm font-medium text-gray-900 hover:bg-sage-400">Mark as sent</button>
+            <button type="button" @click="noting = false" class="text-sm text-gray-500 dark:text-gray-400 hover:underline">Cancel</button>
+        </form>
+        {% else %}
+        <p class="text-sm text-gray-500 dark:text-gray-400" data-w9-not-ready>Finish the W-9 (vendor and legal name) before marking it as sent.</p>
+        {% endif %}
+    </div>
+    <div id="w9-sent-msg" class="mt-1 text-sm"></div>
+    {% endif %}
+
+    <div class="mt-4 border-t border-gray-100 dark:border-gray-700 pt-4">
+        {% if w9.vendor %}
+        {% include 'w9/partials/decision_box.html' with vendor=w9.vendor %}
+        {% else %}
+        <p class="text-sm text-gray-500 dark:text-gray-400">Choose a vendor and save to record the 1099 decision for {{ decision_year }}.</p>
+        {% endif %}
+    </div>
+</section>

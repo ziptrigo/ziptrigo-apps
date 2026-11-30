@@ -5,7 +5,7 @@
  *   1. POST /w9/upload/start/        -> a presigned PUT URL (and the headers its signature binds),
  *                                        for the file's size and SHA-256 (and the vendor it is for)
  *   2. PUT the file to that URL      -> straight to S3, never through Django
- *   3. POST /w9/upload/<id>/complete/ -> the server checks the object; the W-9 is ready to fill in
+ *   3. POST /w9/upload/<id>/complete/ -> the server checks the object; the W-9 is ready to fill in (or is read)
  *
  * The SHA-256 (base64) is computed here, before step 1, because it is signed into the URL: S3
  * refuses a body that differs from it. The browser sets Content-Length itself (it is a signed
@@ -27,6 +27,8 @@
     const maxBytes = parseInt(root.dataset.maxBytes, 10);
     const frozen = root.dataset.frozen === 'true';
     const vendorId = root.dataset.vendorId || '';
+    // Reading is on: the W-9 is read automatically once uploaded (else the user types it in).
+    const reading = root.dataset.reading === 'true';
 
     const dropZone = document.getElementById('drop-zone');
     const fileInput = document.getElementById('file-input');
@@ -142,8 +144,8 @@
         setProgress(item, 100);
         item.row.cancel.classList.add('hidden');
         item.row.status.className = 'mt-1 text-xs text-green-700 dark:text-green-400';
-        item.row.status.textContent = '✓ Uploaded. ';
-        const link = el('a', 'underline', 'Fill in the details');
+        item.row.status.textContent = reading ? '✓ Uploaded, now being read. ' : '✓ Uploaded. ';
+        const link = el('a', 'underline', reading ? 'Open it' : 'Fill in the details');
         link.href = detailUrl;
         item.row.status.appendChild(link);
     }

@@ -16,14 +16,32 @@ from apps.billing.services import add_credits
 from apps.vendors import registry
 
 from ..models import W9Form, W9Status
-from ..services import storage
-from .fakes import FakeW9Storage
+from ..services import ai, storage
+from .fakes import FakeW9Reader, FakeW9Storage
 
 
 @pytest.fixture(autouse=True)
 def fake_storage(monkeypatch) -> FakeW9Storage:
     fake = FakeW9Storage()
     monkeypatch.setattr(storage, '_storage', fake)
+    return fake
+
+
+@pytest.fixture(autouse=True)
+def _no_reading(monkeypatch, settings):
+    """Reading is off unless a test asks (`reader`): no installed client and no key or model, so
+    an upload completes to `needs_review` (the 3a flow) and nothing can reach the network, whatever
+    the developer's own `.env.local` holds."""
+    monkeypatch.setattr(ai, '_client', None)
+    settings.OPENAI_API_KEY = ''
+    settings.OPENAI_W9_MODEL = ''
+
+
+@pytest.fixture
+def reader(monkeypatch) -> FakeW9Reader:
+    """Reading on, answered by a `FakeW9Reader` (set `.default` or fill `.queue`)."""
+    fake = FakeW9Reader()
+    monkeypatch.setattr(ai, '_client', fake)
     return fake
 
 

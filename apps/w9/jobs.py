@@ -7,17 +7,28 @@ scheduler is at-least-once, so every job is idempotent, and each does its per-ro
   fast path).
 - `purge_trash` (daily): delete W-9s that have been in the Trash for `trash_days`.
 - `cleanup_uploads` (hourly): remove uploads never completed within 24 hours.
+- `retry_due` (every 5 minutes): queue W-9s waiting for a retry, recover W-9s stuck in `processing`
+  and queue ones that were never picked up (see `services.processing`).
 """
 
 import logging
 
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.billing.services import get_storage_price_per_gb_per_day
 
-from .models import W9Account, W9Form
-from .services import lifecycle
-from .services.metering import meter_account, resume
+from .models import W9Account, W9Form, W9Status
+from .services import ai, lifecycle
+from .services.metering import meter_account, queue_waiting, resume
+from .services.processing import (
+    REQUEUE_AFTER,
+    STUCK_AFTER,
+    UNQUEUED_AFTER,
+    enqueue_processing,
+    give_up_reading,
+    requeue_stuck,
+)
 from .services.storage import is_configured
 from .services.uploads import ABANDONED_AFTER, abandon_upload
 
@@ -46,6 +57,7 @@ def meter_storage() -> None:
     for account_pk in already_frozen:
         try:
             resume(str(account_pk))
+            queue_waiting(str(account_pk))
         except Exception:
             logger.exception('resume failed for W-9 account %s', account_pk)
 
@@ -67,3 +79,75 @@ def cleanup_uploads() -> None:
             abandon_upload(form)
         except Exception:
             logger.exception('Could not remove the abandoned W-9 upload %s', form.pk)
+
+
+def retry_due() -> None:
+    """Every 5 minutes: queue W-9s waiting for a retry (a transient failure's backoff has passed),
+    recover W-9s stuck in `processing` (their worker died: counted as a failed try, so an input
+    that keeps killing the worker ends up failed), queue `received` ones nobody queued and the
+    `waiting_for_credits` ones the balance now covers (the sweep behind the top-up receiver).
+    A W-9 already queued and not yet claimed is queued again at most every `REQUEUE_AFTER`.
+
+    **While reading is off** (switched off, or the AI is not configured) it queues nothing and
+    instead moves the W-9s that were waiting to be read -- `received`, `waiting_for_credits`, and
+    `processing` ones whose worker is gone -- to where the user fills them in, returning what any
+    of them was charged (`processing.give_up_reading`)."""
+    now = timezone.now()
+    base = W9Form.objects.filter(uploaded=True, deleted_at__isnull=True)
+
+    if not ai.reading_enabled():
+        _give_up_reading(base, now)
+        return
+
+    not_just_queued = Q(queued_at__isnull=True) | Q(queued_at__lte=now - REQUEUE_AFTER)
+    due = (
+        base.filter(status=W9Status.RECEIVED)
+        .filter(
+            Q(next_attempt_at__lte=now)
+            | Q(next_attempt_at__isnull=True, updated_at__lte=now - UNQUEUED_AFTER)
+        )
+        .filter(not_just_queued)
+    )
+    for form_id in list(due.values_list('pk', flat=True)):
+        try:
+            enqueue_processing(form_id)
+        except Exception:
+            logger.exception('Failed to queue W-9 %s', form_id)
+
+    stuck = base.filter(
+        status=W9Status.PROCESSING, processing_started_at__lt=now - STUCK_AFTER
+    ).values_list('pk', flat=True)
+    for form_id in list(stuck):
+        try:
+            if requeue_stuck(form_id, STUCK_AFTER):
+                logger.warning('W-9 %s was stuck being read; counted as a failed try', form_id)
+        except Exception:
+            logger.exception('Failed to recover stuck W-9 %s', form_id)
+
+    # `waiting_for_credits`: the top-up receiver queues these at once; this is the net under it
+    # (a failed enqueue, a balance that rose another way). Frozen accounts are skipped by
+    # `queue_waiting` itself; it stops at the first W-9 the balance can't cover.
+    waiting_users = list(
+        base.filter(status=W9Status.WAITING_FOR_CREDITS)
+        .order_by()  # the model's ordering would make `distinct` distinct per row
+        .values_list('user_id', flat=True)
+        .distinct()
+    )
+    for user_id in waiting_users:
+        try:
+            queue_waiting(str(user_id))
+        except Exception:
+            logger.exception('Failed to queue the waiting W-9s of user %s', user_id)
+
+
+def _give_up_reading(base, now) -> None:
+    waiting = base.filter(
+        Q(status__in=[W9Status.RECEIVED, W9Status.WAITING_FOR_CREDITS])
+        | Q(status=W9Status.PROCESSING, processing_started_at__lt=now - STUCK_AFTER)
+    )
+    for form_id in list(waiting.values_list('pk', flat=True)[:500]):
+        try:
+            if give_up_reading(form_id):
+                logger.info('Reading is off: W-9 %s was left for its owner to fill in', form_id)
+        except Exception:
+            logger.exception('Failed to give up reading W-9 %s', form_id)

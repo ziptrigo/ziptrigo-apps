@@ -3,7 +3,11 @@ to accounting, move it to the Trash and back. Shared by the web views (and, late
 turn a `ValidationError` into a 422.
 
 **The full taxpayer ID is never stored.** `tin_last4` takes exactly four digits; a longer number is
-refused ("Only the last 4 digits are kept.") and never written, logged or echoed back.
+refused ("Only the last 4 digits are kept.") and never written, logged or echoed back. **Every
+free-text field** (the names, "other", the codes, the address, the revision, the notes, a
+sent note, a decision's note) refuses text shaped like a whole taxpayer ID (`services.tin`, the one
+definition the AI path shares: any dash, space, dot, underscore, comma or middle dot between the
+groups), keyed to the field.
 
 **Vendors.** Saving a W-9 under a vendor confirms it (the vendor becomes vetted), and the legal and
 business names become names the vendor is known by (aliases from `W9`), so receipts read as
@@ -13,6 +17,7 @@ first (`FOR NO KEY UPDATE`), then the W-9's.
 """
 
 import re
+import uuid
 from collections.abc import Mapping
 from datetime import date
 from typing import Any
@@ -23,6 +28,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.accounts.models import User
+from apps.billing.services import InsufficientCreditsError, get_balance
 from apps.vendors.services import (
     check_name,
     clean_name,
@@ -36,17 +42,25 @@ from apps.vendors.services import (
 )
 
 from ..models import (
+    IN_PROGRESS_STATUSES,
     MAX_ADDRESS_LENGTH,
     MAX_NAME_LENGTH,
     MAX_NOTES_LENGTH,
+    NOT_REPROCESSABLE,
     LlcTaxClass,
     TaxClassification,
     TinType,
     Vendor,
     VendorAliasSource,
     W9Form,
+    W9Settings,
     W9Status,
 )
+from . import ai
+from .accounts import is_frozen
+from .errors import AccountFrozenError, StorageNotConfiguredError
+from .storage import is_configured as storage_is_configured
+from .tin import contains_full_tin  # noqa: F401 (the one definition, re-exported)
 
 #: The fields `update_w9` can change (the vendor aside, which has its own rules).
 FIELDS = (
@@ -70,27 +84,12 @@ TIN_MALFORMED = 'Enter the last 4 digits of the number.'
 TIN_IN_TEXT = 'Only the last 4 digits are kept. Remove the full number.'
 VENDOR_GONE = 'That vendor no longer exists. Reload the page and try again.'
 CHANGED_ELSEWHERE = 'This W-9 was changed in another tab. Reload the page and try again.'
+BEING_READ = 'This W-9 is being read. Wait a moment, then edit it.'
 NOT_READY = 'Finish the W-9 (vendor and legal name) before marking it as sent.'
 
 _TRASH_MESSAGE = 'Restore the W-9 before changing it.'
 _ASCII_DIGITS = frozenset('0123456789')
 _LAST4 = re.compile(r'[\s•*xX.\-]*([0-9]{4})')
-
-# A whole taxpayer ID typed into free text: nine digits in a row, or the SSN (3-2-4) and EIN (2-7)
-# shapes with a hyphen or spaces between the groups. At least one separator is required (without
-# one, `12345-6789` -- a ZIP+4 -- would read as 3-2-4), a digit may not touch the match (a ten
-# digit phone number is not nine), and a separator never crosses a line.
-_SEP = r'(?:[ \t\u00a0]+[-\u2010-\u2015]?[ \t\u00a0]*|[-\u2010-\u2015][ \t\u00a0]*)'
-_FULL_TIN = re.compile(
-    rf'(?<![0-9])(?:[0-9]{{9}}|[0-9]{{3}}{_SEP}[0-9]{{2}}{_SEP}[0-9]{{4}}|[0-9]{{2}}{_SEP}[0-9]{{7}})'
-    r'(?![0-9])'
-)
-
-
-def contains_full_tin(text: str) -> bool:
-    """Whether free text holds what looks like a whole taxpayer ID (`123456789`, `123-45-6789`,
-    `12-3456789`, also with spaces). ZIP+4 codes and ordinary phone numbers are not."""
-    return _FULL_TIN.search(text) is not None
 
 
 def clean_tin_last4(value: object) -> str:
@@ -108,8 +107,16 @@ def clean_tin_last4(value: object) -> str:
     return match.group(1)
 
 
+def refuse_full_tin(name: str, value: str) -> None:
+    """Refuse free text that holds a whole taxpayer ID, keyed to the field `name`. The text is
+    never put in the message."""
+    if contains_full_tin(value):
+        raise ValidationError({name: TIN_IN_TEXT})
+
+
 def _text(data: Mapping[str, Any], name: str, maximum: int, label: str) -> str:
     value = ' '.join(str(data.get(name) or '').split())
+    refuse_full_tin(name, value)  # first: that is the message that matters
     if len(value) > maximum:
         raise ValidationError({name: f'Keep {label} to {maximum} characters or fewer.'})
     return value
@@ -140,8 +147,7 @@ def clean_fields(data: Mapping[str, Any]) -> dict[str, Any]:
     if 'address' in data:
         lines = [' '.join(line.split()) for line in str(data.get('address') or '').splitlines()]
         address = '\n'.join(line for line in lines if line)
-        if contains_full_tin(address):
-            raise ValidationError({'address': TIN_IN_TEXT})
+        refuse_full_tin('address', address)
         if len(address) > MAX_ADDRESS_LENGTH:
             raise ValidationError(
                 {'address': f'Keep the address to {MAX_ADDRESS_LENGTH} characters or fewer.'}
@@ -170,8 +176,7 @@ def clean_fields(data: Mapping[str, Any]) -> dict[str, Any]:
             raise ValidationError(
                 {'notes': f'Keep the notes to {MAX_NOTES_LENGTH} characters or fewer.'}
             )
-        if contains_full_tin(notes):
-            raise ValidationError({'notes': TIN_IN_TEXT})
+        refuse_full_tin('notes', notes)
         cleaned['notes'] = notes
     # What only makes sense with the classification it belongs to is cleared with it.
     classification = cleaned.get('tax_classification')
@@ -203,10 +208,41 @@ def resolve_vendor(user: User, name: object, vendor_id: object = None) -> Vendor
     return find_vendor(user, cleaned, normalize_key(cleaned), VendorAliasSource.USER)
 
 
-def _status_for(form: W9Form, *, has_vendor: bool, legal_name: str) -> str:
-    if form.status in (W9Status.RECEIVED, W9Status.PROCESSING):
-        return form.status  # being read (a later release): not ours to move
+def settled_status(*, has_vendor: bool, legal_name: str) -> str:
+    """`ready` with a vendor and a legal name, else `needs_review`: where a W-9 that nothing is
+    reading any more (typed in, or the reading given up) belongs."""
     return W9Status.READY if has_vendor and legal_name.strip() else W9Status.NEEDS_REVIEW
+
+
+def _status_for(form: W9Form, *, has_vendor: bool, legal_name: str) -> str:
+    if form.status in IN_PROGRESS_STATUSES:
+        return form.status  # being read: not ours to move
+    return settled_status(has_vendor=has_vendor, legal_name=legal_name)
+
+
+def may_take_over(form: W9Form) -> bool:
+    """Whether the user's edit may take a W-9 out of the reading (locked `form`, in progress):
+
+    - one *waiting for credits* always: nothing is being read and nothing was charged for it, so
+      typing it in is the free way out;
+    - when reading is off (switched off or the AI is not configured), one *received* (nobody will
+      read it) and one *processing* that has been so long enough to have lost its worker.
+
+    Anything else is being read right now: the result would overwrite or race the edit."""
+    from .processing import STUCK_AFTER  # processing imports this module
+
+    if form.status == W9Status.WAITING_FOR_CREDITS:
+        return True
+    if ai.reading_enabled():
+        return False
+    if form.status == W9Status.RECEIVED:
+        return True
+    started = form.processing_started_at
+    return (
+        form.status == W9Status.PROCESSING
+        and started is not None
+        and started < timezone.now() - STUCK_AFTER
+    )
 
 
 def update_w9(form: W9Form, data: Mapping[str, Any]) -> W9Form:
@@ -262,6 +298,17 @@ def update_w9(form: W9Form, data: Mapping[str, Any]) -> W9Form:
             raise ValidationError('This W-9 has not finished uploading.')
         if not has_vendor_key and locked.vendor_id != expected_vendor_id:
             raise ValidationError(CHANGED_ELSEWHERE)  # merged between the read and the lock
+        if locked.status in IN_PROGRESS_STATUSES and set(cleaned) - {'notes'}:
+            # The reading owns the fields until it settles: an edit now could be overwritten by
+            # (or race) the result being applied. The notes and the vendor are the user's alone.
+            # Unless nothing is reading it (see `may_take_over`): then the user's edit takes
+            # it out of the queue, and a charge for a reading that never came is returned.
+            if not may_take_over(locked):
+                raise ValidationError(BEING_READ)
+            from .processing import release_locked  # processing imports this module
+
+            release_locked(locked)
+            locked.status = W9Status.NEEDS_REVIEW  # provisional: `_status_for` decides below
 
         if has_vendor_key:
             if typed and vendor is None:
@@ -281,6 +328,8 @@ def update_w9(form: W9Form, data: Mapping[str, Any]) -> W9Form:
         locked.status = _status_for(
             locked, has_vendor=new_vendor_id is not None, legal_name=locked.legal_name
         )
+        if locked.status != W9Status.FAILED:
+            locked.failure_reason = ''  # the user has taken it from here
         if changed:
             edited = list(locked.user_edited_fields)
             locked.user_edited_fields = edited + [n for n in changed if n not in edited]
@@ -310,6 +359,7 @@ def mark_sent(form: W9Form, note: str = '') -> bool:
     note = ' '.join(note.split())
     if len(note) > 255:
         raise ValidationError({'sent_note': 'Keep the note to 255 characters or fewer.'})
+    refuse_full_tin('sent_note', note)
     if form.deleted_at is not None:
         raise ValidationError(_TRASH_MESSAGE)
     if form.status != W9Status.READY:
@@ -391,4 +441,136 @@ def restore(form: W9Form) -> bool:
     )
     if won:
         form.deleted_at = None
+        # A W-9 trashed before its reading started (it waits while trashed) is read now.
+        if form.status == W9Status.RECEIVED and form.uploaded and ai.reading_enabled():
+            from .processing import enqueue_processing  # processing imports this module
+
+            enqueue_processing(form.pk)
     return bool(won)
+
+
+FILL_IN_GONE = 'This W-9 is no longer waiting for credits.'
+
+
+def fill_in_myself(form: W9Form) -> bool:
+    """Cancel the pending reading of a W-9 *waiting for credits* and leave it to the user to fill
+    in: a conditional write (`waiting_for_credits` -> `needs_review`, or `ready` when it already has
+    a vendor and a legal name) under the row lock, so a worker that claimed it meanwhile wins and
+    this is a no-op. Nothing is charged while a W-9 waits, so nothing is refunded (`release_locked`
+    returns a charge for the attempt if there is one). Returns whether this call did it."""
+    from .processing import release_locked  # processing imports this module
+
+    if form.deleted_at is not None:
+        raise ValidationError(_TRASH_MESSAGE)
+    with transaction.atomic():
+        locked = (
+            W9Form.objects.select_for_update(of=('self',))
+            .select_related('user')
+            .filter(
+                pk=form.pk,
+                user_id=form.user_id,
+                status=W9Status.WAITING_FOR_CREDITS,
+                uploaded=True,
+                deleted_at__isnull=True,
+            )
+            .first()
+        )
+        if locked is None:
+            return False
+        release_locked(locked)
+        locked.status = settled_status(
+            has_vendor=locked.vendor_id is not None, legal_name=locked.legal_name
+        )
+        won = W9Form.objects.filter(
+            pk=locked.pk, status=W9Status.WAITING_FOR_CREDITS, attempt_id=locked.attempt_id
+        ).update(
+            status=locked.status,
+            next_attempt_at=None,
+            processing_started_at=None,
+            queued_at=None,
+            last_error='',
+            updated_at=timezone.now(),
+        )
+    if won:
+        form.refresh_from_db()
+    return bool(won)
+
+
+# -- Reading again --------------------------------------------------------------------------------
+
+ALREADY_BEING_READ = 'This W-9 is already being read.'
+READING_OFF = 'Reading W-9s is switched off on this site. Fill in the details yourself.'
+
+
+def check_reprocess(form: W9Form) -> int:
+    """Every refusal `reprocess` can make that needs no write or lock (the view runs this *before*
+    it charges its rate limit, so a refused request spends none of it). Returns the price.
+
+    Raises:
+        StorageNotConfiguredError: W-9 storage is not set up on this site.
+        AccountFrozenError: storage is unpaid.
+        InsufficientCreditsError: the balance can't cover the price (so a user gets an immediate
+            answer instead of a W-9 silently waiting).
+        ValidationError: it is in the Trash, already being read, or can't be read again (a file
+            too large to read, one with nothing stored), or reading is off on this site
+            (switched off by staff, or the AI is not configured).
+    """
+    if form.deleted_at is not None:
+        raise ValidationError('Restore this W-9 from the Trash first.')
+    if form.status in IN_PROGRESS_STATUSES:
+        raise ValidationError(ALREADY_BEING_READ)
+    if form.failure_reason in NOT_REPROCESSABLE or not form.uploaded or not form.file_key:
+        raise ValidationError('This file cannot be read again.')
+    if not ai.reading_enabled():
+        raise ValidationError(READING_OFF)
+    if not storage_is_configured():
+        raise StorageNotConfiguredError()
+    if is_frozen(form.user):
+        raise AccountFrozenError()
+    price = W9Settings.load().price_per_file
+    if price > 0 and get_balance(form.user) < price:
+        raise InsufficientCreditsError('Insufficient credits')
+    return price
+
+
+def reprocess(form: W9Form) -> W9Form:
+    """Read the W-9 again. Costs `price_per_file` credits again; the fields the user typed and the
+    notes are kept. It goes back to `received` with a new `attempt_id` and is queued.
+
+    Raises what `check_reprocess` raises (decided again under the row lock).
+    """
+    from .processing import enqueue_processing  # processing imports this module
+
+    with transaction.atomic():
+        locked = (
+            W9Form.objects.select_for_update(of=('self',))
+            .select_related('user')
+            .get(pk=form.pk, user_id=form.user_id)
+        )
+        check_reprocess(locked)
+        locked.attempt_id = uuid.uuid4()
+        locked.attempts = 0
+        locked.status = W9Status.RECEIVED
+        locked.failure_reason = ''
+        locked.next_attempt_at = None
+        locked.processing_started_at = None
+        locked.last_error = ''
+        locked.refunded_at = None
+        locked.credits_charged = 0
+        locked.save(
+            update_fields=[
+                'attempt_id',
+                'attempts',
+                'status',
+                'failure_reason',
+                'next_attempt_at',
+                'processing_started_at',
+                'last_error',
+                'refunded_at',
+                'credits_charged',
+                'updated_at',
+            ]
+        )
+        enqueue_processing(locked.pk)
+    form.refresh_from_db()
+    return form

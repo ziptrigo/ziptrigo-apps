@@ -8,6 +8,9 @@ under `w9/` (the IAM user behind `W9_AWS_*` is scoped to that prefix, the `infra
   is user controlled -- for the same reasons as Receipts' keys (see `apps.receipts.services.storage`);
   the display name lives on `W9Form.original_filename` and goes into `Content-Disposition`.
 
+- `w9/users/<user_id>/previews/<form_id>.jpg`: the JPEG made from a HEIC original (a browser can't
+  show HEIC), written when the W-9 is read.
+
 Putting the user id in the path is what lets deleting an account delete all of its objects with one
 `delete_prefix` (`user_prefix`).
 
@@ -41,6 +44,7 @@ __all__ = [
     'ObjectInfo',
     'S3Storage',
     'file_key',
+    'preview_key',
     'get_storage',
     'is_configured',
     'reset_storage_cache',
@@ -58,6 +62,10 @@ def user_prefix(user_id: object) -> str:
 
 def file_key(user_id: object, form_id: object) -> str:
     return f'{user_prefix(user_id)}files/{form_id}'
+
+
+def preview_key(user_id: object, form_id: object) -> str:
+    return f'{user_prefix(user_id)}previews/{form_id}.jpg'
 
 
 _storage: S3Storage | None = None

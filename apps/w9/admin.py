@@ -39,6 +39,7 @@ class W9FormAdmin(ReadOnlyModelAdmin):
         'vendor',
         'tax_classification',
         'status',
+        'failure_reason',
         'tin_text',
         'signed_on',
         'sent_at',
@@ -48,6 +49,7 @@ class W9FormAdmin(ReadOnlyModelAdmin):
     ]
     list_filter = [
         'status',
+        'failure_reason',
         'tax_classification',
         ('deleted_at', admin.EmptyFieldListFilter),
         ('sent_at', admin.EmptyFieldListFilter),
@@ -56,8 +58,9 @@ class W9FormAdmin(ReadOnlyModelAdmin):
     search_fields = ['id', 'user__email', 'legal_name', 'business_name', 'vendor__name']
     list_select_related = ['user', 'vendor']
     date_hierarchy = 'created_at'
-    # Everything but the file's location, which says where a taxpayer's document is.
-    exclude = ['file_key', 'sha256', 'upload_checksum_sha256']
+    # Everything but the file's location (and the preview made from a HEIC), which says where a
+    # taxpayer's document is. The reply of the AI is not kept, so there is nothing raw to hide.
+    exclude = ['file_key', 'preview_key', 'sha256', 'upload_checksum_sha256']
 
     @admin.display(description='Taxpayer ID')
     def tin_text(self, obj: W9Form) -> str:
