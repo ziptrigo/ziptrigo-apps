@@ -49,7 +49,7 @@ class TestColumns:
         assert by['tax classification'] == 'Limited liability company'
         assert by['LLC tax class'] == 'S corporation'
         assert by['address'] == '12 Oak Street\nAustin, TX 78701-1234'
-        assert by['taxpayer ID type'] == 'EIN' and by['taxpayer ID last 4'] == '4417'
+        assert by['taxpayer ID type'] == 'EIN' and by['taxpayer ID last 4'] == '="4417"'
         assert by['signed on'] == '2026-03-04' and by['form revision'] == 'March 2024'
         assert by['exempt payee code'] == '5' and by['FATCA code'] == 'A'
         assert by['status'] == 'Ready' and by['source'] == 'Uploaded'
@@ -116,7 +116,7 @@ class TestTaxpayerId:
         W9Form.objects.filter(pk=form.pk).update(tin_last4='123456789')
         form.refresh_from_db()
         text = written([form])
-        assert dict(zip(*parse(text), strict=True))['taxpayer ID last 4'] == '6789'
+        assert dict(zip(*parse(text), strict=True))['taxpayer ID last 4'] == '="6789"'
         assert '123456789' not in text
 
     @pytest.mark.parametrize(
@@ -133,6 +133,48 @@ class TestTaxpayerId:
     )
     def test_last4_of(self, stored, written_as):
         assert export_csv.last4_of(stored) == written_as
+
+    @pytest.mark.parametrize(
+        ('stored', 'cell_is'),
+        [
+            ('0012', '="0012"'),  # Excel keeps the zeros
+            ('4417', '="4417"'),
+            ('12-3456789', '="6789"'),
+            ('12', '12'),  # not four digits: plain, never a formula
+            ('', ''),
+            ('٤٤١٧', ''),
+            ('=cmd', ''),
+            ('=1+1', '11'),
+            ('@SUM(1,2,3,4)', '="1234"'),
+        ],
+    )
+    def test_the_last_four_digits_keep_their_leading_zeros(self, stored, cell_is):
+        assert export_csv.tin_cell(stored) == cell_is
+
+    def test_nothing_but_four_ascii_digits_reaches_the_formula_branch(self):
+        # Every string whatever its content: the cell is a plain digit string or `="dddd"`.
+        import itertools
+        import re
+
+        alphabet = ['0', '9', '=', '"', '+', '@', '-', ' ', 'a', '٤', '\n', ',', ')']
+        shape = re.compile(r'[0-9]{0,3}|="[0-9]{4}"')
+        for length in range(0, 5):
+            for chars in itertools.product(alphabet, repeat=length):
+                assert shape.fullmatch(export_csv.tin_cell(''.join(chars)))
+        assert shape.fullmatch(export_csv.tin_cell('=HYPERLINK("x")' * 20))
+
+    def test_the_zero_is_kept_in_both_csvs(self, form):
+        W9Form.objects.filter(pk=form.pk).update(tin_last4='0012')
+        form.refresh_from_db()
+        assert dict(zip(*parse(written([form])), strict=True))['taxpayer ID last 4'] == '="0012"'
+        streamed = b''.join(export_csv.stream_w9s([form], UTC_ZONE)).decode()
+        assert dict(zip(*parse(streamed), strict=True))['taxpayer ID last 4'] == '="0012"'
+
+    def test_the_stream_is_the_same_csv_a_line_at_a_time(self, form, make_ready):
+        other = make_ready('Other LLC')
+        chunks = list(export_csv.stream_w9s([form, other], UTC_ZONE))
+        assert len(chunks) == 3 and all(chunk.endswith(b'\r\n') for chunk in chunks)
+        assert b''.join(chunks).decode() == written([form, other])
 
     def test_a_whole_number_in_free_text_is_masked(self, form):
         W9Form.objects.filter(pk=form.pk).update(
@@ -168,9 +210,15 @@ class TestFormulaGuard:
         w9 = make_w9(vendor=vendor)
         assert parse(written([w9]))[1][0] == "'=SUM(A1)"
 
-    def test_the_file_path_is_guarded(self, form):
-        rows = parse(written([form], files={form.pk: ('=evil/x.pdf', 1)}))
-        assert rows[1][-2] == "'=evil/x.pdf"
+    def test_the_file_path_is_written_as_the_planner_made_it(self, form):
+        # The path is the zip entry's name; the planner already made it safe (see test_export_plan),
+        # so the cell adds nothing -- not an apostrophe, not a mask: the two must be the same string.
+        for path in ('Northwind/Acme - 2026-03-04.pdf', '=evil/x.pdf', 'V •/a 123-45-6789.pdf'):
+            rows = parse(written([form], files={form.pk: (path, 1)}))
+            assert rows[1][-2] == path
+        out = io.StringIO(newline='')
+        export_csv.write_missing_w9s(out, [('=x/y.pdf', 2)])
+        assert parse(out.getvalue())[0][-2] == '=x/y.pdf'
 
 
 class TestMissingAndDecisions:

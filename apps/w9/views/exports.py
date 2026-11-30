@@ -12,7 +12,6 @@ refusal is a 422 that re-renders the form in place.
 Another user's export is a 404. A deleted one too.
 """
 
-import io
 import logging
 from urllib.parse import urlencode
 
@@ -20,7 +19,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
-from django.http import HttpResponse
+from django.http import HttpResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
@@ -34,7 +33,7 @@ from apps.core.htmx import hx_redirect, is_htmx
 from ..forms import ExportForm, parse_range
 from ..models import ExportStatus, W9Export
 from ..services.account_actions import QUERY_PREFIX
-from ..services.errors import AccountFrozenError
+from ..services.errors import EXPORT_STORAGE_MESSAGE, AccountFrozenError
 from ..services.export_range import ExportRange
 from ..services.exports import (
     ExportCostChangedError,
@@ -43,7 +42,7 @@ from ..services.exports import (
     check_export,
     create_export,
     delete_export,
-    free_csv,
+    free_csv_stream,
     part_download_url,
     part_name,
     prepare_export,
@@ -77,7 +76,7 @@ def owned_export(request: AuthenticatedHttpRequest, export_id: object) -> W9Expo
 
 @login_required
 @require_GET
-def export_csv(request: AuthenticatedHttpRequest) -> HttpResponse:
+def export_csv(request: AuthenticatedHttpRequest) -> HttpResponse | StreamingHttpResponse:
     """The W-9s added in the chosen range, as a CSV (free, nothing stored): `w9s.csv`, never more
     than the last four digits of a taxpayer ID. Parse first, charge after, like To-do's XLSX: this
     form's values are lenient (a bad one falls back to the default), but the order is kept so the
@@ -88,10 +87,10 @@ def export_csv(request: AuthenticatedHttpRequest) -> HttpResponse:
     if not limited.allowed:
         return ratelimit.page_response(request, limited)
 
-    buffer = io.StringIO(newline='')
-    free_csv(request.user, chosen, buffer)
-    response = HttpResponse(
-        buffer.getvalue().encode('utf-8'), content_type='text/csv; charset=utf-8'
+    # Streamed a line at a time: constant memory however many W-9s there are. Everything that can
+    # refuse the request (the range, the rate limit) has happened before the first byte.
+    response = StreamingHttpResponse(
+        free_csv_stream(request.user, chosen), content_type='text/csv; charset=utf-8'
     )
     response['Content-Disposition'] = (
         f'attachment; filename="w9s-{user_today(request.user).isoformat()}.csv"'
@@ -122,6 +121,7 @@ def _dialog_context(
         'errors': errors or [],
         'top_up': extra_top_up or (quote.cost > quote.balance),
         'unconfigured': unconfigured,
+        'unconfigured_message': EXPORT_STORAGE_MESSAGE,
         'can_submit': quote.file_count > 0 and not quote.frozen and not unconfigured,
     }
 

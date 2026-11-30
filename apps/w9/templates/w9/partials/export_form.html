@@ -12,7 +12,7 @@
 
     {% if unconfigured %}
     <p class="rounded-xl border border-amber-600/40 dark:border-amber-400/40 bg-amber-50 dark:bg-gray-900 px-3 py-2 text-sm text-gray-700 dark:text-gray-300">
-        <i class="fas fa-triangle-exclamation mr-1 text-amber-600 dark:text-amber-400" aria-hidden="true"></i>W-9 files aren't set up on this site yet, so there is nothing to download. You can still use Export CSV.
+        <i class="fas fa-triangle-exclamation mr-1 text-amber-600 dark:text-amber-400" aria-hidden="true"></i>{{ unconfigured_message }}
     </p>
     {% elif quote.frozen %}
     <p class="rounded-xl border border-amber-600/40 dark:border-amber-400/40 bg-amber-50 dark:bg-gray-900 px-3 py-2 text-sm text-gray-700 dark:text-gray-300">
@@ -46,7 +46,7 @@
     {% endif %}
 
     <div id="w9-export-msg" class="mt-3 text-sm text-red-600 dark:text-red-400" role="alert">
-        {% for line in errors %}{{ line }}<br>{% endfor %}
+        {% for line in errors %}{% if not unconfigured or line != unconfigured_message %}{{ line }}<br>{% endif %}{% endfor %}
         {% if top_up and not quote.frozen %}<a href="{% credits_url 'history' %}" class="underline">Top up your credits</a>{% endif %}
     </div>
 

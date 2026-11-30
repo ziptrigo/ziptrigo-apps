@@ -31,9 +31,13 @@ from ..models import (
     W9Settings,
     W9Status,
 )
-from ..services import emails
+from ..services import emails, export_csv
 from ..services import exports as svc
-from ..services.errors import AccountFrozenError, StorageNotConfiguredError
+from ..services.errors import (
+    EXPORT_STORAGE_MESSAGE,
+    AccountFrozenError,
+    StorageNotConfiguredError,
+)
 from ..services.export_plan import DOWNLOAD_PREFIX
 from ..services.export_range import ExportRange
 from ..services.exports import (
@@ -323,8 +327,11 @@ class TestCreate:
         assert get_balance(funded_user) == 100
 
     def test_a_site_with_no_storage_is_refused(self, funded_user, three, unconfigured):
-        with pytest.raises(StorageNotConfiguredError):
+        with pytest.raises(StorageNotConfiguredError) as refused:
             make_export(funded_user)
+        # Said for downloads, not for uploads.
+        assert refused.value.messages == [EXPORT_STORAGE_MESSAGE]
+        assert 'nothing to download' in EXPORT_STORAGE_MESSAGE
         with pytest.raises(StorageNotConfiguredError):
             svc.check_export(funded_user, None)
         assert get_balance(funded_user) == 100 and not W9Export.objects.exists()
@@ -452,11 +459,42 @@ class TestBuild:
         assert set(by_name) == {'Northwind Studio LLC', 'Acme Inc', 'Loose LLC'}
         north = dict(zip(header, by_name['Northwind Studio LLC'], strict=True))
         assert north['file'] == 'Northwind/Northwind Studio LLC - 2026-03-04.pdf'
-        assert north['part'] == '1' and north['taxpayer ID last 4'] == '4417'
+        assert north['part'] == '1' and north['taxpayer ID last 4'] == '="4417"'
         assert north['vendor'] == 'Northwind'
         acme = dict(zip(header, by_name['Acme Inc'], strict=True))
         assert acme['status'] == 'Needs review' and acme['taxpayer ID type'] == 'SSN'
-        assert acme['taxpayer ID last 4'] == '0921'
+        assert acme['taxpayer ID last 4'] == '="0921"'
+
+    def test_the_csv_file_column_is_exactly_the_zip_entry(
+        self, funded_user, make_ready, fake_storage
+    ):
+        from apps.core.services.export_names import looks_like_formula
+
+        hostile = [
+            ('=HYPERLINK("http://evil","x")', 'Eq LLC'),
+            ('Store 123-45-6789', 'Store LLC'),
+            ('-x', 'Dash LLC'),
+            ('@home', '=cmd LLC'),
+            ('12', '3456789 Inc'),
+            ('+1+1', '\u200b=zero'),
+        ]
+        for vendor, legal in hostile:
+            make_ready(legal, vendor=vendor, data=f'{vendor}{legal}'.encode())
+        export = make_export(funded_user)
+        build_all(export)
+
+        header, *lines = csv_rows(fake_storage, export)
+        written = {dict(zip(header, line, strict=True))['file'] for line in lines}
+        entries = {
+            name
+            for name in zip_of(fake_storage, export, 1).namelist()
+            if name not in ('w9s.csv', '1099_decisions.csv')
+        }
+        assert written == entries and len(entries) == len(hostile)
+        for name in entries:
+            assert not any(looks_like_formula(part) for part in name.split('/')), name
+            assert not export_csv.redact_full_tin(name) != name, name
+        assert not any('123-45-6789' in name or '123456789' in name for name in entries)
 
     def test_the_csv_never_holds_more_than_four_digits(self, funded_user, three, fake_storage):
         W9Form.objects.filter(pk=three[0].pk).update(tin_last4='123-45-6789', notes='123456789')
@@ -817,12 +855,69 @@ class TestResume:
         export.refresh_from_db()
         assert export.status == ExportStatus.READY
 
-    def test_the_retry_job_does_nothing_without_storage(self, funded_user, three, unconfigured):
-        export = make_export_row(funded_user)
+    def test_without_storage_a_charged_build_is_failed_and_refunded_once(
+        self, funded_user, three, request
+    ):
+        export = make_export(funded_user)
+        assert get_balance(funded_user) == 100 - 3 * PRICE
+        request.getfixturevalue('unconfigured')  # an operator removed the bucket's settings
         self.old(export)
+
         assert jobs.retry_exports() is None
         export.refresh_from_db()
-        assert export.status == ExportStatus.BUILDING
+        assert export.status == ExportStatus.FAILED
+        assert export.refunded_credits == 3 * PRICE and get_balance(funded_user) == 100
+        assert Notification.objects.filter(
+            user=funded_user, key=svc.notice_key(export.pk), title__icontains='could not'
+        ).exists()
+        # It no longer blocks the user's next export, and a second run refunds nothing more.
+        assert not W9Export.objects.filter(status=ExportStatus.BUILDING).exists()
+        jobs.retry_exports()
+        assert get_balance(funded_user) == 100
+        assert (
+            CreditTransaction.objects.filter(
+                user=funded_user, type=CreditTransactionType.REFUND
+            ).count()
+            == 1
+        )
+
+    def test_without_storage_a_recent_build_is_failed_too(self, funded_user, three, request):
+        # Nothing can build whatever its age: waiting for it to look stalled would only delay it.
+        export = make_export(funded_user)
+        request.getfixturevalue('unconfigured')
+        assert svc.fail_without_storage() == 1
+        export.refresh_from_db()
+        assert export.status == ExportStatus.FAILED and 'not set up' in export.last_error
+
+    def test_a_storage_error_while_cleaning_up_cannot_stop_the_refund(
+        self, funded_user, three, fake_storage
+    ):
+        export = make_export(funded_user)
+        fake_storage.failing_deletes.update(fake_storage.objects)
+
+        def broken():
+            raise RuntimeError('w9/users/secret/key is unreachable')
+
+        fake_storage.delete_prefix = lambda prefix: broken()
+        assert svc.fail_without_storage() == 1
+        export.refresh_from_db()
+        assert export.status == ExportStatus.FAILED and get_balance(funded_user) == 100
+        # The rows are left for the daily job (nothing loops): it finishes them once storage works.
+        assert export.parts.exists()
+        del fake_storage.delete_prefix
+        assert svc.expire_exports() == 0
+        assert not export.parts.exists()
+
+    def test_the_failure_path_survives_a_refund_that_cannot_notify(
+        self, funded_user, three, request
+    ):
+        export = make_export(funded_user)
+        request.getfixturevalue('unconfigured')
+        User.objects.filter(pk=funded_user.pk).update(is_active=False)
+        assert svc.fail_without_storage() == 1
+        export.refresh_from_db()
+        assert export.status == ExportStatus.FAILED
+        assert not Notification.objects.filter(key=svc.notice_key(export.pk)).exists()
 
     def test_a_failed_part_waits_out_its_backoff_before_it_is_retried(
         self, funded_user, three, fake_storage
@@ -836,11 +931,6 @@ class TestResume:
         now = timezone.now()
         assert svc.resume_stalled(now + svc.RETRY_BACKOFF - timedelta(seconds=30)) == 0
         assert svc.resume_stalled(now + svc.RETRY_BACKOFF + timedelta(seconds=30)) == 1
-
-
-def make_export_row(user) -> W9Export:
-    """A building export with no storage involved (the site has none configured)."""
-    return W9Export.objects.create(user=user, part_count=1)
 
 
 # -- Notifications and email ---------------------------------------------------------------------
@@ -1050,11 +1140,37 @@ class TestEnding:
         ready.refresh_from_db()
         assert ready.status == ExportStatus.EXPIRED
 
-    def test_the_job_does_nothing_without_storage(self, ready, unconfigured):
+    def test_without_storage_the_job_only_marks_what_expired(
+        self, ready, funded_user, three, fake_storage, request
+    ):
+        fresh = make_export(funded_user)
+        build_all(fresh)
+        key = ready.parts.get().key
         W9Export.objects.filter(pk=ready.pk).update(expires_at=timezone.now() - timedelta(days=1))
+        request.getfixturevalue('unconfigured')
+
         jobs.purge_exports()
         ready.refresh_from_db()
-        assert ready.status == ExportStatus.READY
+        fresh.refresh_from_db()
+        # Expired, so no Download button; the files and rows wait for storage to come back.
+        assert ready.status == ExportStatus.EXPIRED and ready.parts.exists()
+        assert key in fake_storage.objects
+        assert fresh.status == ExportStatus.READY
+        jobs.purge_exports()  # idempotent
+        ready.refresh_from_db()
+        assert ready.status == ExportStatus.EXPIRED
+
+    def test_the_rows_of_an_expired_export_are_deleted_once_storage_is_back(
+        self, ready, fake_storage, monkeypatch
+    ):
+        key = ready.parts.get().key
+        W9Export.objects.filter(pk=ready.pk).update(expires_at=timezone.now() - timedelta(days=1))
+        with monkeypatch.context() as patched:
+            patched.setattr(jobs, 'is_configured', lambda: False)
+            jobs.purge_exports()
+        assert ready.parts.exists() and key in fake_storage.objects
+        jobs.purge_exports()
+        assert not ready.parts.exists() and key not in fake_storage.objects
 
     def test_a_failed_delete_is_finished_by_the_next_run(self, ready, fake_storage):
         key = ready.parts.get().key

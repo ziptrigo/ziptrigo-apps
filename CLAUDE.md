@@ -9427,7 +9427,12 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
     "undated"><ext>` (`No vendor/` for a W-9 filed under none; the extension is what the file really is, from `content_type`,
     else the uploaded name's), names cleaned and made unique ignoring case across every part by `apps.core.services.export_names`
     (the name is cut to 80 characters before the date and extension are added, so they survive), order deterministic (vendor,
-    signing date, added, id), packed by size. Zips are `w9s-2026-11-16-part-01-of-05.zip`, dated in the owner's zone.
+    signing date, added, id), packed by size. Zips are `w9s-2026-11-16-part-01-of-05.zip`, dated in the owner's zone. **The path
+    is final and safe as the planner writes it**, because it is both the zip entry and the CSV's `file` column and the two must be
+    the same string: anything shaped like a whole taxpayer ID in the vendor or the name is masked (`tin.redact_full_tin`, vendor
+    names come from emails and the AI), a component never starts with `=`, `+`, `-` or `@` (dropped, after format characters and
+    leading spaces and dots; nothing left means the default name), and digits that join across the `/` or the ` - ` into an ID
+    (`12/3456789`, `123/45 - 2026`) are masked, in the last resort every digit of the folder and name becomes `#`.
   - **The CSVs** (`export_csv.py`), written into **part 1** when it is built (last), from the database as of then, for the items
     that went into the zips: `w9s.csv` (vendor, legal name, business name, tax classification, LLC tax class, other classification,
     exempt payee code, FATCA code, address, taxpayer ID type, **taxpayer ID last 4**, signed on, form revision, status, source,
@@ -9435,18 +9440,27 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
     decision, note, decided at: every decision of the user for the vendors of those W-9s). **Never more than the last four digits
     of a taxpayer ID**: `tin_last4` is cut to its last four ASCII digits again at write time (`last4_of`), and every text cell goes
     through `tin.redact_full_tin` (a whole SSN or EIN typed into a name, address or note is masked) and the formula guard
-    `export_names.cell_text`. `\r\n` endings, UTF-8. A W-9 trashed after the export was asked for keeps its file and its line (the
+    `export_names.cell_text`; the **file** cell is the planner's path untouched (never an apostrophe), and **taxpayer ID last 4** is
+    written as `="0012"` so Excel keeps the leading zeros -- the one deliberate exception to the formula guard (`tin_cell`: only a
+    value of exactly four ASCII digits, which `last4_of` guarantees, takes that branch; anything else is plain digits), in both
+    CSVs. `\r\n` endings, UTF-8. A W-9 trashed after the export was asked for keeps its file and its line (the
     plan was made then); one whose row is gone is listed by its path alone; a skipped file is left out of the CSV.
   - **Creating** is To-do's: `prepare_export` (no lock), `check_export` (**not configured** -> `StorageNotConfiguredError`, frozen
     -> `AccountFrozenError`, one at a time, nothing to export -> "No W-9s in this range; use Export CSV for the list.", a changed
     cost -> `ExportCostChangedError`, the balance), `create_export` (re-checks only what can have changed, **no lock on `W9Account`**,
     the charge last: `spend_credits(source='w9', description='W-9 export: N files')`). W-9 Tracker's `AccountFrozenError` is **not**
     a `ValidationError` (unlike To-do's): the views catch it by name and read `.message`. `build_part` is a `@task` on the `default`
-    queue (no worker change); refunds go through `add_credits(REFUND, source='w9')`; the daily `w9.purge_exports` and the
-    5-minute `w9.retry_exports` do nothing while W-9 storage isn't set up.
+    queue (no worker change); refunds go through `add_credits(REFUND, source='w9')`. **While W-9 storage isn't set up** (an
+    operator removed it mid-build) the 5-minute `w9.retry_exports` **fails and refunds every export still `building`**
+    (`fail_without_storage`: `fail_export` once, the notice; `discard` tolerates the missing storage and leaves the rows for the
+    daily job) instead of leaving it charged and stuck, and the daily `w9.purge_exports` only marks the `ready` exports past
+    `expires_at` as `expired` (`expire_without_storage`, a status change, so the Download buttons go; the files and rows are
+    deleted by `expire_exports` once storage is back). The not-configured refusal of the dialog and of the confirm is one wording,
+    `ExportStorageNotConfiguredError` ("W-9 files aren't set up on this site yet, ...").
   - **Free Export CSV** (`GET /w9/export.csv`, `w9:export-csv`): `w9s.csv` for the range, without the two file columns,
-    `w9s-<date>.csv` (the user's day), `private, no-store`, `W9_EXPORT_CSV_USER` charged after the range is parsed; it reads no file,
-    so it works while storage is paused and where it isn't set up.
+    `w9s-<date>.csv` (the user's day), `private, no-store`, `W9_EXPORT_CSV_USER` charged after the range is parsed and before any
+    byte is streamed; it is a `StreamingHttpResponse` over `export_csv.stream_w9s` (a line at a time, constant memory); it reads
+    no file, so it works while storage is paused and where it isn't set up.
   - **Web**: W-9 Tracker's block of the account page's **App actions** (`ProductApp(actions=account_actions)`, shown for a user who
     switched the app off too, creating no account; query fields prefixed `w9_`, ids `w9-export-*`, dialog host `#w9-export-modal`):
     a **Date added** select, **Download files** (fetches `GET /w9/exports/new/` into the host; the dialog states the W-9s, size,
@@ -9462,7 +9476,8 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
     and the email `send_export_ready_email` (fixed subject, confirmed address of an active account only, a link to the page, never
     to a file).
   - **Also**: the Costs page line "Download all W-9s as zip" (3 credits per W-9, read live; the free line mentions the CSV),
-    read-only `W9ExportAdmin` (parts inline, **no object key shown**, filter by status) and the three settings on the singleton, and
+    read-only `W9ExportAdmin` (parts inline, **no object key shown**, filter by status; `last_error` is neither shown nor searched,
+    only its exception's type (`error_type`), since an S3 error's text can name keys) and the three settings on the singleton, and
     a retention line in `privacy.md` (`TERMS_VERSION` stayed `2026-11-30`: the owner decides).
   - **Tests**: `apps/w9/tests/test_export_plan.py`, `test_export_csv.py` (the columns, never more than four TIN digits, the formula
     guard), `test_exports.py` (selection and the range across zones, quote, create and every refusal, building against the fake

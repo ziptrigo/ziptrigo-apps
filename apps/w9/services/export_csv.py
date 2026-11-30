@@ -9,6 +9,14 @@ write, but this file leaves the site, so it is cut here again whatever the colum
 `tin.redact_full_tin`, which masks anything shaped like a whole SSN or EIN. Every text cell is also
 guarded against being read as a spreadsheet formula (`export_names.cell_text`, an apostrophe).
 Lines end in `\\r\\n`, as the other CSVs of the site do.
+
+**Two cells are not text cells.** The `file` column is the path in the zips exactly as the planner
+made it (`export_plan`: already masked and with no leading formula character, so the cell is the
+very name of the zip entry, with nothing added). And the last 4 digits are written as `="0012"`
+(`tin_cell`) so that Excel keeps the leading zeros: the one deliberate exception to the formula
+guard, safe because the branch is reached only for a value that is exactly four ASCII digits
+(`last4_of` cuts everything else off), which the code checks again; any other value is written as
+the digits it has, never as a formula.
 """
 
 import csv
@@ -72,6 +80,16 @@ def _label(choices: type, value: str) -> str:
         return str(value)
 
 
+def tin_cell(last4: str) -> str:
+    """The last four digits as a cell that keeps leading zeros in a spreadsheet: `="0012"`. Only
+    for a value of exactly four ASCII digits (the formula is then a constant string); anything
+    else (fewer digits, nothing) is written plainly, as the digits it holds."""
+    digits = last4_of(last4)
+    if len(digits) == 4 and digits.isascii() and digits.isdigit():
+        return f'="{digits}"'
+    return digits
+
+
 def cell(value: object) -> str:
     """One text cell: no whole taxpayer ID, nothing a spreadsheet would run."""
     text = '' if value is None else str(value)
@@ -101,7 +119,7 @@ def w9_row(form: W9Form, zone: tzinfo, *, file: tuple[str, int] | None = None) -
         cell(form.fatca_code),
         cell(form.address),
         cell(_label(TinType, form.tin_type)),
-        last4_of(form.tin_last4),
+        tin_cell(form.tin_last4),
         _day(form.signed_on),
         cell(form.form_revision),
         cell(_label(W9Status, form.status)),
@@ -111,8 +129,32 @@ def w9_row(form: W9Form, zone: tzinfo, *, file: tuple[str, int] | None = None) -
         _moment(form.created_at, zone),
     ]
     if file is not None:
-        row += [cell(file[0]), str(file[1])]
+        row += [file[0], str(file[1])]
     return row
+
+
+class _Echo:
+    """A file-like object whose `write` hands the text back, so `csv.writer.writerow` returns the
+    line (what a streamed response is made of)."""
+
+    def write(self, value: str) -> str:
+        return value
+
+
+def _w9_rows(
+    forms: Iterable[W9Form],
+    zone: tzinfo,
+    files: dict[object, tuple[str, int]] | None,
+) -> Iterator[list[str]]:
+    """The header and a row per W-9 (with `files`, only the W-9s that have an entry)."""
+    yield W9_COLUMNS + (FILE_COLUMNS if files is not None else [])
+    for form in forms:
+        entry = None
+        if files is not None:
+            entry = files.get(form.pk)
+            if entry is None:
+                continue
+        yield w9_row(form, zone, file=entry)
 
 
 def write_w9s(
@@ -126,17 +168,19 @@ def write_w9s(
     -> path and part) the file columns are written, and a W-9 with no entry there is left out (it
     is not in the zips). Returns the number of lines written."""
     writer = csv.writer(target)
-    writer.writerow(W9_COLUMNS + (FILE_COLUMNS if files is not None else []))
-    count = 0
-    for form in forms:
-        entry = None
-        if files is not None:
-            entry = files.get(form.pk)
-            if entry is None:
-                continue
-        writer.writerow(w9_row(form, zone, file=entry))
+    count = -1  # the header is not a W-9
+    for row in _w9_rows(forms, zone, files):
+        writer.writerow(row)
         count += 1
     return count
+
+
+def stream_w9s(forms: Iterable[W9Form], zone: tzinfo) -> Iterator[bytes]:
+    """The free `w9s.csv` (no file columns) a line at a time, as UTF-8: constant memory however
+    many W-9s there are."""
+    writer = csv.writer(_Echo())
+    for row in _w9_rows(forms, zone, None):
+        yield writer.writerow(row).encode('utf-8')
 
 
 def write_missing_w9s(target: IO[str], files: Iterable[tuple[str, int]]) -> None:
@@ -146,7 +190,7 @@ def write_missing_w9s(target: IO[str], files: Iterable[tuple[str, int]]) -> None
     writer = csv.writer(target)
     blank = [''] * len(W9_COLUMNS)
     for path, part in files:
-        writer.writerow([*blank, cell(path), str(part)])
+        writer.writerow([*blank, path, str(part)])
 
 
 def write_decisions(target: IO[str], decisions: Iterable[W9Decision], zone: tzinfo) -> int:

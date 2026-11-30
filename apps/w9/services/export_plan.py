@@ -11,8 +11,18 @@ into one folder merges cleanly; the order of rows is deterministic (vendor, sign
 was added, id), so the earlier W-9 keeps the plain name. Items are then sorted by path and packed
 in order: a zip is closed when the next file would take it over the part size (a file is never cut
 in two; a file bigger than the part size goes alone).
+
+**The path is final and safe as it is.** It is both the zip entry's name and the `file` column of
+`w9s.csv`, which must be the same string, so the planner does what the CSV's cell guard would
+otherwise do to it: anything shaped like a whole taxpayer ID in the vendor's name or the name on the
+form is masked to `••` and its last four digits (`tin.redact_full_tin`; vendor names come from
+emails and the AI, so "Store 123-45-6789" is possible), and a component never starts with `=`, `+`,
+`-` or `@` (a spreadsheet would run it), the leading characters being dropped. A component with
+nothing left takes its default name.
 """
 
+import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from uuid import UUID
@@ -25,6 +35,8 @@ from apps.core.services.export_names import (
     split_extension,
     unique_path,
 )
+
+from .tin import mask_digit_runs, redact_full_tin
 
 NO_VENDOR = 'No vendor'
 UNNAMED = 'W-9'
@@ -93,12 +105,60 @@ def extension_of(row: ExportRow) -> str:
     return split_extension(row.original_filename)[1].lower()
 
 
-def file_name_of(row: ExportRow) -> str:
-    """`Northwind Studio LLC - 2026-03-04.pdf`."""
+#: What a spreadsheet would run (see `export_names.looks_like_formula`), whitespace and dots (which
+#: the name cleaning removes from the start anyway) in front of it.
+_LEADING = re.compile(r'^[\s.=+\-@]+')
+
+
+def safe_text(text: str) -> str:
+    """`text` ready to become a path component: format characters dropped (they would vanish in the
+    cleaning and could uncover a formula character), a whole taxpayer ID masked, and nothing a
+    spreadsheet would run (nor a space or dot) at the start. May be empty."""
+    text = unicodedata.normalize('NFC', text)
+    text = ''.join(char for char in text if unicodedata.category(char) not in ('Cf', 'Cs', 'Co'))
+    return _LEADING.sub('', redact_full_tin(text))
+
+
+def display_name_of(row: ExportRow) -> str:
+    """The name on the form that goes into the file name: safe and cut (see `safe_text`)."""
+    name = safe_text(row.legal_name) or safe_text(row.business_name) or UNNAMED
     # The name is cut first, so a long one never takes the date (or the extension) with it.
-    name = (row.legal_name.strip() or row.business_name.strip() or UNNAMED)[:NAME_MAX]
+    return _LEADING.sub('', name[:NAME_MAX]) or UNNAMED
+
+
+def file_name_of(row: ExportRow, name: str | None = None) -> str:
+    """`Northwind Studio LLC - 2026-03-04.pdf` (`name`: the name part, when it was changed)."""
     signed = row.signed_on.isoformat() if row.signed_on else UNDATED
-    return clean_file_name(f'{name} - {signed}{extension_of(row)}', fallback=UNNAMED)
+    return clean_file_name(
+        f'{display_name_of(row) if name is None else name} - {signed}{extension_of(row)}',
+        fallback=UNNAMED,
+    )
+
+
+_DIGITS = re.compile(r'[0-9]')
+
+
+def _shaped_like_a_tin(vendor: str, name: str) -> bool:
+    path = f'{vendor}/{name}'
+    return redact_full_tin(path) != path
+
+
+def _taxpayer_safe(row: ExportRow, vendor: str) -> tuple[str, str]:
+    """`(folder, file name)` such that the whole path holds nothing shaped like a taxpayer ID. Each
+    part is safe alone (`safe_text`), but digits at the end of the folder and the start of the
+    name (or the name and the date) can join across the `/` and the ` - ` into one. Any such match
+    has a run of 5 or more digits on one side, which are masked first (the date is not touched);
+    if three short pieces still join, every digit of the folder and the name goes (`#`)."""
+    name = display_name_of(row)
+    file = file_name_of(row, name)
+    if not _shaped_like_a_tin(vendor, file):
+        return vendor, file
+    vendor, name = mask_digit_runs(vendor), mask_digit_runs(name)
+    file = file_name_of(row, name)
+    if _shaped_like_a_tin(vendor, file):
+        vendor, name = _DIGITS.sub('#', vendor), _DIGITS.sub('#', name)
+        file = file_name_of(row, name)
+    return vendor, file
 
 
 def plan_export(rows: list[ExportRow], part_bytes: int) -> Plan:
@@ -107,8 +167,9 @@ def plan_export(rows: list[ExportRow], part_bytes: int) -> Plan:
     used: set[str] = set()
     items: list[PlannedItem] = []
     for row in sorted(rows, key=_row_order):
-        vendor = folders.resolve('', clean_folder_name(row.vendor, NO_VENDOR))
-        path = unique_path(vendor, file_name_of(row), used)
+        vendor = folders.resolve('', clean_folder_name(safe_text(row.vendor), NO_VENDOR))
+        vendor, name = _taxpayer_safe(row, vendor)
+        path = unique_path(vendor, name, used)
         items.append(PlannedItem(row=row, path=path))
 
     items.sort(key=lambda item: (item.path.casefold(), item.path))

@@ -43,6 +43,7 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import QuerySet
 from django.tasks import task
+from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.accounts.services.timezones import user_tz
@@ -81,7 +82,7 @@ from ..models import (
 from . import export_csv, storage
 from .accounts import is_frozen
 from .emails import send_export_ready_email
-from .errors import AccountFrozenError, StorageNotConfiguredError
+from .errors import AccountFrozenError, ExportStorageNotConfiguredError
 from .export_plan import DOWNLOAD_PREFIX, ExportRow, Plan, plan_export
 from .export_range import ExportRange
 
@@ -203,7 +204,7 @@ def quote_export(user: User, export_range: ExportRange | None = None) -> Quote:
 def _refuse_early(user: User) -> None:
     """The refusals that need no reading of the W-9s."""
     if not storage.is_configured():
-        raise StorageNotConfiguredError()
+        raise ExportStorageNotConfiguredError()
     if is_frozen(user):
         raise AccountFrozenError()
     if W9Export.objects.filter(user=user, status=ExportStatus.BUILDING).exists():
@@ -269,7 +270,7 @@ def create_export(
 ) -> W9Export:
     """Charge for and start an export of the W-9s added in `export_range`.
 
-    Raises `StorageNotConfiguredError` (no W-9 storage on this site), `AccountFrozenError`
+    Raises `ExportStorageNotConfiguredError` (a `StorageNotConfiguredError`: no W-9 storage on this site), `AccountFrozenError`
     (storage unpaid), `ExportInProgressError` (one at a time), `ValidationError` (nothing to
     export), `ExportCostChangedError` (the cost is not `expected_cost`; `None` accepts whatever it
     is, for a caller with no one to ask) and `InsufficientCreditsError`. A refusal changes and
@@ -407,6 +408,13 @@ def _write_index(export: W9Export, zf: zipfile.ZipFile) -> None:
     engine.write_zip_entry(zf, export, DECISIONS_CSV_NAME, export_csv.encoded(decisions))
 
 
+def free_csv_stream(user: User, export_range: ExportRange | None) -> Iterator[bytes]:
+    """The free "Export CSV" as UTF-8 chunks, a line at a time (constant memory). The W-9s are read
+    as the response is sent; the zone is read now."""
+    start, end = (export_range or ExportRange()).bounds(user)
+    return export_csv.stream_w9s(csv_forms(user, start, end), user_tz(user))
+
+
 def free_csv(user: User, export_range: ExportRange | None, target) -> int:
     """The free "Export CSV": `w9s.csv` of the W-9s added in the range (no file columns), written
     into `target` (a text file). Returns the number of W-9s."""
@@ -485,6 +493,38 @@ def next_part_to_build(export: W9Export) -> int | None:
 def resume_stalled(now: datetime | None = None) -> int:
     """Queue the next part of every build nobody is working on (`w9.retry_exports`)."""
     return engine.resume_stalled(KIND, now)
+
+
+NO_STORAGE_REASON = 'W-9 storage is not set up on this site.'
+
+
+def fail_without_storage() -> int:
+    """W-9 storage is not set up (an operator removed or broke it while exports were being made):
+    no part can ever be built, so every export still `building` fails now -- the full refund (once,
+    the engine's compare-and-swap), the notice -- instead of staying charged and stuck (it can't be
+    deleted while it builds, and blocks the next one). The files can't be deleted without storage:
+    `fail_export` leaves the rows, and the daily job finishes them once storage is back. Returns how
+    many were failed."""
+    handled = 0
+    for export_id in list(
+        W9Export.objects.filter(status=ExportStatus.BUILDING).values_list('pk', flat=True)
+    ):
+        try:
+            if fail_export(export_id, NO_STORAGE_REASON):
+                handled += 1
+        except Exception:
+            logger.exception('Could not fail export %s', export_id)
+    return handled
+
+
+def expire_without_storage(now: datetime | None = None) -> int:
+    """W-9 storage is not set up: the exports past `expires_at` are marked expired anyway (a status
+    change only), so they stop offering Download buttons that could only fail. Their files and rows
+    are left for `expire_exports`, which finishes any ended export that still has some once
+    storage is back. Returns how many were marked."""
+    return W9Export.objects.filter(
+        status=ExportStatus.READY, expires_at__lte=now or timezone.now()
+    ).update(status=ExportStatus.EXPIRED)
 
 
 def finish_export(export_id: UUID) -> bool:

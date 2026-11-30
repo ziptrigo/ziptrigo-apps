@@ -6,6 +6,8 @@ from datetime import UTC, date, datetime
 
 import pytest
 
+from apps.core.services.export_names import cell_text, looks_like_formula
+
 from ..services.export_plan import (
     DOWNLOAD_PREFIX,
     NAME_MAX,
@@ -14,6 +16,7 @@ from ..services.export_plan import (
     file_name_of,
     plan_export,
 )
+from ..services.tin import redact_full_tin
 
 pytestmark = pytest.mark.unit
 
@@ -168,3 +171,80 @@ class TestParts:
     def test_nothing_is_no_parts(self):
         plan = plan_export([], 100)
         assert plan.items == [] and plan.part_count == 0 and plan.total_bytes == 0
+
+
+class TestSafePaths:
+    """The path is the zip entry and the CSV's `file` column, so it is final and safe here."""
+
+    def components(self, path: str) -> list[str]:
+        return path.split('/')
+
+    def test_a_whole_taxpayer_id_in_the_vendor_or_the_name_is_masked(self):
+        [path] = paths([row('Jo Doe 123-45-6789', vendor='Store 12-3456789')])
+        assert path == 'Store ••6789/Jo Doe ••6789 - 2026-03-04.pdf'
+        [path] = paths([row(vendor='Store 123456789')])
+        assert '123456789' not in path and '••6789' in path
+
+    def test_other_numbers_are_left_alone(self):
+        assert paths([row('Acme 2026', vendor='Suite 100, 78701-1234')]) == [
+            'Suite 100, 78701-1234/Acme 2026 - 2026-03-04.pdf'
+        ]
+
+    @pytest.mark.parametrize(
+        ('vendor', 'folder'),
+        [
+            ('=HYPERLINK("http://evil","x")', 'HYPERLINK(_http___evil_,_x_)'),
+            ('-x', 'x'),
+            ('+1+1', '1+1'),
+            ('@home', 'home'),
+            ('  \t=-+@ cmd', 'cmd'),
+            ('.=hidden', 'hidden'),
+            ('\u200b=zero', 'zero'),  # the zero-width character would vanish and uncover it
+            ('=+-@', 'No vendor'),  # nothing left: the default name
+        ],
+    )
+    def test_a_vendor_folder_never_starts_with_a_formula_character(self, vendor, folder):
+        [path] = paths([row(vendor=vendor)])
+        assert self.components(path)[0] == folder
+        assert not any(looks_like_formula(part) for part in self.components(path))
+
+    @pytest.mark.parametrize(
+        ('legal', 'name'),
+        [
+            ('=cmd LLC', 'cmd LLC - 2026-03-04.pdf'),
+            ('-Dash', 'Dash - 2026-03-04.pdf'),
+            ('@x', 'x - 2026-03-04.pdf'),
+            ('=+-@', 'W-9 - 2026-03-04.pdf'),
+        ],
+    )
+    def test_a_file_name_never_starts_with_a_formula_character(self, legal, name):
+        [path] = paths([row(legal)])
+        assert self.components(path)[1] == name
+
+    def test_the_business_name_is_used_when_the_legal_name_is_only_formula_characters(self):
+        [path] = paths([row('=-+', business_name='Real Name')])
+        assert path.endswith('Real Name - 2026-03-04.pdf')
+
+    def test_digits_that_join_across_the_slash_are_masked(self):
+        # `12/3456789` would read as a whole EIN once the path is a CSV cell.
+        [path] = paths([row('3456789 Inc', vendor='12')])
+        assert redact_full_tin(path) == path
+        assert path == '12/••6789 Inc - 2026-03-04.pdf'
+        [path] = paths([row('45_6789 Inc', vendor='123')])
+        assert redact_full_tin(path) == path
+        # Three short pieces: the folder, the name and the date (`123/45 - 2026`).
+        [path] = paths([row('45', vendor='123')])
+        assert redact_full_tin(path) == path and path.endswith('-03-04.pdf')
+        [path] = paths([row('Foo 123 45', vendor='V')])
+        assert redact_full_tin(path) == path and '••2345' in path
+
+    def test_no_planned_path_is_changed_by_the_csv_guards(self):
+        rows = [
+            row('=a', vendor='=b'),
+            row('x 123 45 6789', vendor='y-123-45-6789'),
+            row('Acme*Inc', vendor='1*2'),
+            row('Z', vendor='@Z'),
+        ]
+        for planned in paths(rows):
+            assert redact_full_tin(planned) == planned
+            assert cell_text(planned) == planned

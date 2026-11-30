@@ -4,6 +4,8 @@ change a W-9: deleting a row here would orphan its S3 object and leave the accou
 count wrong. **The file's key is never shown**, and there is no full taxpayer ID to show (only its
 last four digits are kept)."""
 
+import re
+
 from django.contrib import admin, messages
 from django.db.models import Count, Q
 from django.db.models.constants import LOOKUP_SEP
@@ -490,7 +492,8 @@ class W9ExportAdmin(ReadOnlyModelAdmin):
     """Download-files exports (issue #360, phase 5c): who asked for what, the credits charged and
     refunded, and why a build failed. Read-only: an export's files and rows go through
     `services.exports` (deleting a row here would orphan its S3 objects). **No object key is
-    shown.**"""
+    shown**, and so neither is `last_error`: an S3 error's text can name the keys it failed on, so
+    only the exception's type is displayed (`error_type`) and nothing searches the text."""
 
     list_display = [
         'id',
@@ -505,10 +508,18 @@ class W9ExportAdmin(ReadOnlyModelAdmin):
         'expires_at',
     ]
     list_filter = ['status', 'created_at']
-    search_fields = ['id', 'user__email', 'last_error']
+    search_fields = ['id', 'user__email']
     list_select_related = ['user']
     date_hierarchy = 'created_at'
     inlines = [W9ExportPartInline]
+    exclude = ['last_error']
+    readonly_fields = ['error_type']
+
+    @admin.display(description='Last error (type)')
+    def error_type(self, obj: W9Export) -> str:
+        """`RuntimeError` of `RuntimeError: could not delete w9/users/...`: the name alone."""
+        match = re.match(r'[A-Za-z_][\w.]*(?=:|$)', obj.last_error or '')
+        return match.group() if match else ('-' if not obj.last_error else 'Error')
 
 
 custom_admin_site.register(W9Settings, W9SettingsAdmin)

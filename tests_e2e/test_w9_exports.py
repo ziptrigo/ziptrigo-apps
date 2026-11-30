@@ -105,7 +105,7 @@ def test_download_files_and_export_csv(page: Page, receipts_server: ReceiptsServ
     rows = list(csv.DictReader(io.StringIO(w9s_text, newline='')))
     [mine] = [row for row in rows if row['legal name'] == f'{tag} Legal LLC']
     assert mine['vendor'] == f'{tag} Vendor' and mine['file'] == path and mine['part'] == '1'
-    assert mine['taxpayer ID last 4'] == '4417' and mine['taxpayer ID type'] == 'EIN'
+    assert mine['taxpayer ID last 4'] == '="4417"' and mine['taxpayer ID type'] == 'EIN'
     assert mine['signed on'] == '2026-11-18'
     assert not _whole_taxpayer_id(w9s_text)
     decided = [r for r in csv.DictReader(io.StringIO(decisions_text, newline=''))]
@@ -124,7 +124,7 @@ def test_download_files_and_export_csv(page: Page, receipts_server: ReceiptsServ
     quick_text = quick_path.read_text()
     quick = list(csv.DictReader(io.StringIO(quick_text, newline='')))
     [only] = [row for row in quick if row['legal name'] == f'{tag} Legal LLC']
-    assert 'file' not in only and only['taxpayer ID last 4'] == '4417'
+    assert 'file' not in only and only['taxpayer ID last 4'] == '="4417"'
     assert not _whole_taxpayer_id(quick_text)
 
     # It is listed, and deleting it (a confirmation first) removes it.

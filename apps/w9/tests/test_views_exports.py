@@ -3,6 +3,7 @@
 actions."""
 
 import csv
+import html
 import io
 import re
 import uuid
@@ -22,6 +23,7 @@ from apps.core.services import exports as engine
 from ..models import ExportStatus, W9Account, W9Export, W9Form, W9Settings
 from ..services import exports as svc
 from ..services.costs import cost_section
+from ..services.errors import EXPORT_STORAGE_MESSAGE
 from ..services.export_range import ExportRange
 from .exports_support import (  # noqa: F401  (the fixtures are used by name)
     build_all,
@@ -183,7 +185,7 @@ class TestDialog:
         assert re.search(r'<button type="button" disabled', content)
 
     def test_a_site_with_no_storage_cannot_start_one(self, web, three, unconfigured):
-        content = web.get(reverse(NEW), **HTMX).content.decode()
+        content = html.unescape(web.get(reverse(NEW), **HTMX).content.decode())
         assert "aren't set up on this site yet" in content
         assert re.search(r'<button type="button" disabled', content)
 
@@ -291,7 +293,10 @@ class TestConfirm:
     def test_a_site_with_no_storage(self, web, funded_user, three, unconfigured):
         response = post_new(web)
         assert response.status_code == 422
-        assert "aren't set up on this site yet" in response.content.decode()
+        content = html.unescape(response.content.decode())
+        assert "aren't set up on this site yet" in content and 'W-9 uploads' not in content
+        # The dialog says it once (in its notice), not again as an error under it.
+        assert content.count(EXPORT_STORAGE_MESSAGE) == 1
         assert get_balance(funded_user) == 100 and not W9Export.objects.exists()
 
     def test_one_at_a_time(self, web, three):
@@ -473,7 +478,37 @@ class TestCsv:
     URL = 'w9:export-csv'
 
     def rows(self, response) -> list[list[str]]:
-        return list(csv.reader(io.StringIO(response.content.decode('utf-8'), newline='')))
+        return list(csv.reader(io.StringIO(self.text(response), newline='')))
+
+    def text(self, response) -> str:
+        return b''.join(response.streaming_content).decode('utf-8')
+
+    def test_it_is_streamed_a_line_at_a_time(self, web, three):
+        from django.http import StreamingHttpResponse
+
+        response = web.get(reverse(self.URL))
+        assert isinstance(response, StreamingHttpResponse)
+        chunks = list(response.streaming_content)
+        # The header and a chunk per W-9, each a whole CSV line.
+        assert len(chunks) == 4 and all(chunk.endswith(b'\r\n') for chunk in chunks)
+        assert chunks[0].startswith(b'vendor,legal name')
+
+    def test_a_refused_request_streams_nothing_and_reads_nothing(
+        self, web, three, settings, monkeypatch
+    ):
+        settings.RATELIMIT_ENABLE = True
+        settings.RATELIMIT_RULES = {**settings.RATELIMIT_RULES, 'W9_EXPORT_CSV_USER': (1, 60)}
+        assert web.get(reverse(self.URL)).status_code == 200
+        monkeypatch.setattr(
+            'apps.w9.views.exports.free_csv_stream',
+            lambda *args: pytest.fail('the W-9s were read for a refused request'),
+        )
+        limited = web.get(reverse(self.URL))
+        assert limited.status_code == 429 and not hasattr(limited, 'streaming_content')
+
+    def test_the_last_four_digits_keep_their_leading_zeros(self, web, three):
+        by_name = {line[1]: line for line in self.rows(web.get(reverse(self.URL)))[1:]}
+        assert by_name['Acme Inc'][10] == '="0921"'
 
     def test_downloads_the_csv(self, web, three, freeze_now):
         freeze_now(2026, 11, 16, 12)
@@ -508,7 +543,7 @@ class TestCsv:
 
     def test_only_the_last_four_digits_of_a_taxpayer_id_are_in_it(self, web, three):
         W9Form.objects.filter(pk=three[0].pk).update(tin_last4='123456789')
-        text = web.get(reverse(self.URL)).content.decode()
+        text = self.text(web.get(reverse(self.URL)))
         assert '123456789' not in text and '6789' in text
 
     def test_a_w9_in_the_trash_or_not_uploaded_is_left_out(self, web, three, make_w9):
@@ -829,6 +864,28 @@ class TestAdmin:
         assert 'part-01.zip' not in detail.content.decode()
         assert 'w9/users/' not in detail.content.decode()
         assert b'name="_save"' not in detail.content
+
+    def test_an_error_that_names_a_key_is_never_shown_only_its_type(
+        self, admin_client, funded_user, three
+    ):
+        export = svc.create_export(funded_user, None)
+        key = f'w9/users/{funded_user.pk}/exports/{export.pk}/part-01.zip'
+        W9Export.objects.filter(pk=export.pk).update(
+            last_error=f'RuntimeError: could not delete {key}'
+        )
+
+        detail = admin_client.get(reverse('admin:w9_w9export_change', args=[export.pk]))
+        content = detail.content.decode()
+        assert detail.status_code == 200
+        assert 'RuntimeError' in content and 'could not delete' not in content
+        assert key not in content and 'w9/users/' not in content
+        listing = admin_client.get(reverse('admin:w9_w9export_changelist'), {'q': 'could not'})
+        assert listing.status_code == 200 and str(export.pk)[:8] not in listing.content.decode()
+
+    def test_an_export_with_no_error_says_so(self, admin_client, funded_user, three):
+        export = svc.create_export(funded_user, None)
+        detail = admin_client.get(reverse('admin:w9_w9export_change', args=[export.pk]))
+        assert detail.status_code == 200 and 'Last error (type)' in detail.content.decode()
         assert admin_client.get(reverse('admin:w9_w9export_add')).status_code == 403
         assert (
             admin_client.post(
