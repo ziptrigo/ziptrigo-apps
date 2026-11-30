@@ -9095,11 +9095,11 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
   offers **W-9 needed after all** (an unmarked one offers **Mark as W-9 not needed**); the Vendors page's tabs are now **No W-9**
   (no W-9 on file **and not marked**: the vendors still to chase) and **W-9 not needed** (key `w9_not_needed`, the marked ones, where it is undone;
   `no_w9_tabs`). **Web**: `POST /w9/vendors/<id>/not-needed/` (`w9:not-needed`: `not_needed=1|0`, `ctx=list|vendor`): another
-  user's vendor is a 404; **`W9_EDIT_USER` is charged only when the state really changes** (a repeat spends nothing), after the vendor was
+  user's vendor is a 404; **`W9_EDIT_USER` is charged only when an unlocked read says the state differs** (a repeat spends nothing; only a race can cost a hit for nothing), after the vendor was
   checked, a 429 retargeted to the slot; htmx answers the Missing list as the user was looking at it (`HX-Current-URL`, with a notice,
-  like the bulk "Mark as sent") for `ctx=list` (each Missing row has a **Not needed** button) and the vendor card for `ctx=vendor`; without
+  like the bulk "Mark as sent") for `ctx=list` (each Missing row has a **Not needed** button, posting only `ctx` and `not_needed` (`hx-params`; the CSRF token goes in the `X-CSRFToken` header); the notice has an inline **Undo**) and the vendor card for `ctx=vendor`; without
   htmx a flash message and a redirect to the same-site `next` (else the vendor's page). **API**: `GET /api/w9/not-needed`
-  (`{count, limit, offset, results: [{vendor_id, vendor_name, marked_at}]}`, by vendor name) and `PUT /api/w9/not-needed`
+  (`{count, limit, offset, results: [{vendor_id, vendor_name, marked_at}]}`, by vendor name ignoring case) and `PUT /api/w9/not-needed`
   (`{vendor_id, not_needed}` -> `{vendor_id, vendor_name, not_needed}`; a `vendor_id` that isn't yours is a 400 `vendor_id: Unknown vendor.`, a
   repeat spends nothing; OpenAPI 2.26.0). **CLI**: `inv w9 not-needed <vendor> [--undo]` and `not-needed-list`. Read-only `W9NotNeededAdmin`.
   Tests: `apps/w9/tests/test_not_needed.py`, `test_api_not_needed.py`, `admin/tests/test_w9.py`; AI cases W9-83, W9-84, VEND-23.

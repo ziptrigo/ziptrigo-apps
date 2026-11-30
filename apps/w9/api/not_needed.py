@@ -3,6 +3,8 @@ corporation, a utility, a store) are marked so, and then leave the "Missing W-9"
 `apps.w9.services.not_needed` the dashboard and the vendor pages call. See `common.py` for the
 status codes."""
 
+from django.db.models.functions import Lower
+
 from ..models import W9NotNeeded
 from ..schemas import W9NotNeededListSchema, W9NotNeededSchema, W9NotNeededSetSchema
 from ..services.not_needed import is_not_needed, set_not_needed
@@ -18,7 +20,7 @@ def list_not_needed(request, limit: int = DEFAULT_LIMIT, offset: int = 0):
     queryset = (
         W9NotNeeded.objects.filter(user=request.auth)
         .select_related('vendor')
-        .order_by('vendor__name', 'vendor_id')
+        .order_by(Lower('vendor__name'), 'vendor_id')
     )
     limit, offset = clamp_page(limit, offset)
     return {
@@ -40,7 +42,8 @@ def list_not_needed(request, limit: int = DEFAULT_LIMIT, offset: int = 0):
 def set_vendor_not_needed(request, payload: W9NotNeededSetSchema):
     """Mark a vendor "W-9 not needed" (`not_needed: true`) or undo it (`false`). Idempotent: saying
     what is already true changes nothing and **spends nothing**; a change spends `W9_EDIT_USER`,
-    like the website, after the vendor was checked. 400 for a `vendor_id` that isn't yours
+    like the website, after the vendor was checked (only a race with another request can cost a
+    hit for nothing). 400 for a `vendor_id` that isn't yours
     (`vendor_id: Unknown vendor.`). A vendor with a W-9 on file can be marked too (the website
     still shows the W-9 as on file)."""
     vendor = body_vendor(request, payload.vendor_id)

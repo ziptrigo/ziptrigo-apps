@@ -2,7 +2,7 @@
    box to add one by hand. Anything read under one of these names is filed under the vendor from then on. Swapped in place
    (`#vendor-aliases`, outerHTML) by the add and remove views; a refusal comes back with status 422 and, when another
    vendor has the name (`alias_clash`), the offer to merge into it. Needs `vendor`, `aliases` (id, name, source),
-   `alias_value`, `alias_errors`, `alias_clash`, `alias_notice`, `alias_full`, `max_aliases`, `from_label` and `self_url`. {% endcomment %}
+   `alias_value`, `alias_errors`, `alias_clash`, `alias_notice`, `alias_full`, `max_aliases`, `alias_maxlength`, `from_label` and `self_url`. {% endcomment %}
 <section id="vendor-aliases" aria-labelledby="vendor-aliases-title" class="mb-6">
     <h2 id="vendor-aliases-title" class="text-sm font-medium text-gray-900 dark:text-gray-100">Also known as</h2>
     {% if aliases %}
@@ -36,7 +36,7 @@
         {% if from_label %}<input type="hidden" name="from" value="{{ from_label }}">{% endif %}
         <div class="min-w-0 flex-1 basis-64">
             <label for="vendor-alias-name" class="sr-only">Add a name this vendor is known by</label>
-            <input id="vendor-alias-name" name="alias" type="text" value="{{ alias_value }}" required autocomplete="off" maxlength="510"
+            <input id="vendor-alias-name" name="alias" type="text" value="{{ alias_value }}" required autocomplete="off" maxlength="{{ alias_maxlength }}"
                    placeholder="Add a name, such as &ldquo;Ross, Inc&rdquo;"
                    {% if alias_errors %}aria-invalid="true" aria-describedby="vendor-alias-error"{% endif %}
                    class="w-full rounded-lg border {% if alias_errors %}border-red-600 dark:border-red-400{% else %}border-gray-300 dark:border-gray-600{% endif %} bg-white dark:bg-gray-800 px-3 py-1.5 text-sm">
@@ -49,7 +49,7 @@
     <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Anything read under one of these names is filed under {{ vendor.name }} from now on. What is already filed doesn't move.</p>
     {% endif %}
 
-    <div id="vendor-alias-msg" role="status" aria-live="polite" class="mt-2 text-sm">
+    <div id="vendor-alias-msg" class="mt-2 text-sm">
         {% if alias_errors %}
         <div id="vendor-alias-error" class="text-red-600 dark:text-red-400" role="alert">{% for line in alias_errors %}{{ line }}<br>{% endfor %}</div>
         {% endif %}
@@ -63,6 +63,6 @@
             </button>
         </div>
         {% endif %}
-        {% if alias_notice %}<p class="text-green-700 dark:text-green-400">{{ alias_notice }}</p>{% endif %}
+        {% if alias_notice %}<p class="text-green-700 dark:text-green-400" role="status">{{ alias_notice }}</p>{% endif %}
     </div>
 </section>

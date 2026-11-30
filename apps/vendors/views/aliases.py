@@ -20,7 +20,7 @@ from apps.accounts.http import AuthenticatedHttpRequest
 from apps.core.field_errors import form_lines
 from apps.core.htmx import is_htmx
 
-from ..forms import VendorAliasForm
+from ..forms import ALIAS_INPUT_MAX, VendorAliasForm
 from ..models import Vendor, VendorAlias
 from ..services import MAX_ALIASES_PER_VENDOR, AliasTaken, add_alias, normalize_key, remove_alias
 from .common import detail_url, from_label_of, own_vendor
@@ -70,6 +70,7 @@ def aliases_context(
         'alias_notice': notice,
         'alias_full': len(rows) >= MAX_ALIASES_PER_VENDOR,
         'max_aliases': MAX_ALIASES_PER_VENDOR,
+        'alias_maxlength': ALIAS_INPUT_MAX,
         'from_label': from_label,
         'self_url': detail_url(vendor.pk, from_label),
     }

@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: ZipTrigo API
-  version: 2.26.0
+  version: 2.26.1
   description: API for every ZipTrigo app. Authenticate with a JWT from `/api/auth/login`.
 paths:
   /api/account:
@@ -8189,7 +8189,9 @@ paths:
 
         what is already true changes nothing and **spends nothing**; a change spends `W9_EDIT_USER`,
 
-        like the website, after the vendor was checked. 400 for a `vendor_id` that isn''t yours
+        like the website, after the vendor was checked (only a race with another request can cost a
+
+        hit for nothing). 400 for a `vendor_id` that isn''t yours
 
         (`vendor_id: Unknown vendor.`). A vendor with a W-9 on file can be marked too (the website
 

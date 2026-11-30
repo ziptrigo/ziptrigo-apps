@@ -21,6 +21,7 @@ from apps.vendors.services import (
     match_vendor,
     normalize_key,
     remove_alias,
+    rename_vendor,
 )
 
 from .api_support import auth, delete, get, other_auth, post  # noqa: F401
@@ -106,6 +107,24 @@ class TestAddAlias:
             add_alias(ross, 'x' * 256)
 
         assert 'at most 255 characters' in error.value.messages[0]
+
+    def test_a_vendor_whose_name_has_the_key_but_no_alias_row_is_a_clash(self, funded_user, ross):
+        acme = create_vendor(funded_user, 'ACME Inc', vetted=True)
+        VendorAlias.objects.filter(vendor=acme).delete()  # an older row with no own-name alias
+
+        with pytest.raises(AliasTaken) as error:
+            add_alias(ross, 'Acme')
+
+        assert error.value.other.pk == acme.pk
+
+    def test_rename_detects_the_same_clash(self, funded_user, ross):
+        acme = create_vendor(funded_user, 'ACME Inc', vetted=True)
+        VendorAlias.objects.filter(vendor=acme).delete()
+
+        with pytest.raises(VendorNameTaken) as error:
+            rename_vendor(ross, 'Acme')
+
+        assert error.value.other.pk == acme.pk
 
     def test_control_characters_are_dropped(self, ross):
         alias, _ = add_alias(ross, 'Ross\x00\x07 Dress')
@@ -250,6 +269,14 @@ class TestAddView:
         content = response.content.decode()
         assert response.status_code == 422
         assert 'Enter a name.' in content and 'aria-invalid="true"' in content
+
+    def test_a_too_long_name_gets_the_services_wording_and_the_box_a_maxlength(self, web, ross):
+        response = web.post(self.url(ross), {'alias': 'x' * 300}, **HX)
+
+        content = response.content.decode()
+        assert response.status_code == 422
+        assert 'The name can be at most 255 characters.' in content
+        assert 'maxlength="510"' in content
 
     def test_a_clash_is_a_422_that_offers_the_merge(self, web, funded_user, ross):
         acme = create_vendor(funded_user, 'ACME', aliases=('Acme Industries',))

@@ -77,7 +77,15 @@ def _clash(user: User, name: str, key: str, exclude_pk: int) -> Vendor | None:
         .exclude(vendor_id=exclude_pk)
         .first()
     )
-    return alias.vendor if alias is not None else None
+    if alias is not None:
+        return alias.vendor
+    # A vendor with no alias row for its own name (an older row) still has that name's key.
+    for pk, other_name in (
+        Vendor.objects.filter(user=user).exclude(pk=exclude_pk).values_list('pk', 'name')
+    ):
+        if normalize_key(other_name) == key:
+            return Vendor.objects.get(pk=pk)
+    return None
 
 
 def rename_vendor(vendor: Vendor, name: str, *, vetted: bool = True) -> Vendor:

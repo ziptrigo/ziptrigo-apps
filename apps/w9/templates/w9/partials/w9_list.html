@@ -11,7 +11,10 @@
 {% if poll_url %}<div hidden hx-get="{{ poll_url }}" hx-trigger="load delay:3s" hx-target="#w9-list" hx-swap="innerHTML" hx-sync="#w9-filters:replace"></div>{% endif %}
 
 <div id="w9-msg" class="mb-4 text-sm" aria-live="polite">
-    {% if notice %}<p class="text-green-700 dark:text-green-400" role="status">{{ notice }}</p>{% endif %}
+    {% if notice %}<p class="text-green-700 dark:text-green-400" role="status">{{ notice }}
+        {% if undo_vendor %}<button type="button" hx-post="{% url 'w9:not-needed' undo_vendor %}" hx-vals='{"ctx": "list", "not_needed": "0"}' hx-params="ctx,not_needed"
+                hx-target="#w9-list" hx-swap="innerHTML" hx-disabled-elt="this" hx-sync="this:replace" data-not-needed-undo="{{ undo_vendor }}"
+                class="ml-2 underline hover:no-underline">Undo</button>{% endif %}</p>{% endif %}
 </div>
 
 {% if parsed.tab == 'missing' %}
@@ -66,7 +69,7 @@
                         {% endif %}
                         <a href="{{ upload_url }}?vendor={{ row.vendor.pk }}"
                            class="btn inline-flex items-center whitespace-nowrap rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1 text-sm hover:bg-gray-50 dark:hover:bg-gray-700"><i class="fas fa-arrow-up-from-bracket mr-2" aria-hidden="true"></i>Upload W-9</a>
-                        <button type="button" hx-post="{% url 'w9:not-needed' row.vendor.pk %}" hx-vals='{"ctx": "list", "not_needed": "1"}'
+                        <button type="button" hx-post="{% url 'w9:not-needed' row.vendor.pk %}" hx-vals='{"ctx": "list", "not_needed": "1"}' hx-params="ctx,not_needed"
                                 hx-target="#w9-list" hx-swap="innerHTML" hx-disabled-elt="this" hx-sync="this:replace" data-not-needed-vendor="{{ row.vendor.pk }}"
                                 class="btn inline-flex items-center whitespace-nowrap rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1 text-sm hover:bg-gray-50 dark:hover:bg-gray-700"><i class="fas fa-ban mr-2" aria-hidden="true"></i>Not needed<span class="sr-only"> for {{ row.vendor.name|tin_safe }}</span></button>
                     </div>

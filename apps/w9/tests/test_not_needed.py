@@ -249,6 +249,19 @@ class TestView:
         assert 'Ross: W-9 not needed.' in content
         assert 'data-missing-vendor' not in content
         assert 'No vendor is missing a W-9' in content
+        assert f'data-not-needed-undo="{vendor.pk}"' in content
+        assert 'hx-params="ctx,not_needed"' in content
+
+        undone = web.post(
+            self.url(vendor),
+            {'ctx': 'list', 'not_needed': '0'},
+            HTTP_HX_REQUEST='true',
+            HTTP_HX_CURRENT_URL=f'http://testserver{reverse("w9:dashboard")}?status=missing',
+        )
+
+        assert 'Ross needs a W-9 again.' in undone.content.decode()
+        assert 'data-not-needed-undo' not in undone.content.decode()
+        assert 'data-missing-vendor' in undone.content.decode()
 
     def test_without_htmx_it_flashes_and_goes_back(self, web, funded_user, vendor):
         response = web.post(self.url(vendor), {'not_needed': '1'})

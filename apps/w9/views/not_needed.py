@@ -4,8 +4,10 @@ the W-9 card of a vendor's page (`ctx=vendor`: answers the card). Without htmx i
 and a redirect.
 
 `not_needed=1` marks, `not_needed=0` undoes. Validated first (another user's vendor is a 404) and
-charged after: `W9_EDIT_USER` is spent only when the vendor's state really changes, so repeating
-what is already true (a second tab) spends nothing."""
+charged after: `W9_EDIT_USER` is spent only when the vendor's state looks different from what is
+asked (read without a lock), so repeating what is already true (a second tab) spends nothing. Only a
+race (another tab changing it, or the vendor going, between that read and the write) can cost a hit
+for nothing."""
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -72,5 +74,7 @@ def not_needed_set(request: AuthenticatedHttpRequest, vendor_id: int) -> HttpRes
         page_context = list_context(request, parsed, data.get('page'))
         page_context['oob_tabs'] = True
         page_context['notice'] = notice
+        if changed and wanted:
+            page_context['undo_vendor'] = vendor.pk
         return render(request, 'w9/partials/w9_list.html', page_context)
     return render(request, 'w9/partials/vendor_section.html', section_context(request.user, vendor))
