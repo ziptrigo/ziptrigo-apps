@@ -189,6 +189,7 @@ modules = [
     'admin.test',
     'admin.todo',
     'admin.users',
+    'admin.vendors',
     'admin.w9',
     'admin.worldtime',
 ]

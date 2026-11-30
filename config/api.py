@@ -11,6 +11,7 @@ from apps.qr_code.api import router as qr_code_router
 from apps.receipts.api import router as receipts_router
 from apps.short_url.api import router as short_url_router
 from apps.todo.api import router as todo_router
+from apps.vendors.api import router as vendors_router
 from apps.w9.api import router as w9_router
 from apps.world_time.api import router as world_time_router
 from config.api_version import API_VERSION
@@ -80,6 +81,16 @@ TAGS = [
         'malformed request, 429 rate limited (see `Retry-After`), 503 W-9 storage not set up.',
     },
     {
+        'name': 'Vendors',
+        'description': 'The vendor list shared by Receipts, W-9 Tracker and any app that files '
+        'things under a vendor: list, rename, vet, merge and delete vendors, the names they are '
+        'known by, what each app has filed under them, suggestions, a lookup by name and '
+        'activity by year. Errors are `{"detail": ...}`: 400 a value refused (a vendor that is '
+        'still used cannot be deleted), 404 not yours or not there (never 403), 409 a rename '
+        "that another vendor's name already takes (with `conflicting_vendor_id`), 422 a "
+        'malformed request, 429 rate limited (see `Retry-After`).',
+    },
+    {
         'name': 'World Time',
         'description': 'The world clock: tabs of locations, the place search, the grid of a '
         'day across time zones, and shared events. Free: nothing here costs credits.',
@@ -103,6 +114,8 @@ api.add_router('/todo/', todo_router)
 api.add_router('/notes/', notes_router)
 api.add_router('/time/', world_time_router)
 api.add_router('/w9/', w9_router)
+# No trailing slash: the list is served at both `/api/vendors` and `/api/vendors/`.
+api.add_router('/vendors', vendors_router)
 
 
 @api.exception_handler(RateLimitExceeded)

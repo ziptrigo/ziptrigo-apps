@@ -874,3 +874,38 @@ class TestEveryPage:
         assert 'alert(' not in content and 'window.confirm' not in content
         assert '<script src="/static/core/js/fragment_modal.js"></script>' in content
         assert 'csrftoken' in response.cookies
+
+
+class TestARaisingDisplayHook:
+    """`annotate` and the `count` fallback only supply the numbers the pages show: an app whose
+    hook raises is logged and left out of them (as with its column), and the page stays up. The
+    guards (delete, merge) are not softened."""
+
+    def test_the_list_and_the_suggestions_stay_up(self, web, funded_user, caplog):
+        app = FakeApp(with_annotate=True)
+        registry.register(app.use())
+        acme = make_vendor(funded_user, 'ACME Corp')
+        app.rows[1] = acme.pk
+        app.fail_on = 'count'  # `annotate` reads `count` too: both display hooks raise
+
+        with caplog.at_level(logging.ERROR, logger='apps.vendors.registry'):
+            listing = web.get(reverse('vendors:list'))
+            suggest = web.get(reverse('vendors:suggest'), {'q': 'acme'})
+
+        assert listing.status_code == 200 and 'ACME Corp' in listing.content.decode()
+        assert suggest.status_code == 200
+        assert 'Vendor usage count of fake failed' in caplog.text
+
+    def test_the_vendor_page_and_the_merge_dialog_stay_up(self, web, funded_user):
+        app = FakeApp()
+        registry.register(app.use())
+        acme = make_vendor(funded_user, 'ACME Corp')
+        other = make_vendor(funded_user, 'Northwind')
+        app.rows[1] = acme.pk
+        app.fail_on = 'count'
+
+        page = web.get(reverse('vendors:detail', args=[acme.pk]))
+        merge = web.get(reverse('vendors:merge'), {'source': other.pk}, **HX)
+
+        assert page.status_code == 200
+        assert merge.status_code == 200

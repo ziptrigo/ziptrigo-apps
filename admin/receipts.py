@@ -650,7 +650,8 @@ def receipts_vendors(
     offset: int = typer.Option(0, '--offset', help='Number of vendors to skip.'),
 ):
     """
-    List your vendors: the companies your receipts are filed under.
+    List your vendors: the companies your receipts are filed under. `inv vendors list` is the
+    shared command (every app's use of the vendors).
 
     Example:
         receipts vendors local
@@ -712,6 +713,8 @@ def receipts_vendor_rename(
     matches it. If another vendor already has that name, nothing changes and the command says
     which, so you can merge the two with `vendor-merge`.
 
+    (`inv vendors rename` is the shared command, for every app that uses vendors.)
+
     Example:
         receipts vendor-rename local 12 "ACME, LTD"
     """
@@ -752,6 +755,8 @@ def receipts_vendor_vet(
     Mark vendors as vetted (confirmed by you), so future receipts are matched to them first. A
     vendor that can't be updated doesn't stop the rest (the exit code is non-zero if any failed).
 
+    (`inv vendors vet` is the shared command, for every app that uses vendors.)
+
     Example:
         receipts vendor-vet local 12 13 14
         receipts vendor-vet local 12 --unvet
@@ -784,6 +789,8 @@ def receipts_vendor_merge(
     """
     Merge vendors into one: their receipts move to the vendor you keep and show its name, the names
     they were known by now match it too, and the merged vendors are deleted. This can't be undone.
+
+    (`inv vendors merge` is the shared command, for every app that uses vendors.)
 
     Example:
         receipts vendor-merge local 12 13 14

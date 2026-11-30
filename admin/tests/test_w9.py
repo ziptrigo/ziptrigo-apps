@@ -258,7 +258,7 @@ def invoke(*args, input=None):
 
 FORMS = '/w9/forms'
 ONE = f'/w9/forms/{FORM_ID}'
-VENDORS = '/receipts/vendors'
+VENDORS = '/vendors/'
 
 
 # -- login ---------------------------------------------------------------------------------------
@@ -456,7 +456,13 @@ class TestUpload:
 
     def test_a_vendor_by_name_or_id_is_sent_as_vendor_id(self, api, tmp_path):
         self.routes(api)
-        api.on('get', VENDORS, ok(page({'id': 12, 'name': 'Northwind', 'aliases': ['NW']})))
+        api.on(
+            'get',
+            VENDORS,
+            ok(
+                page({'id': 12, 'name': 'Northwind', 'aliases': [{'name': 'NW', 'source': 'user'}]})
+            ),
+        )
         path = tmp_path / 'a.pdf'
         path.write_bytes(b'%PDF')
 
@@ -596,7 +602,13 @@ class TestEdit:
 
     def test_the_vendor_is_an_id_a_name_a_new_name_on_purpose_or_none(self, api):
         api.on('patch', ONE, ok(FORM))
-        api.on('get', VENDORS, ok(page({'id': 12, 'name': 'Northwind', 'aliases': ['NW']})))
+        api.on(
+            'get',
+            VENDORS,
+            ok(
+                page({'id': 12, 'name': 'Northwind', 'aliases': [{'name': 'NW', 'source': 'user'}]})
+            ),
+        )
 
         invoke('edit', 'local', FORM_ID, '--vendor', '12')
         invoke('edit', 'local', FORM_ID, '--vendor', 'northwind')

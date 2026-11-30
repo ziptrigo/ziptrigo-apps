@@ -15,8 +15,8 @@ kept or shown**: `edit --tin-last4` refuses a longer number before anything is s
 can charge credits (reading a W-9, downloading the files) say so and ask first; `--yes` skips the
 question and then accepts whatever it costs.
 
-A vendor is given by its id or its name. A name is looked up through your vendor list; the shared
-vendor commands are a later addition.
+A vendor is given by its id or its name. A name is looked up through your shared vendor list
+(`/api/vendors/`; the commands to rename, vet and merge vendors are `inv vendors`).
 """
 
 import base64
@@ -260,7 +260,7 @@ def _vendor_id(ref: str) -> int:
     while True:
         response = api_request(
             'get',
-            api_url('/receipts/vendors'),
+            api_url('/vendors/'),
             params={'q': text, 'limit': VENDOR_PAGE, 'offset': offset},
             headers=get_headers(CLI),
         )
@@ -270,7 +270,7 @@ def _vendor_id(ref: str) -> int:
             vendor
             for vendor in body['results']
             if _norm(vendor['name']) == _norm(text)
-            or any(_norm(alias) == _norm(text) for alias in vendor.get('aliases', []))
+            or any(_norm(alias['name']) == _norm(text) for alias in vendor.get('aliases', []))
         )
         offset += len(body['results'])
         if len(found) > 1 or not body['results'] or offset >= body['count']:

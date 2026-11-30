@@ -17,7 +17,8 @@ RCPT-29 and RCPT-36, because the cases after them build on the vendors and recei
 data that chain leaves (or on `F` from RCPT-46 on, as each says). The vendor field on a receipt's page (suggestions, rename
 dialog, Mark as vetted) stays in `receipts.md` (RCPT-14 to RCPT-18, RCPT-60); the dashboard's vendor filter is RCPT-36.
 
-Out of scope: the JWT API for vendors (`/api/receipts/vendors`, covered by the unit tests) and the CLI.
+The shared JWT API (`/api/vendors/`) and the `inv vendors` CLI (phase 5e) are VEND-19 and VEND-20 at the end. The older
+`/api/receipts/vendors` is unchanged and covered by the unit tests.
 
 ## Preconditions
 
@@ -262,3 +263,39 @@ Out of scope: the JWT API for vendors (`/api/receipts/vendors`, covered by the u
 | 1 | Request a W-9 from C, open C's row menu on `/vendors/`. | **Delete** is grayed: the open request holds it. |
 | 2 | Revoke the request; reload `/vendors/`. | **Delete** is enabled and the vendor can be deleted ("Deleted C." flash). |
 | 3 | `/w9/requests/`. | The request is still listed under C's name, revoked, with no vendor link; its page opens. |
+
+### VEND-19 The shared vendors JWT API
+
+**Purpose:** the vendor list over HTTP, the same rules as the pages, with every app's usage app-neutral (issue #360, phase 5e).
+**Preconditions:** a JWT for `qa.user@example.com` (`POST /api/auth/login`); vendors `V1` with receipts and a W-9 (a vendor from the Receipts chain with a W-9 from `w9.md`), `V2` unused and unvetted, `V3` unused, and a vendor `V4` of `qa.other@example.com`; the test server of the README. Base `/api/vendors`.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | `GET /api/vendors/` and `GET /api/vendors` (no slash), then `?status=to_vet`, `?status=vetted`, `?q=<an alias>`, `?limit=1&offset=1`, `?status=bogus`. | `{count, limit, offset, results}` by name, each vendor `{id, name, vetted, vetted_at, aliases: [{name, source}], usage: [{app, noun, count}], usage_text, created_at}` (`V1` lists `receipts` **and** `w9`, `usage_text` like `25 receipts and 1 W-9 record`; unused ones `[]`; **no `deletable` in the list**); both paths answer the same; the filters narrow like the page's tabs and search; `V4` is never listed; `bogus` is a 400 `Unknown status: bogus.`. |
+| 2 | `GET /api/vendors/<V1>`, a vendor whose **only** W-9 is in the W-9 Trash, a vendor with **only** a 1099 decision, `<V2>`, `<V4>`, `999999`. | 200 with the aliases (not the vendor's own name), the usage and `deletable: false`; 200 `deletable: false` although `usage` is empty or leaves the trashed W-9 out (W-9 Tracker's number excludes its Trash; Receipts' includes its own); `deletable: false` for the decision-only one; `deletable: true` for `<V2>`; **404**; 404. |
+| 3 | `PATCH /api/vendors/<V2>` with `{"name": "Renamed Co"}`, then `{"vetted": false}`, then `{"name": "Renamed Co", "vetted": false}`, `{"name": null}`, `{"color": "red"}`. | Renamed **and vetted** (its old name is now an alias; a receipt filed under it shows the new name); un-vetted; stays unvetted; unchanged; 422. |
+| 4 | `PATCH` `<V2>` with a name `<V1>` already has (or `ACME LLC` when `ACME` exists). | **409** `{detail, conflicting_vendor_id, conflicting_vendor_name}` naming the other vendor; nothing changed. |
+| 5 | `DELETE /api/vendors/<V1>`, then `<V2>`, then `<V4>`. | 400 `<V1> still has receipts and W-9 records. Merge it into another vendor instead of deleting it.` (the nouns of every app that uses it, no counts; also for a vendor with only a 1099 decision or a W-9 in the Trash); 204 and `<V2>` is gone; 404. |
+| 6 | `POST /api/vendors/merge` with `{"keep": <V3>, "merge": [<V1>]}`, then with `<V4>` in either place, then `{"keep": <V3>, "merge": []}`. | 200 (with `deletable`) with `<V3>` vetted, carrying `<V1>`'s usage and names (the receipts show `<V3>`'s name, the W-9 and its decisions follow; `/vendors/` agrees); 404 and nothing merged; 400 `Choose at least two vendors to merge.` |
+| 7 | `GET /api/vendors/suggest?q=<two letters of a name>`, `?q=a`, no `q`. | At most 10 `{id, name, vetted}`: vetted first, then the most used, then by name; `[]` for under two characters (which spends none of the rate limit, see step 10). |
+| 8 | `GET /api/vendors/lookup?name=<the exact name>`, `?name=<name with ", LLC">`, `?name=<a name it is known by>`, `?name=<a one-letter typo of a vetted vendor's long name>`, `?name=Nobody`, `?name=%20`. | `match` `exact`, `alias`, `alias`, `near` and then `{"vendor": null, "match": "none"}` twice; **nothing is created or changed** (`/vendors/` shows the same vendors, `updated_at` unchanged). |
+| 9 | `GET /api/vendors/<V1>/activity?year=<this year>`, another year, `?year=1999`, `?year=abc`, and of `<V4>`. | `{vendor_id, year, count, totals: [{currency, amount}], last_date}` with the receipts' totals **per currency** and never added together, as `/receipts/reports/` and the vendor's card say, receipts with no currency in a last entry with `currency` `""`; zeros for a vendor with none; 400; 422; 404. |
+| 10 | Every request above without the token, with a made-up one, and as a deactivated account (shell); then, with a valid token, 121 `GET /api/vendors/lookup?name=Acme` within a minute (a loop in the shell), and one `GET /api/vendors/` straight after. | 401 each time; the 121st lookup is a **429** with `Retry-After` (`VENDORS_LOOKUP_USER`, 120 a minute, shared with `suggest`); the list, a vendor and its activity still answer 200 (no rule of their own). |
+
+### VEND-20 The `inv vendors` CLI
+
+**Purpose:** the command line over the same API (issue #360, phase 5e).
+**Preconditions:** a shell in the repo root; `VENDORS_PASSWORD='QaE2e-Passw0rd!'` exported; the test server of the README (`API_BASE_URL=http://localhost:8765`); `inv vendors <command> local ...`; the vendors of VEND-19.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | `inv vendors list local` before logging in; `inv vendors login local qa.user@example.com`; then with a third argument. | Exit 1 `Not authenticated on local. Please login first.`; `Successfully authenticated!` and `~/.vendors_token.local` readable by you only; a usage error (exit 2): the password is never an argument. |
+| 2 | `inv vendors list local`, `--to-vet`, `--vetted`, `--q <alias>`, `--limit 1`, `--to-vet --vetted`; `inv vendors get --help`. | A table (id, name, `yes`/`to vet`, what is in use: `25 receipts and 1 W-9 record`); a hint `Use --offset N to see more.` when there is more; the last exits 1 before any request; a name with `[bold]` in it is printed as typed; the help says an argument of only digits is always read as the id. |
+| 3 | `inv vendors get local <id>`, `get local "<name>"`, `get local "<an alias>"`, `get local nobody`. | The vendor with its other names (and where each came from) and the usage per app; a name is found ignoring case and also by an alias; the last exits 1 `No vendor called "nobody". Use its id (see `list`).`; a name two vendors share exits 1 naming both ids. |
+| 4 | `inv vendors rename local <id> "Renamed Co"`, `--not-vetted`, then a name another vendor has. | `Renamed: Renamed Co (id N, vetted, ...)`; the clash exits 1 `Not renamed: you already have a vendor called "..." (id M).` and prints the `vendors merge local M N` command and the rename that gives the merged vendor the new spelling. |
+| 5 | `inv vendors vet local <id> "<name>" 999999`, `vet local <id> --unvet`. | One line per vendor; the failing one doesn't stop the rest (exit 1). |
+| 6 | `inv vendors merge local <keep> <id> <id2>`, answer `n`, then `y`; again with a wrong id; with only the vendor to keep. | `Keep: ...` and `Merge away: ...` for each (with their usage) before `Merge them? This cannot be undone. [y/N]`; `n` exits 1 `Cancelled; nothing was changed.`; `y` merges (`Merged 2 into ...`); a wrong id exits 1 **before** the question; nothing besides the one to keep exits 1 `Give at least one vendor besides the one to keep.` |
+| 7 | `inv vendors delete local <used>`, `delete local <decision-only or W-9-in-the-Trash vendor>`, `delete local <unused>` (answer `n`, then `y`). | The used one exits 1 `<name> still has 3 receipts, so it can't be deleted. Merge it into another vendor with ...` **without asking**; the other exits 1 `<name> is still used by an app (for example a W-9 in the Trash or a 1099 decision), so it can't be deleted. Merge it ...` **also without asking** (the guard, not the shown usage); the unused one asks `Delete the vendor ...? This cannot be undone.`, `n` exits 1, `y` prints `Deleted ...`. |
+| 8 | `inv vendors lookup local "Acme, LLC"`, `lookup local Nobody Co`. | `"Acme, LLC" would be filed under ACME (id N, vetted): ...` with the reason (a vendor with that name, the same name ignoring case, punctuation and endings, or a close spelling of a vetted vendor's name); `No vendor matches "Nobody Co".`; nothing is created. |
+| 9 | `inv w9 list local --vendor "<a vendor name>"` and `--vendor Nobody`. | The W-9 CLI finds the vendor through `/api/vendors/` (names and the other names it is known by) with its own token; unknown or ambiguous names exit 1 before anything is sent. `inv receipts vendors local` still works, unchanged. |
+
