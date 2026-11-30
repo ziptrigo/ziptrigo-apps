@@ -21,7 +21,8 @@ and file names, a file that has gone, a failed build and its refund (these use *
 an export's life (one at a time, paused storage, delete, expiry, other users' exports). RCPT-71 and RCPT-72: the same
 exports through the JWT API (`/api/receipts/exports`) and the `inv receipts` CLI (`export-files` and companions).
 RCPT-74 to RCPT-76: **Reports** (issue #351): receipts by vendor or by category in a period, the filters, the three
-downloads (XLSX, CSV, PDF) and `GET /api/receipts/reports`.
+downloads (XLSX, CSV, PDF) and `GET /api/receipts/reports`. RCPT-78: **Move to W-9 Tracker** (issue #360, phase 5f), a
+file that landed here moved into W-9 Tracker in one step.
 
 Out of scope: inbound email through real SES (the shell steps feed `.eml` files to the real intake
 instead), the rest of the JWT API and the CLI (only the exports', RCPT-71 and RCPT-72), rate limits (off on this server), real AI extraction, and anything
@@ -1420,6 +1421,31 @@ Sold by LainesLondon. Order total: 24.00 USD, paid 2026-11-29.
 | 3 | (Shell step) the same with `rcpt-etsy-fwd.eml`. | `: accepted, 1 receipt(s)`; the receipt's vendor is **Etsy** too, though the email came from frank@example.com. |
 | 4 | `/vendors/`. | One **Etsy** vendor with 2 receipts. |
 
+### RCPT-78 Move a file to W-9 Tracker ("not a receipt")
+
+**Purpose:** a W-9 that landed in Receipts is moved into W-9 Tracker in one step (issue #360, phase 5f): the button, its
+confirmation and cost, the new W-9, the receipt in the Trash, and every refusal that leaves everything as it was.
+**Preconditions:** a fresh account `F` with at least 20 credits (balance `B0`), nothing in W-9 Tracker, **W-9 Tracker switched on** (account page >
+Apps); a PDF `w9-move.pdf` whose one line of text is `READABLE W-9 from Northwind` (the e2e server's Receipts AI calls any document that
+mentions a W-9 "not a receipt"; `python tests_e2e/ai/manage.py shell -c "from pathlib import Path; from apps.receipts.tests import samples; Path('w9-move.pdf').write_bytes(samples.text_pdf_bytes('READABLE W-9 from Northwind'))"`);
+the fake W-9 reader reads it as Northwind Design LLC (W9-16).
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Upload `w9-move.pdf` at `/receipts/upload/`, open **View receipt**. | The page shows **This doesn't look like a receipt or an invoice.** (failed), the line `This looks like it isn't a receipt. If it's a W-9, move it to W-9 Tracker.` and a primary button **Move to W-9 Tracker** (file-signature icon) beside **Re-run extraction** and **Move to trash**. Record the balance `B1` (one reading was charged here and **not** refunded: the AI answered). |
+| 2 | Click **Move to W-9 Tracker**. | The confirmation modal: **Move to W-9 Tracker?** `The file is copied into W-9 Tracker and read automatically for 1 credit, and this receipt is moved to the Trash: you can restore it from there for 30 days.` with **Cancel** and **Move to W-9 Tracker (1 credit)**. Cancel closes it and changes nothing (balance `B1`, the receipt still on the dashboard). |
+| 3 | Open it again and confirm. | You land on the new W-9's page `/w9/<id>/` with `Moved to W-9 Tracker.`; it is read (progress, then the form filled in as Northwind Design LLC, W9-16); the balance is `B1` minus 1 (W-9 Tracker charged its reading, ledger `W-9 Tracker: reading: w9-move.pdf`); the file previews. The dashboard's **To send**/**All** tab lists it. |
+| 4 | Back on Receipts: open the receipt (`/receipts/<id>/`) and the **Trash** page. | The receipt page says `This receipt is in the Trash. Restore it to edit it.` and has **no** Move button; the Trash lists `w9-move.pdf` ("deleted in 30 days"). The balance has not changed by this (no refund, no extra charge). |
+| 5 | Upload a **PNG** (`PNG_A`, "Test data") and open it; then a receipt that processed fine (the fake AI's Staples one). | The processed receipts show **Move to W-9 Tracker** too, among the page's other actions (next to **Move to trash**), **without** the "looks like it isn't a receipt" line (that is only for `not_a_receipt`). |
+| 6 | Open an **email-body** receipt (RCPT-54, a shell step) and a receipt that is **being read**. | Neither has a Move button (the text of an email can't be moved; a receipt being read is refused until it settles). |
+| 7 | Switch **W-9 Tracker off** (account page > Apps) and open the receipt of step 5. | No Move button (an app you switched off is not offered; its pages still work). Switch it back on. |
+| 8 | (Shell step) stop W-9 storage being usable: `python tests_e2e/ai/manage.py shell -c "from apps.w9.models import W9Account; from apps.accounts.models import User; from django.utils import timezone; u = User.objects.get(email='<F>'); W9Account.objects.update_or_create(user=u, defaults={'frozen_at': timezone.now()})"`, reload the page of step 5. | No Move button while W-9 Tracker's storage is paused for the account (same for a site whose W-9 bucket is not set up: unit-tested). Undo it: `... defaults={'frozen_at': None}`. |
+| 9 | Take the page from step 5 and, in a **second tab**, open the same page; in tab 2 set `W9Settings.max_files_per_user_per_day` to 1 and upload any W-9 in W-9 Tracker (W9-02), then in tab 1 click **Move to W-9 Tracker** and confirm. | A red line in the page's message area: `You can add up to 1 W-9s per day.`; **nothing was moved**: the receipt is **not** in the Trash, no W-9 was added, the balance has not changed. Restore the limit (`max_files_per_user_per_day` back to its value). |
+| 10 | In tab 1 (a Move button still open), change the reading price in the admin (`/admin/w9/w9settings/`, **Price per file** 1 to 2) and confirm the stale dialog. | The page comes back with `Moving this file now costs 2 credits. Confirm it from the Move button to continue.`; **nothing was moved or charged**; the button now says `Move to W-9 Tracker (2 credits)`. Set the price back to 1. |
+| 11 | With a balance of 0 (a negative credit adjustment in the admin, ADM), try a move whose cost is 1. | `You don't have enough credits to read the file in the new place.` with **Top up your credits**; nothing moved. Top up again. |
+| 12 | Receipts' vendor goes along: give the failed receipt of a second `w9-move2.pdf` upload a vendor (**Vendor** field, **Save**), move it. | The new W-9 opens with that vendor already in its **Vendor** field (not yet vetted until the W-9 is saved, W9-03). |
+| 13 | As `qa.other`, post to the receipt's move URL of `F` (`/receipts/<F's id>/move/w9/`, from the browser console with the CSRF token). | **404**; nothing moved. |
+
 ## Out of scope
 
 - **Watching a receipt being read.** Processing runs inline during the upload's `complete`, so the
@@ -1429,9 +1455,10 @@ Sold by LainesLondon. Order total: 24.00 USD, paid 2026-11-29.
 - **Reading the order number** of an order confirmation into **Number** (`#3544551` becomes
   `3544551`): only a real model reads it; the prompt asks for it and the hash is dropped in
   unit tests.
-- **Failure reasons only the AI produces** (`multiple_receipts`, `not_a_receipt`,
-  `extraction_error`) and **Needs review** straight from extraction, with the attention email's
-  "Review" text line for it: the fake model always reads one confident Staples receipt.
+- **Failure reasons only the AI produces** (`multiple_receipts`, `extraction_error`) and
+  **Needs review** straight from extraction, with the attention email's "Review" text line for it:
+  the fake model always reads one confident Staples receipt, except a document whose text mentions a
+  W-9, which it calls "not a receipt" (RCPT-78).
 - **Rate limits** (off here): the upload script's "Waiting a moment…" wait on a 429, the
   `RECEIPTS_*_USER` budgets.
 - **Real SES delivery** of `receipts+…` mail (BCC, Gmail auto-forward, the real

@@ -33,6 +33,14 @@ class W9Config(AppConfig):
 
         vendor_registry.register(VENDOR_USE)
 
+        # Other products can move a document here (`apps.core.document_targets`: Receipts' "Move to
+        # W-9 Tracker").
+        from apps.core import document_targets
+
+        from .services.intake_target import TARGET
+
+        document_targets.register(TARGET)
+
         self._register_jobs()
         self._connect_signals()
 

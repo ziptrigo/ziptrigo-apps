@@ -54,6 +54,7 @@ from ..services import (
 from ..services.actions import NOT_REPROCESSABLE
 from ..services.currencies import ISO_4217_CODES
 from ..services.documents import HEIC, HTML, JPEG, PDF, PLAIN, PNG, WEBP
+from ..services.move import offers as move_offers
 from ..services.vendors import clean_name
 from .common import form_error_lines, message_response, owned_receipt, render_page
 from .vendors import vendor_field_context
@@ -124,7 +125,8 @@ def _detail_context(request: AuthenticatedHttpRequest, receipt: Receipt) -> dict
     if receipt.possible_duplicate_of_id and not receipt.duplicate_dismissed:
         duplicate_of = receipt.possible_duplicate_of
 
-    price = ReceiptsSettings.load().price_per_file
+    config = ReceiptsSettings.load()
+    price = config.price_per_file
     return {
         **vendor_field_context(receipt),
         'receipt': receipt,
@@ -143,6 +145,10 @@ def _detail_context(request: AuthenticatedHttpRequest, receipt: Receipt) -> dict
             and receipt.failure_reason not in NOT_REPROCESSABLE
         ),
         'price_per_file': price,
+        # "Move to W-9 Tracker" and the like: one per place that takes this file (none for an email
+        # body, a trashed or busy receipt, a frozen account or an app the user switched off).
+        'move_offers': move_offers(request.user, receipt),
+        'trash_days': config.trash_days,
         'categories': ReceiptCategory.objects.filter(user=request.user),
         'currencies': _currency_choices(receipt.currency, account.default_currency),
         'default_currency': account.default_currency,

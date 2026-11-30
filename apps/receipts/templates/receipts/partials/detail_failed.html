@@ -5,10 +5,14 @@
         <i class="fas fa-circle-xmark mr-2 text-red-600 dark:text-red-400" aria-hidden="true"></i>{{ receipt.failure_reason|failure_reason_text }}
     </h2>
     <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">{{ receipt.failure_reason|failure_next_step }}</p>
+    {% if move_offers and receipt.failure_reason == 'not_a_receipt' %}
+    <p class="mt-2 text-sm text-gray-700 dark:text-gray-300" data-move-hint>This looks like it isn't a receipt. If it's a W-9, move it to {% for offer in move_offers %}{{ offer.name }}{% if not forloop.last %} or {% endif %}{% endfor %}.</p>
+    {% endif %}
     {% if refunded %}
     <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">Your credits for this attempt were returned.</p>
     {% endif %}
     <div class="mt-6 flex flex-wrap items-center justify-end gap-3">
+        {% if receipt.failure_reason == 'not_a_receipt' %}{% include 'receipts/partials/move_buttons.html' with prominent=True %}{% else %}{% include 'receipts/partials/move_buttons.html' %}{% endif %}
         {% if can_reprocess %}
         <button type="button" @click="show($el)"
                 data-url="{% url 'receipts:reprocess' receipt.pk %}"

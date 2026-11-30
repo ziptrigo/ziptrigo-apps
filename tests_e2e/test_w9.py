@@ -492,3 +492,54 @@ def test_request_a_w9_from_a_vendor_who_uploads_it_through_the_link_and_a_revoke
         expect(visitor.locator('body')).not_to_contain_text('Supply')
     finally:
         visitor_context.close()
+
+
+def test_a_w9_that_landed_in_receipts_is_moved_to_w9_tracker(
+    page: Page, receipts_server: ReceiptsServer, tmp_path
+):
+    """Phase 5f: a W-9 uploaded to Receipts fails there as "not a receipt" (the e2e Receipts AI
+    says so for any document that mentions a W-9). The failure panel offers "Move to W-9 Tracker":
+    the confirmation names the reading cost, the file lands in W-9 Tracker (read, with its source
+    `Moved from Receipts`) and the receipt is in Receipts' Trash."""
+    url = receipts_server.url
+    name = f'moved-{uuid.uuid4().hex[:6]}.pdf'
+    pdf = tmp_path / name
+    pdf.write_bytes(PDF)
+    receipts_server.login(page)
+
+    page.goto(f'{url}/receipts/upload/')
+    page.set_input_files('#file-input', str(pdf))
+    expect(page.locator('#upload-list')).to_contain_text('Uploaded')
+    page.click('#upload-list a:has-text("View receipt")')
+    page.wait_for_url(re.compile(r'/receipts/[0-9a-f-]{36}/$'))
+    receipt_url = page.url
+
+    expect(page.locator('[data-move-hint]')).to_contain_text(
+        "This looks like it isn't a receipt. If it's a W-9, move it to W-9 Tracker."
+    )
+    page.click('#receipt-panel button:has-text("Move to W-9 Tracker")')
+    dialog = page.locator('[aria-labelledby="confirm-modal-title"]')
+    expect(dialog).to_contain_text('Move to W-9 Tracker?')
+    expect(dialog).to_contain_text('read automatically for 1 credit')
+    expect(dialog).to_contain_text('this receipt is moved to the Trash')
+    dialog.locator('button[type="submit"]').click()
+
+    # Landed on the new W-9, which is read like an uploaded one.
+    page.wait_for_url(re.compile(r'/w9/[0-9a-f-]{36}/$'))
+    expect(page.locator('body')).to_contain_text('Moved to W-9 Tracker.')
+    expect(page.locator('#w9-form')).to_be_visible(timeout=30000)
+    expect(page.locator('#id_legal_name')).to_have_value(NORTHWIND)
+    expect(page.locator('#w9-preview iframe')).to_be_visible()
+
+    # The receipt is in Receipts' Trash, with no Move button.
+    page.goto(receipt_url)
+    expect(page.locator('body')).to_contain_text('This receipt is in the Trash.')
+    expect(page.locator('button:has-text("Move to W-9 Tracker")')).to_have_count(0)
+    page.goto(f'{url}/receipts/trash/')
+    expect(page.locator('main')).to_contain_text(name, ignore_case=True)
+
+    # (The server is shared by the other tests, one of which counts the Trash: leave it empty.)
+    receipts_server.shell(
+        'from apps.receipts.models import Receipt\n'
+        f'Receipt.objects.filter(original_filename={name!r}).delete()\n'
+    )

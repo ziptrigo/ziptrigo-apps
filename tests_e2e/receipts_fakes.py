@@ -13,9 +13,22 @@ from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.views.decorators.csrf import csrf_exempt
 
 from apps.receipts.services import documents, storage
-from apps.receipts.tests.fakes import FakeReceiptsStorage
+from apps.receipts.services.ai import ExtractedReceipt, ExtractionRequest
+from apps.receipts.tests.fakes import FakeAIClient, FakeReceiptsStorage
 
 from .site_fakes import bucket_cors
+
+
+class E2EReceiptsAI(FakeAIClient):
+    """Receipts' AI of the e2e server: the canned Staples receipt for anything, except a document
+    whose text mentions a W-9, which the model calls "not a receipt" (so a W-9 uploaded to Receipts
+    fails as `not_a_receipt`, the file "Move to W-9 Tracker" is for)."""
+
+    def extract(self, request: ExtractionRequest) -> ExtractedReceipt:
+        if 'W-9' in request.text:
+            self.calls.append(request)
+            return ExtractedReceipt(is_receipt=False, receipt_count=0, confidence=0.9)
+        return super().extract(request)
 
 
 class E2EStorage(FakeReceiptsStorage):

@@ -11,12 +11,12 @@ class E2EConfig(AppConfig):
         from django.conf import settings
 
         from apps.receipts.services import ai
-        from apps.receipts.tests.fakes import FakeAIClient
 
+        from .receipts_fakes import E2EReceiptsAI
         from .todo_fakes import install_title_parser
         from .w9_fakes import install_w9_reader
 
-        ai._client = FakeAIClient()
+        ai._client = E2EReceiptsAI()
         # To-do reads dates out of a title with the AI: a fake that understands a few titles.
         install_title_parser()
         # W-9 Tracker reads an uploaded W-9 with the AI: a fake scripted by the file's text.
