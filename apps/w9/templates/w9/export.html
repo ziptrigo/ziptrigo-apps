@@ -1,0 +1,14 @@
+{% extends 'w9/layout.html' %}
+
+{% block title %}Export - W-9 Tracker - ZipTrigo{% endblock %}
+{% block page_width %}max-w-4xl{% endblock %}
+
+{% block w9_content %}
+<div x-data="confirmModal">
+    <a href="{% url 'w9:exports' %}"
+       class="text-sm text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-arrow-left mr-1" aria-hidden="true"></i>Exports</a>
+    <h1 class="mt-2 mb-6 text-3xl font-semibold tracking-tight text-gray-900 dark:text-gray-100">Export</h1>
+    {% include 'w9/partials/export_panel.html' %}
+    {% include 'core/partials/confirm_modal.html' %}
+</div>
+{% endblock %}

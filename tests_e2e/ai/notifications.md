@@ -14,7 +14,7 @@ notification**, each in its own case: welcome credits, a promo code granted at s
 transfer suspended (and the notice removed when it is re-enabled), Receipts storage paused (and
 removed on unfreeze), a To-do reminder delivered in-app, To-do storage paused (and removed), a
 To-do repeating task whose next occurrence could not be created, and To-do "emailed tasks were not
-created", the two blocker notices (a task no longer blocked, a blocker reopened) the three Notes renewal notices (a note locked, the renewal warning, and the locked notice going when credits arrive), the two file request notices (new files, debounced; and Done: NOTIF-31, NOTIF-32) and the Notes "edited through a shared link" notice (NOTIF-30). Also **Web Push** (issue #239): the service worker and manifest at the root, the account
+created", the two blocker notices (a task no longer blocked, a blocker reopened) the three Notes renewal notices (a note locked, the renewal warning, and the locked notice going when credits arrive), the two file request notices (new files, debounced; and Done: NOTIF-31, NOTIF-32) and the Notes "edited through a shared link" notice (NOTIF-30), and the W-9 Tracker export notices (a finished export is one notice; a failed one says the credits came back: NOTIF-40, NOTIF-41). Also **Web Push** (issue #239): the service worker and manifest at the root, the account
 page's **Notifications on this device** section, the answer endpoint and sign-out (NOTIF-19 to
 NOTIF-22). The read-only admin of notifications is in `admin.md` (ADM-32), push in ADM-54. The emails these events
 send are checked here only for arrival, subject and links; `emails.md` has them in full.
@@ -647,6 +647,31 @@ owner's session in another context; the bell empty of `Shared note` notices.
 | 2 | `/__e2e__/mail/?to=qa.user@example.com`. | No email about it. |
 | 3 | Another request answered for the same vendor later. | A second notice (the key is per request: `w9_request_fulfilled:<request id>`); a retried completion of the same upload makes no second one. |
 | 4 | **(shell step)** deactivate the owner and complete an upload through the vendor's link. | The link is the neutral "This link isn't available" page (the request does not work), so no upload and no notice. Reactivate. |
+
+### NOTIF-40 W-9 Tracker: a finished export is one notice, replaced, never a direct file link
+
+**Purpose:** a ready W-9 export notifies the owner once and links to its page (issue #360, phase 5c).
+**Preconditions:** `qa.user@example.com` with W-9s, signed in.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Make an export (W9-71 step 1). | The page opens **Ready**; the bell badge counts a new notification. |
+| 2 | Open the dropdown. | "Your W-9 export is ready", body "N W-9s in 1 zip file. Available until <date>." (the public wording, e.g. `Dec 16, 2026`). Click it: it opens `/w9/exports/<id>/` (not a file). |
+| 3 | `/notifications/`. | The notice is listed, read. |
+| 4 | Make a second export. | A second notice (one per export, each linking to its own page). |
+| 5 | Run W9-75 step 1 (a file is gone). | The notice counts only the files that went in ("N-1 W-9s in 1 zip file"). |
+| 6 | Escaping: nothing the owner typed (a vendor, a legal name) is in the notice. | The title and body are fixed text and numbers. |
+
+### NOTIF-41 W-9 Tracker: a failed export notifies that the credits were refunded
+
+**Purpose:** a failed build says so and says the credits came back (issue #360, phase 5c).
+**Preconditions:** W9-75 step 2 done (a failed export).
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | The bell. | "Your W-9 export could not be prepared", body "Something went wrong, so we couldn't make your zip files. The 9 credits you paid were refunded." It opens the failed export's page. |
+| 2 | Delete the failed export from its page, then reopen the notice. | The notice stays (a record); its link is now a 404 page. |
+| 3 | A free export (price 0) that fails. | The body has no refund sentence. |
 
 ## Out of scope
 

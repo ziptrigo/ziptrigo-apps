@@ -1195,14 +1195,14 @@ ADM-40, or ones made in the shell).
 
 | # | Action | Expected result |
 |---|---|---|
-| 1 | `/admin/`, find the **W-9 Tracker** group. | **W-9 Tracker settings** (Change only, never Add), **W-9s** (View), **1099 decisions** (View), **W-9 Tracker accounts** (View). |
+| 1 | `/admin/`, find the **W-9 Tracker** group. | **W-9 Tracker settings** (Change only, never Add), **W-9s** (View), **1099 decisions** (View), **W-9 Tracker accounts** (View), **W-9 exports** (View; ADM-77). |
 | 2 | `/admin/w9/w9form/`. | A list with the id, **User**, **Legal name**, **Vendor**, **Tax classification**, **Status**, **Failure reason**, **Taxpayer ID** (`EIN ••4417`: the last 4 digits only), **Signed on**, **Sent at**, **Size bytes**, **Created at**, **Deleted at**; no **Add**; filters Status (including Waiting for credits and Failed), Failure reason (Not a W-9, Several forms in one file, Unreadable file, File too large, Reading error), Tax classification, Deleted at (has a value / empty), Sent at, Created at; the search finds a legal name, a business name, the vendor's name and `qa.user@example.com`. |
 | 3 | Open a W-9. | Read-only: no Save or Delete. **No file key, preview key (`w9/users/.../previews/...`), SHA-256 or checksum anywhere on the page** (and no raw AI reply: only the validated fields, plus the confidence, the attempts and the last error text) (a `w9/users/...` string would be a **FAIL**), and no full taxpayer ID (none is stored). `/admin/w9/w9form/add/` is 403 and posting a change or delete is 403. |
 | 4 | `/admin/w9/w9decision/` and `/admin/w9/w9account/`. | Decisions: user, vendor, tax year, decision, decided at, filters by decision and year, search by vendor name or owner. Accounts: user, stored bytes, frozen (empty or a date), last billed, billed days; read-only. |
-| 5 | `/admin/w9/w9settings/`. | Straight to the form: Price per file (credits) 1, **Read W-9s with AI** ticked (its help text says reading also needs the AI configured, and what happens to W-9s waiting when it is off: see `w9.md` W9-24), Max pdf pages to ai 3, Max ai attempts 3, Max file size (bytes) 15728640, Allowed types `application/pdf,image/jpeg,image/png,image/webp,image/heic`, Trash days 30, Share days 14, each with a help text. Set Allowed types to `image/jpg` and **Save**: "Unsupported type(s): image/jpg. Use a comma-separated list of: application/pdf, image/heic, image/jpeg, image/png, image/webp."; clear it: the same list without the first sentence. Set Share days to `0`: "Ensure this value is greater than or equal to 1." Restore and save. |
+| 5 | `/admin/w9/w9settings/`. | Straight to the form: Price per file (credits) 1, **Read W-9s with AI** ticked (its help text says reading also needs the AI configured, and what happens to W-9s waiting when it is off: see `w9.md` W9-24), Max pdf pages to ai 3, Max ai attempts 3, Max file size (bytes) 15728640, Allowed types `application/pdf,image/jpeg,image/png,image/webp,image/heic`, Trash days 30, Share days 14, **Export per W-9** 3, **Export retention days** 30, **Export part size (bytes)** 104857600 (10 MB to 1 GB), each with a help text. Set Allowed types to `image/jpg` and **Save**: "Unsupported type(s): image/jpg. Use a comma-separated list of: application/pdf, image/heic, image/jpeg, image/png, image/webp."; clear it: the same list without the first sentence. Set Share days to `0`: "Ensure this value is greater than or equal to 1." Restore and save. |
 | 6 | Set **Trash days** to `1`, **Save**; trash a W-9 as `qa.user` (`w9.md` W9-11) and read its Trash page. | "Items are deleted forever 1 days after being trashed." Restore the setting (30). |
 | 7 | As a **staff** user without permissions (ADM-51's user), open `/admin/w9/w9settings/`. | 403 / not shown (singletons are superuser-only). |
-| 8 | `/admin/core/scheduledjob/` after the scheduler ran (ADM-49). | `w9.meter_storage`, `w9.purge_trash`, `w9.purge_shares` and `w9.purge_share_ips` (daily), `w9.cleanup_uploads` (hourly) and `w9.retry_due` (every 5 minutes) are listed, each with its plain-words description on its page. |
+| 8 | `/admin/core/scheduledjob/` after the scheduler ran (ADM-49). | `w9.meter_storage`, `w9.purge_trash`, `w9.purge_shares` and `w9.purge_share_ips` (daily), `w9.cleanup_uploads` (hourly), `w9.purge_exports` (daily) and `w9.retry_due` and `w9.retry_exports` (every 5 minutes) are listed, each with its plain-words description on its page. |
 | 9 | Delete a throwaway user who has W-9s and a decision from `/admin/accounts/user/`. | The confirmation lists their W-9 Tracker account, W-9s, decisions and vendors; the delete succeeds, and the user's files under `w9/users/<id>/` leave the bucket shortly after (a background task). |
 
 ### ADM-72 W-9 shares and accounting contacts
@@ -1306,3 +1306,16 @@ ADM-40, or ones made in the shell).
 | 8 | Run the revoke action again on the same reports. | "Revoked 0 request(s). 1 had already been revoked." |
 | 9 | Session B (`qa.staff`, view only): the list. | Opens; the actions menu shows **Dismiss** and **Revoke** only if the staff user holds **Can revoke W-9 requests from the admin** (it does not): posting either action by hand changes nothing. |
 | 10 | Give `qa.staff` that permission; reload. | Both actions appear and work (steps 6 and 7), logging `qa.staff`. |
+
+### ADM-77 W-9 exports
+
+**Purpose:** the W-9 export admin is read-only, shows what was charged and refunded, and never shows where a file is (issue #360, phase 5c).
+**Preconditions:** Session A (`qa.admin`); W9-71 and W9-75 done (a ready export, one with a skipped file, a failed one).
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | `/admin/w9/w9export/`. | A list with the id, **User**, **Status**, **File count**, **Part count**, **Skipped count**, **Charged credits**, **Refunded credits**, **Created at**, **Expires at**; no **Add**; filters Status and Created at; the search finds the owner's email and an id; a date hierarchy. |
+| 2 | Open one. | Read-only: no Save or Delete; the `filters` summary (`Date added: ...`), counts, the lease and the last error; a **parts** table with the number, size, W-9 count and built time. **No object key (`w9/users/.../exports/...`) anywhere** (a hit is a **FAIL**). `/admin/w9/w9export/add/` is 403 and posting a delete is 403. |
+| 3 | The failed export. | Status Failed, refunded = charged, **Last error** says why (no parts: they are deleted when an export ends). |
+| 4 | Delete a throwaway user who has an export from `/admin/accounts/user/`. | The delete is not blocked; their exports go with them and the zips under `w9/users/<id>/exports/` leave the bucket shortly after. |
+

@@ -8,6 +8,7 @@ from apps.vendors.models import (
 from .account import W9Account
 from .contact import W9Contact
 from .decision import MAX_DECISION_NOTE_LENGTH, Decision, W9Decision
+from .export import ExportStatus, W9Export, W9ExportItem, W9ExportPart
 from .form import (
     CLASSIFICATION_SHORT,
     IN_PROGRESS_STATUSES,
@@ -46,6 +47,7 @@ __all__ = [
     'MAX_VENDOR_NAME_LENGTH',
     'NOT_REPROCESSABLE',
     'Decision',
+    'ExportStatus',
     'FailureReason',
     'FormSource',
     'LlcTaxClass',
@@ -57,6 +59,9 @@ __all__ = [
     'W9Account',
     'W9Contact',
     'W9Decision',
+    'W9Export',
+    'W9ExportItem',
+    'W9ExportPart',
     'W9Form',
     'W9InboundEmail',
     'W9InboundEmailStatus',

@@ -11,6 +11,11 @@ under `w9/` (the IAM user behind `W9_AWS_*` is scoped to that prefix, the `infra
 - `w9/users/<user_id>/previews/<form_id>.jpg`: the JPEG made from a HEIC original (a browser can't
   show HEIC), written when the W-9 is read.
 
+- `w9/users/<user_id>/exports/<export_id>/part-NN.zip`: the zip files of an export (issue #360,
+  phase 5c), kept for the export's retention days. Under the user's prefix, so deleting the account
+  deletes them, and inside the IAM scope; not part of `stored_bytes` (the export's price covers
+  them).
+
 - `w9/inbound/<message id>`: the raw messages SES drops for the email intake (issue #360, phase 5a),
   read by the poller (`services.inbound`); a message that fails to ingest is parked under
   `w9/failed/` so a pile of failures cannot crowd new mail out of the listing. SES writes under
@@ -50,6 +55,8 @@ __all__ = [
     'USERS_PREFIX',
     'ObjectInfo',
     'S3Storage',
+    'export_key',
+    'export_prefix',
     'failed_key_for',
     'file_key',
     'preview_key',
@@ -87,6 +94,15 @@ def file_key(user_id: object, form_id: object) -> str:
 
 def preview_key(user_id: object, form_id: object) -> str:
     return f'{user_prefix(user_id)}previews/{form_id}.jpg'
+
+
+def export_prefix(user_id: object, export_id: object) -> str:
+    """Every object of one export (with the trailing slash that keeps ids apart)."""
+    return f'{user_prefix(user_id)}exports/{export_id}/'
+
+
+def export_key(user_id: object, export_id: object, number: int) -> str:
+    return f'{export_prefix(user_id, export_id)}part-{number:02d}.zip'
 
 
 _storage: S3Storage | None = None

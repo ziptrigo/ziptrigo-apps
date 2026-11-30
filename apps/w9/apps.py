@@ -12,6 +12,7 @@ class W9Config(AppConfig):
         from apps.core.products import ProductApp, register
 
         from . import checks  # noqa: F401
+        from .services.account_actions import account_actions
         from .services.costs import cost_section
         from .services.vendors import VENDOR_USE
 
@@ -23,6 +24,7 @@ class W9Config(AppConfig):
                 url_name='w9:dashboard',
                 icon='fas fa-file-signature',
                 costs=cost_section,
+                actions=account_actions,
             )
         )
 
@@ -152,6 +154,32 @@ class W9Config(AppConfig):
                 ),
                 interval=timedelta(hours=1),
                 lease=timedelta(minutes=30),
+            )
+        )
+
+        register_job(
+            JobSpec(
+                name='w9.purge_exports',
+                func=jobs.purge_exports,
+                description=(
+                    'Deletes the zip files of W-9 exports once their retention days have '
+                    'passed, and finishes deleting ended exports whose files are still there.'
+                ),
+                interval=timedelta(hours=24),
+                lease=timedelta(hours=1),
+            )
+        )
+        register_job(
+            JobSpec(
+                name='w9.retry_exports',
+                func=jobs.retry_exports,
+                description=(
+                    'Resumes W-9 exports whose build stalled: queues the next zip file of one '
+                    'nobody is working on, and fails and refunds one that was interrupted too '
+                    'many times.'
+                ),
+                interval=timedelta(minutes=5),
+                lease=timedelta(minutes=10),
             )
         )
 

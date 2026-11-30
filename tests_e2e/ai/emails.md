@@ -67,6 +67,7 @@ Subjects are quoted from the code; `<...>` is filled in at send time.
 | 33 | `W-9 forms were shared with you` | **Send to accounting** or **Resend** on a W-9 share (issue #360 phase 4) | Each address, from a confirmed owner | MAIL-33 |
 | 34 | `Your code to open the W-9 forms` | A recipient asks for a code on the public page of a share | Only an address the share was sent to | MAIL-34 |
 | 35 | `A W-9 form was requested from you` | **Request a W-9** with an address, or **Resend** on a request (issue #360 phase 5b) | The request's address, from a confirmed owner | MAIL-35 |
+| 36 | `Your W-9 export is ready` | A W-9 Tracker "Download files" export finishes (issue #360 phase 5c) | The owner, if confirmed | MAIL-36 |
 
 Out of scope (see the end of the file): the Google / Microsoft wording of email 2, delivery
 failures, and rate-limited sends.
@@ -680,10 +681,26 @@ two paid notes; the admin spends the balance down to exactly 7; shell access.
 | 7 | Revoke the request and resend, or let a queued email run after a revoke, an expiry, the vendor's reply (a received W-9) or a pause of the owner's storage. | No email. |
 | 8 | MAIL-23's sweep. | The email follows the rules (fixed subject, absolute `BASE_URL`, no unescaped user text). |
 
+### MAIL-36 W-9 Tracker: "Your W-9 export is ready"
+
+**Purpose:** when a W-9 export (W9-71) finishes the owner gets one email with a link to the export's page, never to a file (issue #360, phase 5c).
+**Preconditions:** `qa.user@example.com` (confirmed) with W-9s; the export price at its default.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | As `qa.user`, **Download files** in the W-9 Tracker block on `/account/`, confirm (W9-71 step 1). | The export's page opens, **Ready**. |
+| 2 | `/__e2e__/mail/?to=qa.user@example.com` (reload until it arrives). | Exactly one new email, subject exactly `Your W-9 export is ready` (nothing from the W-9s in it). |
+| 3 | Text body. | `Your W-9 export is ready: N files in 1 zip file, with two CSV files (your W-9s and your 1099 decisions) in the first one.`, a blank line, `The zip files are available to download until <date, time> UTC. Then they are deleted.`, then `Download them from your exports page (you need to be signed in):` and `<BASE>/w9/exports/<id>/`, then `--` and `The ZipTrigo Team`. No S3 address, no file name, no vendor name and no taxpayer ID anywhere. |
+| 4 | HTML source. | The same sentences, a link "Open your exports page" to `<BASE>/w9/exports/<id>/`; no raw `<script>`. |
+| 5 | Click the link signed out, then sign in. | The sign-in page, then the export's page. |
+| 6 | Make an export after a file's object was deleted (W9-75 step 1). | The email adds `1 file was no longer there and left out; the 3 credits for it were refunded.` |
+| 7 | Un-confirm `qa.user` (shell, as MAIL-28 step 8), make an export. | The export is ready and the bell has its notice (NOTIF-40) but **no email**. Re-confirm afterwards. |
+| 8 | A failed export (W9-75 step 2). | **No email** is sent (the notice and the refund only). |
+
 ### MAIL-23 Every email of the run follows the rules
 
 **Purpose:** a final sweep over everything this file made the site send.
-**Preconditions:** MAIL-01 to MAIL-35 have run.
+**Preconditions:** MAIL-01 to MAIL-36 have run.
 
 | # | Action | Expected result |
 |---|---|---|
