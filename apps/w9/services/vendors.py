@@ -2,13 +2,21 @@
 `VENDOR_USE`, the `apps.vendors.registry.VendorUse` registered from `W9Config.ready()`.
 
 **What references a vendor** (and so blocks deleting it): a `W9Form` of any state (live, in the
-Trash, an unfinished upload) and a `W9Decision`. `count` / `exists` are those guards; `annotate`
+Trash, an unfinished upload), a `W9Decision` and an **open** `W9Request` (not revoked, fulfilled or
+expired: the link still works and its page names the vendor). An ended request is **not** a use:
+`W9Request.vendor` is `SET_NULL`, so deleting the vendor leaves it with its `vendor_name` (a
+fulfilled one points at its W-9, which keeps its own, `RESTRICT`, link to the vendor). The address
+remembered for a vendor (`W9VendorEmail`) is a convenience, **not a use**: it is not counted and
+goes with the vendor. `count` / `exists` are those guards; `annotate`
 (`w9_count`) is the number the user sees: finished uploads that are not in the Trash.
 
 **Wording**: what a vendor has is "W-9 records" (a W-9 or a 1099 decision, either one blocks a
 delete), so the refusals read "still has W-9 records" even for a vendor with only a decision.
 
-**Merge** (`reassign_w9`): the W-9s of the merged vendors move to the one kept. A decision for the
+**Merge** (`reassign_w9`): the requests and then the W-9s of the merged vendors move to the one kept
+(that order is the lock order of `vendor_requests`: request, then W-9 rows; two vendors that each
+have an open request leave the kept one with both, which is allowed), and so does a remembered
+address when the kept vendor has none. A decision for the
 same tax year on both: the kept vendor's stays unless it says nothing ("not decided", a note
 aside) and the other one does, in which case the decided one is taken; the rest are dropped. The
 note of the row that is dropped is joined to the winner's (`join_notes`), never lost.
@@ -21,7 +29,7 @@ from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
-from django.db.models import Count, F, IntegerField, OuterRef, QuerySet, Subquery
+from django.db.models import Count, F, IntegerField, OuterRef, Q, QuerySet, Subquery
 from django.db.models.functions import Coalesce
 from django.urls import reverse
 from django.utils import timezone
@@ -30,18 +38,33 @@ from apps.accounts.models import User
 from apps.vendors import registry
 from apps.vendors.registry import VendorColumn, VendorSection, VendorTab
 
-from ..models import MAX_DECISION_NOTE_LENGTH, Decision, Vendor, W9Decision, W9Form, W9Status
+from ..models import (
+    MAX_DECISION_NOTE_LENGTH,
+    Decision,
+    Vendor,
+    W9Decision,
+    W9Form,
+    W9Request,
+    W9Status,
+    W9VendorEmail,
+)
 from .decisions import current_tax_year, decision_years, decisions_for
 from .listing import live_forms, without_live_form
+from .vendor_requests import open_filter, open_request_for_vendor
 
 
 def count_by_vendor(user_id: UUID, vendor_ids: Sequence[int]) -> dict[int, int]:
-    """How many rows reference each vendor (`VendorUse.count`, a guard): W-9s of any state and
-    1099 decisions, since every one of them blocks deleting the vendor."""
+    """How many rows reference each vendor (`VendorUse.count`, a guard): W-9s of any state, 1099
+    decisions and **open** W-9 requests, since each of them blocks deleting the vendor."""
     found: dict[int, int] = {}
-    for model in (W9Form, W9Decision):
+    now = timezone.now()
+    for model, narrow in (
+        (W9Form, Q()),
+        (W9Decision, Q()),
+        (W9Request, open_filter(now)),
+    ):
         rows = (
-            model.objects.filter(user_id=user_id, vendor_id__in=vendor_ids)
+            model.objects.filter(narrow, user_id=user_id, vendor_id__in=vendor_ids)
             .order_by()
             .values('vendor_id')
             .annotate(total=Count('pk'))
@@ -52,10 +75,14 @@ def count_by_vendor(user_id: UUID, vendor_ids: Sequence[int]) -> dict[int, int]:
 
 
 def exists_for_vendor(user_id: UUID, vendor_id: int) -> bool:
-    """Whether any W-9 (any state) or decision references the vendor (`VendorUse.exists`)."""
+    """Whether any W-9 (any state), decision or open request references the vendor
+    (`VendorUse.exists`)."""
     return (
         W9Form.objects.filter(user_id=user_id, vendor_id=vendor_id).exists()
         or W9Decision.objects.filter(user_id=user_id, vendor_id=vendor_id).exists()
+        or W9Request.objects.filter(
+            open_filter(timezone.now()), user_id=user_id, vendor_id=vendor_id
+        ).exists()
     )
 
 
@@ -86,11 +113,37 @@ def join_notes(winner: str, other: str) -> str:
     return f'{winner}\n\n{other}'[:MAX_DECISION_NOTE_LENGTH]
 
 
+def _merge_emails(keep: Vendor, other_ids: list[int]) -> None:
+    """The remembered W-9 address: the kept vendor's stays; with none, the most recently updated
+    of the merged vendors' moves to it. The others go (they would cascade with their vendor)."""
+    rows = list(W9VendorEmail.objects.filter(vendor_id__in=[keep.pk, *other_ids]))
+    if not rows:
+        return
+    kept = next((row for row in rows if row.vendor_id == keep.pk), None)
+    others = sorted(
+        (row for row in rows if row.vendor_id != keep.pk),
+        key=lambda row: row.updated_at,
+        reverse=True,
+    )
+    if kept is None and others:
+        winner = others.pop(0)
+        W9VendorEmail.objects.filter(pk=winner.pk).update(vendor=keep)
+    for row in others:
+        row.delete()
+
+
 def reassign_w9(keep: Vendor, others: Sequence[Vendor]) -> list[Any]:
     """Merge (`VendorUse.reassign`): the W-9s of `others` move to `keep`, and so do their decisions
     where `keep` has none for that year (see the module docstring for a clash)."""
     other_ids = [other.pk for other in others]
     now = timezone.now()
+    # Requests first, then the W-9 rows: the order a vendor's upload takes (`vendor_requests`: the
+    # request row is locked, then the request's W-9 is written). The other way round, a merge
+    # would hold a request's in-flight W-9 and wait for the request while the upload holds the
+    # request and waits for the W-9: a deadlock on Postgres.
+    # Requests follow the vendor (their `vendor_name` keeps the wording they were made with).
+    W9Request.objects.filter(vendor_id__in=other_ids).update(vendor=keep)
+    _merge_emails(keep, other_ids)
     W9Form.objects.filter(vendor_id__in=other_ids).update(vendor=keep, updated_at=now)
 
     kept = {row.tax_year: row for row in W9Decision.objects.filter(vendor=keep)}
@@ -191,6 +244,7 @@ def vendor_section(user: User, vendor: Vendor) -> VendorSection:
             }
         )
     upload_url = f'{reverse("w9:upload")}?vendor={vendor.pk}'
+    open_request = open_request_for_vendor(user, vendor)
     return VendorSection(
         template='w9/partials/vendor_section.html',
         context={
@@ -201,6 +255,9 @@ def vendor_section(user: User, vendor: Vendor) -> VendorSection:
             'choices': Decision.choices,
             'this_year': year,
             'upload_url': upload_url,
+            # Asking the vendor for a W-9 (the dialog is fetched into the page's `#vendor-modal`).
+            'open_request': open_request,
+            'request_new_url': f'{reverse("w9:request-new")}?vendor={vendor.pk}',
         },
         link_url=upload_url,
         link_label='Upload a new one' if current is not None else 'Upload a W-9',

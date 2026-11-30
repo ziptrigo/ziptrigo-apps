@@ -1,0 +1,54 @@
+{% extends 'w9/layout.html' %}
+{% load datetime_format local_time static w9_ui %}
+
+{% block title %}Requested W-9s - W-9 Tracker - ZipTrigo{% endblock %}
+{% block page_width %}max-w-4xl{% endblock %}
+
+{% block w9_content %}
+<a href="{% url 'w9:dashboard' %}"
+   class="text-sm text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-arrow-left mr-1" aria-hidden="true"></i>W-9 Tracker</a>
+<div class="mt-2 mb-2 flex flex-wrap items-start justify-between gap-3">
+    <h1 class="text-3xl font-semibold tracking-tight text-gray-900 dark:text-gray-100">Requested W-9s</h1>
+    <button type="button" hx-get="{{ new_url }}" hx-target="#w9-request-modal" hx-swap="innerHTML" hx-disabled-elt="this" hx-sync="this:replace"
+            class="btn inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg text-gray-900 bg-brand-primary hover:bg-sage-400">
+        <i class="fas fa-envelope-open-text mr-2" aria-hidden="true"></i>Request a W-9</button>
+</div>
+<p class="mb-6 text-sm text-gray-600 dark:text-gray-400">A request is a link a vendor opens to send you their W-9, with no account. It lands in your W-9 Tracker and is read for you. Open one to copy the link, resend it or turn it off.</p>
+
+<div class="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-sm">
+    <ul class="divide-y divide-gray-200 dark:divide-gray-700" id="w9-requests">
+        {% for req in requests %}
+        <li class="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3" data-request="{{ req.pk }}">
+            <div class="min-w-0 flex-1">
+                <a href="{% url 'w9:request' req.pk %}" class="block truncate text-sm font-medium text-sage-600 dark:text-sage-300 hover:underline">{{ req.vendor_name }}</a>
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                    Asked {% local_time req.created_at 'short' %} &middot; {% if req.email %}emailed to {{ req.email }}{% else %}link not emailed{% endif %} &middot;
+                    {% if req.state == 'fulfilled' %}received {% local_time req.fulfilled_at 'short' %}{% elif req.state == 'revoked' %}revoked {% local_time req.revoked_at 'short' %}{% elif req.state == 'expired' %}expired {{ req.expires_at|fdate }}{% else %}expires {{ req.expires_at|fdate }}{% endif %}
+                    {% if req.form and req.state == 'fulfilled' %}&middot; <a href="{% url 'w9:detail' req.form_id %}" class="text-sage-600 dark:text-sage-300 hover:underline">open the W-9</a>{% endif %}
+                </p>
+            </div>
+            {% w9_request_pill req %}
+        </li>
+        {% empty %}
+        <li>{% include 'core/partials/empty_state.html' with icon='fas fa-envelope-open-text' title='No requests yet' text='Ask a vendor for their W-9 from here, from the Missing W-9 list or from the vendor\'s page.' %}</li>
+        {% endfor %}
+    </ul>
+</div>
+
+{% if page_obj.paginator.num_pages > 1 %}
+<div class="mt-6 flex items-center justify-between text-sm">
+    <div class="text-gray-600 dark:text-gray-300">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</div>
+    <div class="flex gap-4">
+        {% if page_obj.has_previous %}<a href="?page={{ page_obj.previous_page_number }}" class="text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-chevron-left mr-1 text-xs" aria-hidden="true"></i>Previous</a>{% endif %}
+        {% if page_obj.has_next %}<a href="?page={{ page_obj.next_page_number }}" class="text-sage-600 dark:text-sage-300 hover:underline">Next<i class="fas fa-chevron-right ml-1 text-xs" aria-hidden="true"></i></a>{% endif %}
+    </div>
+</div>
+{% endif %}
+
+{# Where the "Request a W-9" dialog is loaded. #}
+<div id="w9-request-modal"></div>
+{% endblock %}
+
+{% block w9_js %}
+<script src="{% static 'vendors/js/vendor_combobox.js' %}"></script>
+{% endblock %}

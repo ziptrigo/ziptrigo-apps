@@ -10,12 +10,13 @@ from datetime import date
 from decimal import Decimal
 
 from django.db.models import Count, Exists, OuterRef, Q, QuerySet
+from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.vendors import registry
 from apps.vendors.registry import Activity
 
-from ..models import Vendor, W9Form, W9Status
+from ..models import Vendor, W9Form, W9Request, W9Status
 
 TAB_TO_SEND = 'to_send'
 TAB_SENT = 'sent'
@@ -86,6 +87,8 @@ class MissingRow:
     activity: Activity
     totals: list[tuple[str, Decimal]] = field(default_factory=list)
     """`activity.totals`, currencies in order, `''` (no currency) last."""
+    open_request: W9Request | None = None
+    """The vendor's open request for a W-9, if any (the row links to it instead of offering one)."""
 
 
 def year_choices(current: int) -> list[int]:
@@ -109,10 +112,27 @@ def missing_vendors(user: User, year: int, *, vetted_only: bool = True) -> list[
     if not active:
         return []
     rows = []
-    for vendor in _missing_queryset(user, active, vetted_only=vetted_only).order_by('name', 'pk'):
+    vendors = list(_missing_queryset(user, active, vetted_only=vetted_only).order_by('name', 'pk'))
+    # One query for the user's open requests (at most `MAX_OPEN_REQUESTS`): a vendor that has one
+    # shows it instead of a button to make another.
+    open_by_vendor: dict[int, W9Request] = {}
+    now = timezone.now()
+    for found in W9Request.objects.filter(
+        user=user, revoked_at__isnull=True, fulfilled_at__isnull=True, expires_at__gt=now
+    ).order_by('created_at'):
+        if found.vendor_id is not None:
+            open_by_vendor[found.vendor_id] = found
+    for vendor in vendors:
         item = active[vendor.pk]
         totals = sorted(item.totals.items(), key=lambda pair: (pair[0] == '', pair[0]))
-        rows.append(MissingRow(vendor=vendor, activity=item, totals=totals))
+        rows.append(
+            MissingRow(
+                vendor=vendor,
+                activity=item,
+                totals=totals,
+                open_request=open_by_vendor.get(vendor.pk),
+            )
+        )
     rows.sort(key=lambda row: (row.vendor.name.casefold(), row.vendor.pk))
     return rows
 

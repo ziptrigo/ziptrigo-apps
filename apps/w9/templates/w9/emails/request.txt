@@ -1,0 +1,11 @@
+{% autoescape off %}{{ owner_name }} asked you for a W-9 form.
+The request is for {{ vendor_name }}.
+{% if message %}
+{{ message }}
+{% endif %}
+Send your W-9 here: {{ link }}
+
+You do not need an account: open the link and choose the file (a PDF or a photo).
+If you do not have a W-9 yet, the IRS has a blank one: {{ irs_url }}
+The link works until {{ expires_at }}. Only the person who asked can see what you send.
+{% endautoescape %}

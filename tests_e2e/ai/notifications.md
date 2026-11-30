@@ -636,6 +636,18 @@ owner's session in another context; the bell empty of `Shared note` notices.
 | 5 | **(shell step)** deactivate the owner (`is_active=False`) and download with a verified session. | The page is the neutral "This link isn't available" (the share doesn't work), so no download and no notice. Reactivate. |
 | 6 | `/__e2e__/mail/?to=qa.user@example.com`. | No email about downloads. |
 
+### NOTIF-39 W-9 Tracker: a vendor's W-9 through a request is one notice, no email
+
+**Purpose:** when a vendor sends a W-9 through a request the owner gets one in-app notice and no email (issue #360, phase 5b).
+**Preconditions:** `w9.md` W9-61 done (a request answered by an upload); `qa.user` signed in.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | After the vendor's upload completes, look at the bell. | 1 new notice `Zephyr Traders sent a W-9` (the vendor's name as the owner typed it, cut to 140 characters), source `w9`, body "It is being read now: open it to check the details." (or "Open it to fill in the details." with reading off); a click opens that W-9's page. |
+| 2 | `/__e2e__/mail/?to=qa.user@example.com`. | No email about it. |
+| 3 | Another request answered for the same vendor later. | A second notice (the key is per request: `w9_request_fulfilled:<request id>`); a retried completion of the same upload makes no second one. |
+| 4 | **(shell step)** deactivate the owner and complete an upload through the vendor's link. | The link is the neutral "This link isn't available" page (the request does not work), so no upload and no notice. Reactivate. |
+
 ## Out of scope
 
 - Real inbound email to `todo+` addresses through SES (NOTIF-18 runs the same ingest on a local

@@ -1,0 +1,107 @@
+{% extends 'w9/layout.html' %}
+{% load datetime_format local_time w9_ui %}
+
+{% block title %}W-9 requested from {{ req.vendor_name }} - W-9 Tracker - ZipTrigo{% endblock %}
+{% block page_width %}max-w-4xl{% endblock %}
+
+{% block w9_content %}
+{% comment %} One request for a W-9 (issue #360, phase 5b). Needs `req`, `link`, `qr_uri` (open requests only), `can_resend`, `resend_blocked` (why Resend is unavailable, or ''),
+   `needs_confirmation` (that reason is an unconfirmed email: offer the confirmation link), `message_max` and `w9` (the W-9 it became, when fulfilled and still there). {% endcomment %}
+<div x-data="confirmModal">
+<a href="{% url 'w9:requests' %}"
+   class="text-sm text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-arrow-left mr-1" aria-hidden="true"></i>Requested W-9s</a>
+<div class="mt-2 mb-4 flex flex-wrap items-center justify-between gap-3">
+    <h1 class="text-3xl font-semibold tracking-tight text-gray-900 dark:text-gray-100">W-9 requested from {{ req.vendor_name }}</h1>
+    {% w9_request_pill req %}
+</div>
+
+{% if req.state == 'fulfilled' %}
+<p class="mb-4 rounded-xl border border-green-600/40 dark:border-green-400/40 bg-green-50 dark:bg-gray-800 px-4 py-3 text-sm text-gray-800 dark:text-gray-200" data-request-fulfilled>
+    <i class="fas fa-check mr-1 text-green-600 dark:text-green-400" aria-hidden="true"></i>The vendor sent their W-9 {% local_time req.fulfilled_at 'short' %}.
+    {% if w9 %}<a href="{% url 'w9:detail' w9.pk %}" class="font-medium text-sage-600 dark:text-sage-300 hover:underline">Open the W-9</a>{% else %}It has since been deleted.{% endif %}</p>
+{% endif %}
+
+<section aria-labelledby="w9-request-link-title" class="mb-6 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4 shadow-sm">
+    <h2 id="w9-request-link-title" class="mb-2 font-semibold text-gray-900 dark:text-gray-100">The link</h2>
+    <div x-data="copyText" class="mb-2 flex flex-wrap items-center gap-2">
+        <code x-ref="text" data-request-link class="min-w-0 break-all rounded-lg bg-gray-50 dark:bg-gray-900 px-2 py-1 font-mono text-xs text-gray-700 dark:text-gray-300">{{ link }}</code>
+        {% if req.state == 'open' %}
+        <button type="button" @click="copy()"
+                class="btn inline-flex items-center px-3 py-1 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors">
+            <i data-copy-icon class="fas mr-2" :class="copied ? 'fa-check' : 'fa-copy'" aria-hidden="true"></i>
+            <span x-text="copied ? 'Copied' : 'Copy link'">Copy link</span></button>
+        {% endif %}
+        {% if qr_uri %}{% include 'w9/partials/request_qr.html' with qr_id=req.pk qr_uri=qr_uri qr_url=link %}{% endif %}
+    </div>
+    <p class="text-xs text-gray-500 dark:text-gray-400">
+        {% if req.state == 'revoked' %}Revoked {% local_time req.revoked_at 'short' %}. It no longer opens anything.
+        {% elif req.state == 'expired' %}Expired {% local_time req.expires_at 'short' %}.
+        {% elif req.state == 'fulfilled' %}The link now says thank you; it works until {% local_time req.expires_at 'short' %}.
+        {% else %}Works until {% local_time req.expires_at 'short' %}. Anyone with the link can send one W-9 through it, so share it only with {{ req.vendor_name }}.{% endif %}
+    </p>
+    {% if req.state == 'open' %}
+    <div class="mt-3">
+        <button type="button" @click="show($el)"
+                data-url="{% url 'w9:request-revoke' req.pk %}" data-title="Revoke this link?"
+                data-body="The vendor can no longer send a W-9 through it. This can't be undone: you can make a new request."
+                data-label="Revoke"
+                class="btn inline-flex items-center px-3 py-2 text-sm font-medium rounded-lg text-red-600 dark:text-red-400 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors">
+            <i class="fas fa-ban mr-2" aria-hidden="true"></i>Revoke</button>
+    </div>
+    {% endif %}
+</section>
+
+<section aria-labelledby="w9-request-details-title" class="mb-6 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4 shadow-sm">
+    <h2 id="w9-request-details-title" class="mb-2 font-semibold text-gray-900 dark:text-gray-100">The request</h2>
+    <dl class="mb-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+        <dt class="text-gray-500 dark:text-gray-400">Vendor</dt>
+        <dd>{% if req.vendor %}<a href="{% url 'vendors:detail' req.vendor.pk %}?from=w9" class="text-sage-600 dark:text-sage-300 hover:underline">{{ req.vendor.name }}</a>{% else %}{{ req.vendor_name }}{% endif %}</dd>
+        <dt class="text-gray-500 dark:text-gray-400">Asked</dt>
+        <dd>{% local_time req.created_at 'short' %}</dd>
+        <dt class="text-gray-500 dark:text-gray-400">Emailed to</dt>
+        <dd data-request-email>{% if req.email %}{{ req.email }}{% if req.last_sent_at %} <span class="text-gray-500 dark:text-gray-400">(last emailed {% local_time req.last_sent_at 'short' %})</span>{% endif %}{% else %}Nobody: you copy the link yourself.{% endif %}</dd>
+    </dl>
+    {% if req.message and req.state != 'open' %}<p class="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-line break-words" data-request-message>{{ req.message }}</p>{% endif %}
+
+    {% if req.state == 'open' %}
+    <form method="post" action="{% url 'w9:request-edit' req.pk %}" hx-post="{% url 'w9:request-edit' req.pk %}"
+          hx-target="#w9-request-edit-msg" hx-swap="innerHTML" hx-disabled-elt="find button[type='submit']" class="space-y-3">
+        {% csrf_token %}
+        <div id="w9-request-edit-msg" class="text-sm" aria-live="polite"></div>
+        <div>
+            <label for="w9-request-email" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Email address</label>
+            <input id="w9-request-email" name="email" type="email" maxlength="254" value="{{ req.email }}" autocomplete="off"
+                   class="mt-1 w-full max-w-md rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm">
+        </div>
+        <div>
+            <label for="w9-request-message" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Message</label>
+            <textarea id="w9-request-message" name="message" rows="3" maxlength="{{ message_max }}" autocomplete="off"
+                      class="mt-1 w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm">{{ req.message }}</textarea>
+        </div>
+        <button type="submit"
+                class="btn inline-flex items-center px-3 py-2 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 disabled:opacity-50">
+            <i class="fas fa-floppy-disk mr-2" aria-hidden="true"></i>Save</button>
+        <p class="text-xs text-gray-500 dark:text-gray-400">Saving emails nobody: use Resend to send the vendor the new details. Changing the address does not restart the wait between emails.</p>
+    </form>
+
+    {% if req.email %}
+    <div class="mt-4 border-t border-gray-200 dark:border-gray-700 pt-4">
+        {% if can_resend %}
+        <form method="post" action="{% url 'w9:request-resend' req.pk %}">
+            {% csrf_token %}
+            <button type="submit" data-request-resend
+                    class="btn inline-flex items-center px-3 py-2 text-sm font-medium rounded-lg text-gray-900 bg-brand-primary hover:bg-sage-400">
+                <i class="fas fa-paper-plane mr-2" aria-hidden="true"></i>Resend to {{ req.email }}</button>
+        </form>
+        {% else %}
+        <p class="text-sm text-gray-600 dark:text-gray-400" data-request-resend-blocked>{{ resend_blocked }}
+            {% if needs_confirmation %}<a href="{% url 'accounts:resend-confirmation' %}" class="underline">Resend the confirmation email</a>.{% endif %}</p>
+        {% endif %}
+    </div>
+    {% endif %}
+    {% endif %}
+</section>
+
+{% include 'core/partials/confirm_modal.html' %}
+</div>
+{% endblock %}

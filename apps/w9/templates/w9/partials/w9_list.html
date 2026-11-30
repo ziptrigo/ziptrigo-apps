@@ -56,8 +56,17 @@
                 </td>
                 <td class="px-4 py-3">{{ row.activity.last_date|fdate|default:'—' }}</td>
                 <td class="px-4 py-3 text-right">
-                    <a href="{{ upload_url }}?vendor={{ row.vendor.pk }}"
-                       class="btn inline-flex items-center whitespace-nowrap rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1 text-sm hover:bg-gray-50 dark:hover:bg-gray-700"><i class="fas fa-arrow-up-from-bracket mr-2" aria-hidden="true"></i>Upload W-9</a>
+                    <div class="flex flex-wrap items-center justify-end gap-2">
+                        {% if row.open_request %}
+                        <a href="{% url 'w9:request' row.open_request.pk %}" data-open-request="{{ row.open_request.pk }}"
+                           class="btn inline-flex items-center whitespace-nowrap rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1 text-sm hover:bg-gray-50 dark:hover:bg-gray-700"><i class="fas fa-hourglass-half mr-2" aria-hidden="true"></i>Requested {{ row.open_request.created_at|fdate }}</a>
+                        {% else %}
+                        <button type="button" hx-get="{{ request_new_url }}?vendor={{ row.vendor.pk }}" hx-target="#w9-request-modal" hx-swap="innerHTML" hx-disabled-elt="this" hx-sync="this:replace" data-request-vendor="{{ row.vendor.pk }}"
+                                class="btn inline-flex items-center whitespace-nowrap rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1 text-sm hover:bg-gray-50 dark:hover:bg-gray-700"><i class="fas fa-envelope-open-text mr-2" aria-hidden="true"></i>Request W-9<span class="sr-only"> from {{ row.vendor.name }}</span></button>
+                        {% endif %}
+                        <a href="{{ upload_url }}?vendor={{ row.vendor.pk }}"
+                           class="btn inline-flex items-center whitespace-nowrap rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1 text-sm hover:bg-gray-50 dark:hover:bg-gray-700"><i class="fas fa-arrow-up-from-bracket mr-2" aria-hidden="true"></i>Upload W-9</a>
+                    </div>
                 </td>
             </tr>
             {% empty %}

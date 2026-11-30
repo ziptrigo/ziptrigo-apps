@@ -30,6 +30,8 @@ from .inbox import (
     W9InboundMessageStatus,
     W9InboxCode,
 )
+from .request import W9Request, W9VendorEmail
+from .request_report import W9ReportReason, W9ReportStatus, W9RequestReport
 from .settings import DEFAULT_ALLOWED_TYPES, W9Settings
 from .share import W9Share, W9ShareDownload, W9ShareRecipient, ZipStatus
 
@@ -61,10 +63,15 @@ __all__ = [
     'W9InboundMessage',
     'W9InboundMessageStatus',
     'W9InboxCode',
+    'W9ReportReason',
+    'W9ReportStatus',
+    'W9Request',
+    'W9RequestReport',
     'W9Settings',
     'W9Share',
     'W9ShareDownload',
     'W9ShareRecipient',
     'W9Status',
+    'W9VendorEmail',
     'ZipStatus',
 ]

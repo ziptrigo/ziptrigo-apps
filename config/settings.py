@@ -120,7 +120,7 @@ MIDDLEWARE = [
 # Paths `TimezoneMiddleware` leaves alone: it would otherwise resolve `request.user` (a session and
 # a user query) on the hot public ones. The short links, the download page and the shared note
 # pages (`/n/<code>`, issue #260), shared QR codes (`/q/<code>`, issue #5) and the W-9s sent to
-# accounting (`/w9s/<code>`, issue #360) serve visitors, not accounts, static files render nothing, and
+# accounting (`/w9s/<code>`) and the requests for a vendor's W-9 (`/w9r/<code>`, issue #360) serve visitors, not accounts, static files render nothing, and
 # the API authenticates with JWTs, not sessions, so none of them has a saved zone to activate;
 # they render in `TIME_ZONE` (UTC).
 # The service worker, the manifest and the push answer endpoint (issue #239) are fetched by the
@@ -133,6 +133,7 @@ TIMEZONE_MIDDLEWARE_SKIP_PREFIXES = (
     '/w/',
     '/q/',
     '/w9s/',
+    '/w9r/',
     '/static/',
     '/api/',
     '/sw.js',
@@ -679,6 +680,28 @@ RATELIMIT_RULES: dict[str, tuple[int, int]] = {
     'W9_SHARE_DOWNLOAD_IP': (60, 60),
     # Starting the "download all" zip and polling its status, per IP (a poll every 2 s).
     'W9_SHARE_ZIP_IP': (120, 60),
+    # -- w9: requesting a W-9 from a vendor (issue #360 phase 5b) --
+    # Asking a vendor, `POST /w9/requests/new/`, and resending or editing a request: per user,
+    # **one hit for the request plus one per email queued**. 30 an hour is the most such emails an
+    # account sends (a request with an address is two hits, so 15 of them). Charged only once every
+    # other refusal has been made, and peeked first, so a request that does not fit creates nothing.
+    'W9_REQUEST_USER': (30, 60 * 60),
+    # The vendor's page, `GET /w9r/<code>`, and its two upload endpoints: per IP, charged *before*
+    # the code is looked up so made-up codes spend it too. Over it a plain 429 page (JSON for the
+    # endpoints). A vendor uploading one file stays far below it.
+    'W9_REQUEST_VIEW_IP': (120, 60),
+    # Starting an upload through a request, `POST /w9r/<code>/upload/start`: per IP, charged after
+    # the code is found and the file passed the checks that need no write. Each start takes one
+    # of the *owner's* daily slots, so 20 an hour bounds what one visitor can make of it; a link
+    # also allows `MAX_STARTS_PER_REQUEST` starts in all, and all request links together take at
+    # most `W9Settings.max_request_files_per_day` slots, whoever the visitors are.
+    'W9_REQUEST_UPLOAD_IP': (20, 60 * 60),
+    # Reporting a request, `POST /w9r/<code>/report` (the QR share page's shape): the strict per-IP
+    # rule counts every submission and is charged first; the per-request one is *peeked* before a
+    # report is tried and *hit* only once one was created, so attempts that never become a report
+    # can't lock genuine reporters out.
+    'W9_REQUEST_REPORT_IP': (5, 60 * 60),
+    'W9_REQUEST_REPORT_CODE': (20, 60 * 60),
     # -- file_transfer: anonymous sending (issue #55 phase 2) --
     'FT_ANON_UPLOAD_IP': (90, 60),
     'FT_ANON_CONFIRM_START_IP': (10, 60 * 60),

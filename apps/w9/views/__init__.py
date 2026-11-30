@@ -11,6 +11,14 @@ from .detail import (
     trash_form,
 )
 from .inbox import inbox_regenerate, inbox_update
+from .requests import (
+    request_detail,
+    request_edit,
+    request_new,
+    request_resend,
+    request_revoke,
+    requests_page,
+)
 from .shares import (
     share_detail,
     share_new,
@@ -23,6 +31,12 @@ from .trash import delete_form_forever, restore_form, trash_page
 from .uploads import upload_complete, upload_page, upload_start
 
 __all__ = [
+    'request_detail',
+    'request_edit',
+    'request_new',
+    'request_resend',
+    'request_revoke',
+    'requests_page',
     'contact_delete',
     'contact_edit',
     'contact_reorder',

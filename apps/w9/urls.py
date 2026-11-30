@@ -38,6 +38,13 @@ urlpatterns = [
         name='share-recipient-remove',
     ),
     path('shares/<uuid:share_id>/revoke/', views.share_revoke, name='share-revoke'),
+    # Asking a vendor for a W-9 (issue #360, phase 5b).
+    path('requests/', views.requests_page, name='requests'),
+    path('requests/new/', views.request_new, name='request-new'),
+    path('requests/<uuid:request_id>/', views.request_detail, name='request'),
+    path('requests/<uuid:request_id>/edit/', views.request_edit, name='request-edit'),
+    path('requests/<uuid:request_id>/resend/', views.request_resend, name='request-resend'),
+    path('requests/<uuid:request_id>/revoke/', views.request_revoke, name='request-revoke'),
     # One W-9: the page (GET) and its form (POST), then the actions on it.
     path('<uuid:form_id>/', views.detail, name='detail'),
     path('<uuid:form_id>/download/', views.download, name='download'),

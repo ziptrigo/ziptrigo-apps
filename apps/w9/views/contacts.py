@@ -100,6 +100,7 @@ def settings_page(request: AuthenticatedHttpRequest) -> HttpResponse:
             share_max=MAX_FORMS_PER_SHARE,
             max_per_day=config.max_files_per_user_per_day,
             max_email_per_day=config.max_email_files_per_day,
+            max_request_per_day=config.max_request_files_per_day,
             price_per_file=config.price_per_file,
             reading_on=ai.reading_enabled(config),
             **inbox_context(request.user),

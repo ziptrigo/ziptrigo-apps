@@ -121,6 +121,19 @@ def human_size(num_bytes: int) -> str:
 
 
 @register.simple_tag
+def w9_request_pill(req) -> SafeString:
+    """The state of a request for a W-9: Waiting for the vendor, Received, Expired or Revoked."""
+    state = req.state
+    if state == 'revoked':
+        return pill_html('red', 'Revoked', icon='fas fa-ban')
+    if state == 'fulfilled':
+        return pill_html('green', 'Received', icon='fas fa-check')
+    if state == 'expired':
+        return pill_html('gray', 'Expired', icon='fas fa-clock')
+    return pill_html('blue', 'Waiting', icon='fas fa-hourglass-half')
+
+
+@register.simple_tag
 def w9_share_pill(share) -> SafeString:
     """The state of a share: Active, Expired or Revoked."""
     state = share.state

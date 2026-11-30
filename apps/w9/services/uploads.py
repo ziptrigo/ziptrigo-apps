@@ -113,10 +113,12 @@ def check_upload(
     checksum_sha256: str,
     *,
     vendor: Vendor | None = None,
+    request_limit: int | None = None,
 ) -> tuple[str, str, str]:
     """Every refusal `start_upload` can make, with no writes: the view runs it *before* it charges
     the user's upload budget, so a refused request spends none of it. Returns the cleaned
-    `(filename, declared content type, checksum)`.
+    `(filename, declared content type, checksum)`. `request_limit` is the sub-cap of a vendor's
+    upload through a request link (`W9Settings.max_request_files_per_day`).
 
     Raises:
         StorageNotConfiguredError: W-9 storage is not set up on this site.
@@ -131,7 +133,7 @@ def check_upload(
     config = W9Settings.load()
     if get_account(user).is_frozen:
         raise AccountFrozenError()
-    if intake_slots_remaining(user, config.max_files_per_user_per_day) < 1:
+    if intake_slots_remaining(user, config.max_files_per_user_per_day, None, request_limit) < 1:
         raise DailyLimitExceededError(
             f'You can add up to {config.max_files_per_user_per_day} W-9s per day.'
         )
@@ -216,17 +218,31 @@ def _reject(form: W9Form, message: str) -> NoReturn:
     raise ValidationError(message)
 
 
-def complete_upload(form: W9Form) -> W9Form:
-    """Finish an upload after the client's PUT. Idempotent: completing a completed W-9 returns it
-    unchanged. The caller must have checked that `form` belongs to the requesting user.
+#: `_reject` for the callers that decide to refuse an upload themselves (a W-9 request that no
+#: longer takes one).
+reject_upload = _reject
+
+
+@dataclass(slots=True)
+class VerifiedUpload:
+    """What `verify_upload` learned about an object that landed: what `mark_uploaded` writes."""
+
+    sha256_hex: str
+    content_type: str
+    size: int
+    reading: bool
+    """Whether the W-9 is to be read automatically (else the user types it in)."""
+
+
+def verify_upload(form: W9Form) -> VerifiedUpload:
+    """Everything `complete_upload` checks before it writes: the object is there with the declared
+    size and checksum, it is read back and its magic bytes sniffed. A rejected upload is deleted
+    (object and row). Needs no transaction.
 
     Raises:
         StorageNotConfiguredError: W-9 storage is not set up on this site.
-        ValidationError: the object isn't there (yet), or it was rejected -- wrong size, too large,
-            or contents that aren't an allowed type (the object and the row are deleted).
+        ValidationError: the object isn't there (yet), or it was rejected.
     """
-    if form.uploaded:
-        return form
     if not is_configured():
         raise StorageNotConfiguredError()
     config = W9Settings.load()
@@ -266,22 +282,50 @@ def complete_upload(form: W9Form) -> W9Form:
     if form.content_type and sniffed != form.content_type:
         _reject(form, "The file's contents do not match its type.")
 
-    reading = ai.reading_enabled(config)
+    return VerifiedUpload(
+        sha256_hex=digest.hexdigest(),
+        content_type=sniffed,
+        size=len(data),
+        reading=ai.reading_enabled(config),
+    )
+
+
+def mark_uploaded(form: W9Form, verified: VerifiedUpload) -> bool:
+    """The write that finishes an upload, inside the caller's transaction: one conditional
+    `UPDATE ... WHERE uploaded = false` (so two racing completes count once), then the bytes are
+    counted and, when it is to be read, the reading is queued on commit. Returns whether this call
+    did it."""
+    won = W9Form.objects.filter(pk=form.pk, uploaded=False).update(
+        uploaded=True,
+        content_type=verified.content_type,
+        sha256=verified.sha256_hex,
+        size_bytes=verified.size,
+        # Read automatically when it can be; else the user types the details in.
+        status=W9Status.RECEIVED if verified.reading else W9Status.NEEDS_REVIEW,
+        attempt_id=uuid.uuid4(),
+        updated_at=timezone.now(),  # `retry_due` judges "nobody queued it" by this
+    )
+    if won:
+        add_stored_bytes(form.user_id, verified.size)
+        if verified.reading:
+            enqueue_processing(form.pk)
+    return bool(won)
+
+
+def complete_upload(form: W9Form) -> W9Form:
+    """Finish an upload after the client's PUT. Idempotent: completing a completed W-9 returns it
+    unchanged. The caller must have checked that `form` belongs to the requesting user.
+
+    Raises:
+        StorageNotConfiguredError: W-9 storage is not set up on this site.
+        ValidationError: the object isn't there (yet), or it was rejected -- wrong size, too large,
+            or contents that aren't an allowed type (the object and the row are deleted).
+    """
+    if form.uploaded:
+        return form
+    verified = verify_upload(form)
     with transaction.atomic():
-        won = W9Form.objects.filter(pk=form.pk, uploaded=False).update(
-            uploaded=True,
-            content_type=sniffed,
-            sha256=digest.hexdigest(),
-            size_bytes=len(data),
-            # Read automatically when it can be; else the user types the details in.
-            status=W9Status.RECEIVED if reading else W9Status.NEEDS_REVIEW,
-            attempt_id=uuid.uuid4(),
-            updated_at=timezone.now(),  # `retry_due` judges "nobody queued it" by this
-        )
-        if won:
-            add_stored_bytes(form.user_id, len(data))
-            if reading:
-                enqueue_processing(form.pk)
+        mark_uploaded(form, verified)
     form.refresh_from_db()
     return form
 

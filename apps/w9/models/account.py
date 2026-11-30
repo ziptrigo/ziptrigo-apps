@@ -75,6 +75,18 @@ class W9Account(models.Model):
         ),
     )
 
+    request_intake_count = cast(
+        int,
+        models.PositiveIntegerField(
+            default=0,
+            db_default=0,
+            help_text='Of `intake_count`, the W-9s vendors started through request links in the '
+            'current window. Request links may take at most '
+            '`W9Settings.max_request_files_per_day` of the shared slots, so a link that is '
+            "passed around cannot use up the uploads' allowance. Reset with the window.",
+        ),
+    )
+
     stored_bytes = cast(
         int,
         models.PositiveBigIntegerField(

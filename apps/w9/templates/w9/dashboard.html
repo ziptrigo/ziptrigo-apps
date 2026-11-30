@@ -13,12 +13,16 @@
     <div class="flex flex-wrap items-center gap-3">
         <a href="{% url 'vendors:list' %}?from=w9"
            class="btn inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"><i class="fas fa-store mr-2" aria-hidden="true"></i>Vendors</a>
+        <a href="{% url 'w9:requests' %}"
+           class="btn inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"><i class="fas fa-hourglass-half mr-2" aria-hidden="true"></i>Requested</a>
         <a href="{% url 'w9:shares' %}"
            class="btn inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"><i class="fas fa-paper-plane mr-2" aria-hidden="true"></i>Sent to accounting</a>
         <a href="{% url 'w9:settings' %}"
            class="btn inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"><i class="fas fa-gear mr-2" aria-hidden="true"></i>Settings</a>
         <a href="{% url 'w9:trash' %}"
            class="btn inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"><i class="fas fa-trash mr-2" aria-hidden="true"></i>Trash</a>
+        <button type="button" id="w9-request-open" hx-get="{{ request_new_url }}" hx-target="#w9-request-modal" hx-swap="innerHTML" hx-disabled-elt="this" hx-sync="this:replace"
+                class="btn inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"><i class="fas fa-envelope-open-text mr-2" aria-hidden="true"></i>Request a W-9</button>
         <a href="{{ upload_url }}"
            class="btn inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg text-gray-900 bg-brand-primary hover:bg-sage-400"><i class="fas fa-arrow-up-from-bracket mr-2" aria-hidden="true"></i>Upload W-9</a>
     </div>
@@ -61,5 +65,11 @@
 
 {# Where the "Send to accounting" dialog is loaded (outside the filter form: it has a form of its own). #}
 <div id="w9-share-modal"></div>
+{# Where the "Request a W-9" dialog is loaded (the header's button and the Missing W-9 rows). #}
+<div id="w9-request-modal"></div>
 </div>
+{% endblock %}
+
+{% block w9_js %}
+<script src="{% static 'vendors/js/vendor_combobox.js' %}"></script>
 {% endblock %}

@@ -192,7 +192,8 @@ class TestMissing:
             rows = missing_vendors(funded_user, year)
 
         assert len(rows) == 25
-        assert len(queries) <= 2
+        # Receipts' activity, the vendors, and the user's open requests (one, for all of them).
+        assert len(queries) <= 3
 
     def test_the_year_choices(self):
         assert year_choices(2026) == [2026, 2025, 2024, 2023, 2022]

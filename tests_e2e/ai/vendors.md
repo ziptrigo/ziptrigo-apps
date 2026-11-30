@@ -239,3 +239,26 @@ Out of scope: the JWT API for vendors (`/api/receipts/vendors`, covered by the u
 | 5 | Open the W-9 that was B's. | It is filed under A. |
 | 6 | Rename A on its page. | The W-9 pages, the W-9 list rows and the card show the new name; the legal names on the forms are unchanged. |
 
+### VEND-17 Requests for a W-9 on the vendor pages
+
+**Purpose:** an **open** request is a use of its vendor (it blocks deleting and follows a merge; an ended one does not block, see VEND-18), and the vendor's card offers the request (issue #360, phase 5b; the flows are in `w9.md` W9-59 and W9-65).
+**Preconditions:** two vendors **A** and **B** with no W-9; `qa.user` signed in.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Open A's page. | The W-9 card has a **Request a W-9** button (above **1099 decisions**); pressing it opens the dialog over the page for A, with A fixed. |
+| 2 | Send it (no address). | A's page now says "A W-9 was requested <date>, and the vendor hasn't sent it yet. Open the request" in place of the button. |
+| 3 | Row menu of A on `/vendors/`. | **Delete** is grayed: it has W-9 records, and the refusal reads "still has W-9 records" even though no W-9 exists. |
+| 4 | Merge A into B. | The dialog counts "1 W-9 record" for A; after the merge the request is under B (B's page shows it) and A is gone. |
+| 5 | Revoke the request and open B. | The button is back, and B can be deleted at once (see VEND-18). Run `w9.jobs.purge_requests` after setting `revoked_at` 91 days ago: the old request is gone. |
+
+### VEND-18 Deleting a vendor after its request ended
+
+**Purpose:** a request that has ended (revoked, expired) no longer holds its vendor; it keeps the name it was made with (review of #372; the full flow is `w9.md` W9-69).
+**Preconditions:** a vendor **C** with no W-9 and no decisions; `qa.user` signed in.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Request a W-9 from C, open C's row menu on `/vendors/`. | **Delete** is grayed: the open request holds it. |
+| 2 | Revoke the request; reload `/vendors/`. | **Delete** is enabled and the vendor can be deleted ("Deleted C." flash). |
+| 3 | `/w9/requests/`. | The request is still listed under C's name, revoked, with no vendor link; its page opens. |

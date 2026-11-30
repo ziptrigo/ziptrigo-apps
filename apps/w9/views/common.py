@@ -63,15 +63,18 @@ def message_response(
     retarget: str,
     status: int = 422,
     top_up: bool = False,
+    extra: dict | None = None,
 ) -> HttpResponse:
     """A 422 whose body is the message slot's content (one line per message), sent to `retarget`
-    (a selector) whatever the request's own target was. `top_up` adds a link to the credits page."""
+    (a selector) whatever the request's own target was. `top_up` adds a link to the credits page;
+    `extra` is more context for the partial (`link_url` and `link_label`: a link after the
+    lines; `offer_new_vendor`: the "new vendor" checkbox the request dialog swaps in)."""
     if isinstance(messages, str):
         messages = [messages]
     response = render(
         request,
         'w9/partials/form_errors.html',
-        {'messages_list': messages, 'top_up': top_up},
+        {'messages_list': messages, 'top_up': top_up, **(extra or {})},
         status=status,
     )
     response['HX-Retarget'] = retarget
