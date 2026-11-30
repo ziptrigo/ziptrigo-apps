@@ -294,7 +294,7 @@ class TestPage:
 
         text = web.get(reverse('w9:share', args=[share.pk])).content.decode()
 
-        assert 'in the Trash' in text
+        assert 'In the Trash: not shown to recipients' in text
 
     def test_another_users_share_is_a_404_for_everything(self, web, other_user, make_ready):
         from apps.w9.services.storage import _storage

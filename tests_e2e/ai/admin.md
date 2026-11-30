@@ -34,7 +34,7 @@ The custom Django admin site at `/admin/` (`apps/core/admin_site.py`, themed wit
 - Notes moderation: share links (read-only list that never shows a full code), note reports (dismiss) and the
   **Take down** actions on notes and reports behind `notes.takedown_note`;
 - the read-only W-9 Tracker admins (W-9s without any file location, decisions, accounts) and its settings (ADM-71);
-- W-9 Tracker's accounting contacts and shares (a share's code is never shown in full nor reachable by a lookup, ADM-72);
+- W-9 Tracker's accounting contacts and shares (a share's code is never shown in full nor reachable by a lookup, ADM-72; revoking shares from the admin behind a permission, ADM-73);
 - the History entries the admin actions write, feedback triage, notifications, scheduled jobs
   after a scheduler run, the read-only Receipts and To-do admins with their filters and search,
   both apps' inbound message "retry" action, and the other read-only admins (email verifications,
@@ -1220,6 +1220,21 @@ ADM-40, or ones made in the shell).
 | 6 | Revoke the share as its owner and reload its admin page. | **Revoked at** is set. After 90 days past its expiry it is deleted by `w9.purge_shares` (shell step: set `expires_at` 91 days back and run `from apps.w9.jobs import purge_shares; purge_shares()`: the share, its people and its downloads are gone; the W-9s are untouched). |
 | 7 | Shell: set a download's `created_at` 91 days back and run `from apps.w9.jobs import purge_share_ips; purge_share_ips()`. | The download's IP is empty; the row stays. |
 | 8 | Delete a throwaway user who sent shares. | The confirmation lists their contacts and shares (and their W-9s...); the delete succeeds. |
+
+### ADM-73 Revoke W-9 shares from the admin
+
+**Purpose:** staff with the new permission can kill a W-9 share (a link that leaked, abuse), and nobody without it can; the action is final, deletes the zip and leaves a History line (issue #360, phase 4 review).
+**Preconditions:** Session A (`qa.admin`, a superuser); `w9.md` W9-27 and W9-36 done (a share with a built zip) as `qa.user@example.com`; a second share of `qa.user`; a staff user `qa.staff` with only **Can view W-9 share** (Session B).
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Session A: `/admin/w9/w9share/`. Tick the share with the zip and press the actions menu. | The actions list has **Revoke selected shares**. |
+| 2 | Choose it for the one share and **Go**. | The message "Revoked 1 share(s)." and **Revoked at** is set in the list. The zip is deleted (the share's admin page shows **Zip status** Not built). The public link and every download of it now answer the neutral "This link isn't available" page; the owner's page shows a red **Revoked** pill. **No email and no notice** to the owner. |
+| 3 | Open that share's page, **History**. | One entry by `qa.admin`: "Revoked the share from the admin." |
+| 4 | Select the same share again together with a live one and run the action. | "Revoked 1 share(s). 1 had already been revoked." The already revoked one gets **no** new History line. |
+| 5 | Session B (`qa.staff`, view only): `/admin/w9/w9share/`. | The list opens; the actions menu has **no** "Revoke selected shares". Posting the action by hand (the browser's dev tools: the changelist form with `action=revoke_action`) changes nothing: the share stays active. |
+| 6 | As `qa.admin` open **Users** > `qa.staff` and tick **Can revoke W-9 shares from the admin** (`w9 | W-9 share`) and **Can view W-9 share**; Session B reloads the list. | The action appears for `qa.staff` and works (step 2), also logging `qa.staff` in History. |
+| 7 | Run it on a share whose owner was deactivated. | It works the same (revoking is never refused). |
 
 ## Out of scope
 

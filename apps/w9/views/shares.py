@@ -7,8 +7,8 @@ The dialog is fetched into `#w9-share-modal` (core's `fragmentModal`) from the d
 `#w9-share-msg` with the `Label: message` lines (field errors under the fields: `contacts`,
 `emails`, `message`), a refused request spends none of the `W9_SEND_USER` budget (one hit per
 email queued, charged by `services.shares.send_share` once nothing else can refuse), and success
-is a flash and a redirect to the share's page. Resending and revoking are plain POSTs that flash
-and redirect: revoking is never rate limited.
+is a flash and a redirect to the share's page. Resending, removing a person and revoking are plain
+POSTs that flash and redirect: removing and revoking are never rate limited.
 """
 
 import functools
@@ -212,6 +212,21 @@ def share_resend(
         messages.error(request, exc.message)
     else:
         messages.success(request, f'Sent the email to {person.email} again.')
+    return redirect('w9:share', share_id=share.pk)
+
+
+@login_required
+@require_POST
+def share_recipient_remove(
+    request: AuthenticatedHttpRequest, share_id: UUID, recipient_id: UUID
+) -> HttpResponse:
+    """Take one person off the share (a wrong address): a plain POST from the confirmation modal,
+    idempotent, never rate limited. A reader already verified as them is sent back to the start on
+    their next request; the download log keeps their address."""
+    share = _owned_share(request, share_id)
+    person = get_object_or_404(W9ShareRecipient, pk=recipient_id, share=share)
+    if shares.remove_recipient(person):
+        messages.success(request, f'Removed {person.email}. They can no longer open the W-9s.')
     return redirect('w9:share', share_id=share.pk)
 
 

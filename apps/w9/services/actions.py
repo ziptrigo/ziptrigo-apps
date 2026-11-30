@@ -427,38 +427,53 @@ def mark_many_sent(user: User, ids: list[Any]) -> int:
 
 def trash(form: W9Form) -> bool:
     """Move the W-9 to the Trash (it still counts toward storage until it is purged). Returns
-    whether this call did it."""
+    whether this call did it. A zip of a share that holds it is made stale by this, in the same
+    transaction (`share_zip.invalidate_rows`: the shares' zip generation goes up and a ready zip is
+    dropped), so a build in flight can not turn `ready` with this W-9 in it."""
     now = timezone.now()
-    won = W9Form.objects.filter(pk=form.pk, user_id=form.user_id, deleted_at__isnull=True).update(
-        deleted_at=now, updated_at=now
-    )
+    keys: list[str] = []
+    with transaction.atomic():
+        won = W9Form.objects.filter(
+            pk=form.pk, user_id=form.user_id, deleted_at__isnull=True
+        ).update(deleted_at=now, updated_at=now)
+        if won:
+            keys = _stale_share_zips(form)
     if won:
         form.deleted_at = now
-        _drop_stale_share_zips(form)
+        _delete_stale_zips(keys)
     return bool(won)
 
 
-def _drop_stale_share_zips(form: W9Form) -> None:
-    """A W-9 left or came back to the places that list it: a zip of a share that holds it, built
-    before, no longer has what the share's page lists. Never raises (a storage error is logged by
-    `share_zip`; the purge job also cleans)."""
+def _stale_share_zips(form: W9Form) -> list[str]:
+    """A W-9 left or came back to the places that list it: the zips of the shares that hold it no
+    longer have what their page lists. Returns the objects to delete after the commit."""
     # Imported here: the sharing modules need not load for every edit.
-    from .share_zip import invalidate_for_form
+    from .share_zip import invalidate_rows
 
-    try:
-        invalidate_for_form(form.pk)
-    except Exception:
-        logger.exception('Could not drop the stale share zips of W-9 %s', form.pk)
+    return invalidate_rows(form.pk)
+
+
+def _delete_stale_zips(keys: list[str]) -> None:
+    """Delete the dropped zips' objects. Never raises (a storage error is logged by `share_zip`;
+    the purge job also cleans)."""
+    from .share_zip import delete_objects
+
+    delete_objects(keys)
 
 
 def restore(form: W9Form) -> bool:
-    """Take the W-9 out of the Trash. Returns whether this call did it."""
-    won = W9Form.objects.filter(pk=form.pk, user_id=form.user_id, deleted_at__isnull=False).update(
-        deleted_at=None, updated_at=timezone.now()
-    )
+    """Take the W-9 out of the Trash. Returns whether this call did it (and, like `trash`, made
+    the zips of the shares that hold it stale in the same transaction)."""
+    keys: list[str] = []
+    with transaction.atomic():
+        won = W9Form.objects.filter(
+            pk=form.pk, user_id=form.user_id, deleted_at__isnull=False
+        ).update(deleted_at=None, updated_at=timezone.now())
+        if won:
+            keys = _stale_share_zips(form)
     if won:
         form.deleted_at = None
-        _drop_stale_share_zips(form)
+        _delete_stale_zips(keys)
         # A W-9 trashed before its reading started (it waits while trashed) is read now.
         if form.status == W9Status.RECEIVED and form.uploaded and ai.reading_enabled():
             from .processing import enqueue_processing  # processing imports this module

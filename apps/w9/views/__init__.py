@@ -10,7 +10,14 @@ from .detail import (
     send_unmark,
     trash_form,
 )
-from .shares import share_detail, share_new, share_resend, share_revoke, shares_page
+from .shares import (
+    share_detail,
+    share_new,
+    share_recipient_remove,
+    share_resend,
+    share_revoke,
+    shares_page,
+)
 from .trash import delete_form_forever, restore_form, trash_page
 from .uploads import upload_complete, upload_page, upload_start
 
@@ -21,6 +28,7 @@ __all__ = [
     'settings_page',
     'share_detail',
     'share_new',
+    'share_recipient_remove',
     'share_resend',
     'share_revoke',
     'shares_page',

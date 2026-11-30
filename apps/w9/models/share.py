@@ -97,10 +97,15 @@ class W9Share(models.Model):
     zip_key = cast(str, models.CharField(max_length=255, blank=True, default='', db_default=''))
     zip_size_bytes = cast(int, models.PositiveBigIntegerField(default=0, db_default=0))
     zip_build_started_at = cast('datetime | None', models.DateTimeField(null=True, blank=True))
+    #: Counts every change to what the zip must hold (a W-9 trashed, restored or deleted, a
+    #: revoke), whatever `zip_status` is. A build reads it before it reads the W-9s and may mark
+    #: its zip `ready` only while it is unchanged (`share_zip.build_share_zip`).
+    zip_generation = cast(int, models.PositiveIntegerField(default=0, db_default=0))
 
     class Meta:
         verbose_name = 'W-9 share'
         ordering = ['-created_at']
+        permissions = [('revoke_share', 'Can revoke W-9 shares from the admin')]
         indexes = [
             models.Index(fields=['user', '-created_at']),
             models.Index(fields=['expires_at']),

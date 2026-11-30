@@ -30,6 +30,11 @@ urlpatterns = [
         views.share_resend,
         name='share-resend',
     ),
+    path(
+        'shares/<uuid:share_id>/recipients/<uuid:recipient_id>/remove/',
+        views.share_recipient_remove,
+        name='share-recipient-remove',
+    ),
     path('shares/<uuid:share_id>/revoke/', views.share_revoke, name='share-revoke'),
     # One W-9: the page (GET) and its form (POST), then the actions on it.
     path('<uuid:form_id>/', views.detail, name='detail'),

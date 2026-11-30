@@ -4,10 +4,12 @@ change a W-9: deleting a row here would orphan its S3 object and leave the accou
 count wrong. **The file's key is never shown**, and there is no full taxpayer ID to show (only its
 last four digits are kept)."""
 
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.db.models.constants import LOOKUP_SEP
 from django.http import HttpRequest
 
+from apps.accounts.http import AuthenticatedHttpRequest
+from apps.core import admin_log
 from apps.core.admin_singleton import SingletonSettingsAdmin
 from apps.core.admin_site import custom_admin_site
 
@@ -21,6 +23,7 @@ from .models import (
     W9ShareDownload,
     W9ShareRecipient,
 )
+from .services import shares as share_services
 
 
 class ReadOnlyModelAdmin(admin.ModelAdmin):
@@ -166,6 +169,31 @@ class W9ShareAdmin(ReadOnlyModelAdmin):
     exclude = ['code', 'zip_key', 'forms']
     readonly_fields = ['code_preview']
     inlines = [W9ShareRecipientInline, W9ShareFormInline, W9ShareDownloadInline]
+    actions = ['revoke_action']
+
+    def has_revoke_share_permission(self, request: AuthenticatedHttpRequest) -> bool:
+        """The check behind the action's `permissions=['revoke_share']`: an admin *action* ignores
+        `has_change_permission` (this admin is read-only), so without it any staff user who could
+        merely view the list could kill a share."""
+        return request.user.has_perm('w9.revoke_share')
+
+    @admin.action(description='Revoke selected shares', permissions=['revoke_share'])
+    def revoke_action(self, request: AuthenticatedHttpRequest, queryset) -> None:
+        """Revoke the links of the selected shares (final, like the owner's Revoke: the zip goes
+        too), skipping ones already revoked. No email or notice to the owner. Each is logged in
+        the share's History."""
+        if not self.has_revoke_share_permission(request):  # also asked of a hand-made post
+            self.message_user(request, 'You may not revoke shares.', messages.ERROR)
+            return
+        revoked = [
+            share for share in queryset.select_related('user') if share_services.revoke_share(share)
+        ]
+        admin_log.log_change(request, revoked, 'Revoked the share from the admin.')
+        message = f'Revoked {len(revoked)} share(s).'
+        skipped = queryset.count() - len(revoked)
+        if skipped:
+            message += f' {skipped} had already been revoked.'
+        self.message_user(request, message, messages.SUCCESS)
 
     def get_queryset(self, request: HttpRequest):
         from django.db.models import Count

@@ -34,7 +34,7 @@ def share(funded_user, form):
 
 
 def with_zip(share, fake_storage, status=ZipStatus.READY):
-    key = share_zip.zip_key(share)
+    key = share_zip.new_zip_key(share)
     fake_storage.seed(key, b'zip')
     W9Share.objects.filter(pk=share.pk).update(zip_status=status, zip_key=key, zip_size_bytes=3)
     return key
@@ -200,7 +200,7 @@ class TestAdmin:
         assert response.status_code == 200
         assert 'a@x.org' in body and '203.0.113.7' in body
         assert share.code not in body
-        assert share_zip.zip_key(share) not in body
+        assert W9Share.objects.get(pk=share.pk).zip_key not in body
         assert form.file_key not in body and '4417' not in body.replace('••4417', '')
 
     @pytest.mark.parametrize(

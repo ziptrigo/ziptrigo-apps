@@ -182,8 +182,9 @@ def purge_shares() -> None:
     cutoff = now - SHARE_RETENTION_AFTER_EXPIRY
     for share in list(W9Share.objects.filter(expires_at__lte=cutoff)[:500]):
         try:
-            if share.zip_key and is_configured():
-                get_storage().delete_object(share.zip_key)
+            if is_configured():
+                # Every object under the share's zip prefix: each build had a key of its own.
+                get_storage().delete_prefix(share_zip.zip_prefix(share))
             share.delete()
         except Exception:
             logger.exception('Could not delete the expired share %s', share.pk)

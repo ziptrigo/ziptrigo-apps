@@ -7,10 +7,26 @@ recipients**, and `request_code` answers the same for every address (the email i
 valid submission and the task decides, the shape of the sign-in code in
 `apps.accounts.services.login_otp`). The code is `core.services.email_verification` with the
 purpose `w9.share:<share id>` (so a code for one share opens nothing else, and no other code opens
-this), a 30 minute validity and the shared `w9.share` daily cap per address. It is checked against
-the *newest* row for the address (`confirm_latest_by_code`): the request that queued the email
-never learned a row id, and a newer code replaces older ones. Every failure -- not a recipient, no
-code started, wrong, expired, burned, replaced, used -- is the one neutral message.
+this), a 30 minute validity and the daily cap of codes per address **within that share** (the
+`rate_limit_group` is the purpose too: one leaked link can't use up an accountant's budget for other
+owners' shares). It is checked against the *newest* row for the recipient's stored address
+(`confirm_latest_by_code`): the request that queued the email never learned a row id, and a newer
+code replaces older ones. Every failure -- not a recipient, no code started, wrong, expired,
+burned, replaced, used, **or a failure cap reached** -- is the one neutral message.
+
+**Brute force is bounded by two failures-only caps per share** (the shape of the sign-in code's
+`LOGIN_OTP_VERIFY_EMAIL_DAY`; the arithmetic is in the `RATELIMIT_RULES` comment):
+`W9_SHARE_VERIFY_SHARE_EMAIL_DAY` (per share and typed address) and `W9_SHARE_VERIFY_SHARE_DAY` (per
+share). Both are *peeked* before a code is checked (over either, nothing is checked and the answer
+is the neutral one, so a response never says which limit it was) and *hit* only on a failure, so a
+right code never spends what a wrong guess is limited by. A stranger's address counts like a
+recipient's, so the caps reveal nothing.
+
+**Strangers' addresses are not stored.** `request_code` looks the address up among the share's
+recipients and queues `send_share_code_email(share id, recipient row id)` -- or, for an address
+that is not a recipient, the same task with `None` (which does nothing), so the request does the
+same work either way and `django_tasks_db` keeps only ids. The address typed is kept only in the
+reader's own session, to prefill the code page.
 
 A verified reader is remembered **in their session** (`{share id: [address, expires at]}`, at most
 `MAX_VERIFIED_SHARES`) until the earlier of `VERIFIED_SESSION_MAX` and the share's own expiry, and
@@ -21,7 +37,9 @@ code or the verified state in the database.
 **Trade-offs, accepted** (as the sign-in code's): someone who holds a share's link can supersede or
 burn a recipient's pending code (a request after the cooldown, or wrong guesses), and the
 recipient just asks again; the per-IP limits and the daily cap bound how often, and nothing else
-about the recipient or the owner's account is touched.
+about the recipient or the owner's account is touched. Someone who holds the link can also use up
+the share's failure budget with wrong guesses: its recipients then wait for the day's window (or
+the owner sends the W-9s again, which is a new share with a budget of its own).
 """
 
 import logging
@@ -37,6 +55,7 @@ from django.tasks import task
 from django.template.loader import render_to_string
 from django.urls import reverse
 
+from apps.core import ratelimit
 from apps.core.services import notifications
 from apps.core.services.client_ip import client_ip
 from apps.core.services.email_verification import (
@@ -50,7 +69,12 @@ from apps.core.services.email_verification import (
 )
 from apps.core.services.queue import enqueue_after_commit
 
-from ..limits import CODE_VALIDITY, MAX_VERIFIED_SHARES, VERIFIED_SESSION_MAX
+from ..limits import (
+    CODE_VALIDITY,
+    MAX_VERIFIED_SHARES,
+    SHARE_DOWNLOAD_URL_SECONDS,
+    VERIFIED_SESSION_MAX,
+)
 from ..models import W9Form, W9Share, W9ShareDownload, W9ShareRecipient
 from . import share_zip
 from .accounts import is_frozen
@@ -65,8 +89,11 @@ from .storage import get_storage, is_configured
 
 logger = logging.getLogger(__name__)
 
-#: The daily per-address cap of codes is shared by every share (one budget per address).
-RATE_LIMIT_GROUP = 'w9.share'
+#: A share's codes use the purpose `w9.share:<share id>`; the daily per-address cap of codes is
+#: per purpose too.
+PURPOSE_PREFIX = 'w9.share:'
+#: What a presigned download URL's response is told to cache: nothing.
+NO_STORE = 'no-store, private'
 #: Session keys: the verified readers, and the address typed last for a share (to prefill the code
 #: page).
 VERIFIED_KEY = 'w9s_verified'
@@ -83,9 +110,14 @@ UNAVAILABLE_NOW_MESSAGE = "These files can't be downloaded right now."
 _CODE_SEPARATORS = re.compile(r'[\s-]+')
 
 
+def purpose_for(share_id: object) -> str:
+    """`core.services.email_verification`'s purpose for a share's codes (also its
+    `rate_limit_group`)."""
+    return f'{PURPOSE_PREFIX}{share_id}'
+
+
 def purpose(share: W9Share) -> str:
-    """`core.services.email_verification`'s purpose for this share's codes."""
-    return f'w9.share:{share.pk}'
+    return purpose_for(share.pk)
 
 
 def clean_code(raw: str) -> str:
@@ -116,23 +148,34 @@ def recipient_for(share: W9Share, email: str) -> W9ShareRecipient | None:
 def request_code(share: W9Share, email: str) -> None:
     """Queue the code email for `email` (a valid address). Queued for every submitted address,
     whether it is a recipient or not, so the request does the same work and answers the same
-    either way; the task sends nothing for a non-recipient."""
-    enqueue_after_commit(send_share_code_email, str(share.pk), email)
+    either way; the task sends nothing for a non-recipient. Only the share's id and the
+    recipient's row id go into the task (`None` for a stranger's address, which is never stored)."""
+    person = recipient_for(share, email)
+    enqueue_after_commit(
+        send_share_code_email, str(share.pk), str(person.pk) if person is not None else None
+    )
 
 
 @task
-def send_share_code_email(share_id: str, email: str) -> None:
-    """Start a verification and email the code to a recipient of the share; nothing for anyone
-    else, or when the share no longer works, its owner's email isn't confirmed or no W-9 of it is
-    left. The shared cooldown, the daily cap and a failed send are swallowed (the page already
-    answered, and asking again is the recovery). The email has the code, the owner's name and a
-    fixed subject, and **no link to the files**."""
-    share = W9Share.objects.select_related('user').filter(pk=share_id).first()
-    if share is None:
+def send_share_code_email(share_id: str, recipient_id: str | None = None) -> None:
+    """Start a verification and email the code to a recipient of the share; nothing for no
+    recipient (`None`), or when the share no longer works (its owner's email isn't confirmed
+    either) or no W-9 of it is left. The shared cooldown, the daily cap and a failed send are
+    swallowed (the page already answered, and asking again is the recovery). The email has the
+    code, the owner's name and a fixed subject, and **no link to the files**."""
+    if recipient_id is None:
         return
-    person = recipient_for(share, email)
+    try:
+        person = (
+            W9ShareRecipient.objects.select_related('share__user')
+            .filter(pk=recipient_id, share_id=share_id)
+            .first()
+        )
+    except ValidationError, ValueError:  # not a UUID
+        return
     if person is None:
         return
+    share = person.share
     try:
         require_resendable(share)
     except ValidationError:
@@ -158,7 +201,7 @@ def send_share_code_email(share_id: str, email: str) -> None:
             purpose(share),
             build_email=build_email,
             validity=CODE_VALIDITY,
-            rate_limit_group=RATE_LIMIT_GROUP,
+            rate_limit_group=purpose(share),
         )
     except ResendTooSoon:
         pass
@@ -171,16 +214,50 @@ def send_share_code_email(share_id: str, email: str) -> None:
 # -- Checking a code and remembering who is verified ---------------------------------------------
 
 
+def _failure_keys(share: W9Share, email: str) -> tuple[str, str]:
+    """The keys of the two failure caps: (share and typed address, lower-cased) and the share."""
+    return f'{share.pk}:{email.strip().lower()}', str(share.pk)
+
+
+def failures_blocked(share: W9Share, email: str) -> bool:
+    """A failure cap of this share is spent (`W9_SHARE_VERIFY_SHARE_EMAIL_DAY` or
+    `W9_SHARE_VERIFY_SHARE_DAY`), peeked: nothing is counted."""
+    per_address, per_share = _failure_keys(share, email)
+    return not (
+        ratelimit.peek_value(per_address, 'W9_SHARE_VERIFY_SHARE_EMAIL_DAY').allowed
+        and ratelimit.peek_value(per_share, 'W9_SHARE_VERIFY_SHARE_DAY').allowed
+    )
+
+
+def record_failure(share: W9Share, email: str) -> None:
+    """Count one failed code against both caps (a stranger's address counts the same)."""
+    per_address, per_share = _failure_keys(share, email)
+    ratelimit.hit_value(per_address, 'W9_SHARE_VERIFY_SHARE_EMAIL_DAY')
+    ratelimit.hit_value(per_share, 'W9_SHARE_VERIFY_SHARE_DAY')
+
+
 def verify_code(share: W9Share, email: str, code: str) -> str | None:
     """The recipient address the newest code for `email` opens `share` for, or `None` for every
-    reason a code can fail (see the module docstring). A correct code is consumed even when the
-    address is no longer a recipient; a wrong one costs an attempt."""
-    try:
-        verified = confirm_latest_by_code(email, clean_code(code), purpose(share))
-    except EmailVerificationError:
+    reason a code can fail (see the module docstring), a spent failure cap included (then the code
+    is not even checked). An address that is no longer a recipient has nothing to check (a removed
+    recipient's code opens nothing); a wrong code costs an attempt of the row and one of each
+    failure cap."""
+    if failures_blocked(share, email):
         return None
-    person = recipient_for(share, verified)
-    return person.email if person is not None else None
+    person = recipient_for(share, email)
+    verified = None
+    if person is not None:
+        try:
+            # The recipient's own stored address, never the typed one.
+            confirmed = confirm_latest_by_code(person.email, clean_code(code), purpose(share))
+        except EmailVerificationError:
+            confirmed = None
+        if confirmed is not None:
+            still = recipient_for(share, confirmed)
+            verified = still.email if still is not None else None
+    if verified is None:
+        record_failure(share, email)
+    return verified
 
 
 def _session_dict(session: Any, key: str) -> dict:
@@ -271,20 +348,32 @@ def file_name(form: W9Form) -> str:
 
 
 def file_url(form: W9Form) -> str:
-    """A short-lived "Save As" URL of the W-9's file, named after its vendor and legal name.
+    """A "Save As" URL of the W-9's file, named after its vendor and legal name, that works for
+    `SHARE_DOWNLOAD_URL_SECONDS` (the redirect is followed at once) and whose response is not
+    cached.
 
     Raises:
         AccountFrozenError: the owner's storage is paused.
     """
     if is_frozen(form.user):
         raise AccountFrozenError()
-    return get_storage().presigned_get_url(form.file_key, file_name(form), disposition='attachment')
+    return get_storage().presigned_get_url(
+        form.file_key,
+        file_name(form),
+        SHARE_DOWNLOAD_URL_SECONDS,
+        disposition='attachment',
+        cache_control=NO_STORE,
+    )
 
 
 def zip_url(share: W9Share) -> str:
-    """A short-lived "Save As" URL of the share's ready zip."""
+    """A "Save As" URL of the share's ready zip: as short lived and as uncached as a file's."""
     return get_storage().presigned_get_url(
-        share.zip_key, share_zip.DOWNLOAD_NAME, disposition='attachment'
+        share.zip_key,
+        share_zip.DOWNLOAD_NAME,
+        SHARE_DOWNLOAD_URL_SECONDS,
+        disposition='attachment',
+        cache_control=NO_STORE,
     )
 
 

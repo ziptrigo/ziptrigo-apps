@@ -32,6 +32,7 @@ def purge_form(form: W9Form, *, trashed_before: datetime | None = None) -> bool:
     The S3 delete happens under that lock, with the database changes, in one transaction: a failure
     leaves everything in place for the next run (or the user clicking "delete forever" again). The
     delete is idempotent."""
+    stale_zips: list[str] = []
     with transaction.atomic():
         # Not one being read: the run in flight would write for a ghost (and its charge would go
         # unanswered). The next run of the job, or the user a minute later, finds it settled.
@@ -54,11 +55,20 @@ def purge_form(form: W9Form, *, trashed_before: datetime | None = None) -> bool:
         if current.preview_key:
             get_storage().delete_object(current.preview_key)
         freed = (current.size_bytes + current.preview_size_bytes) if current.uploaded else 0
+        # The shares that hold it (their zip never does: it was dropped when the W-9 was trashed)
+        # change generation first, so a build in flight can't turn ready.
+        from .share_zip import invalidate_rows  # the sharing modules need not load at import
+
+        stale_zips = invalidate_rows(current.pk)
         deleted, _ = W9Form.objects.filter(pk=current.pk, deleted_at__isnull=False).delete()
         if deleted:
             add_stored_bytes(current.user_id, -freed)
             if current.vendor_id is not None:
                 drop_if_orphan(current.vendor_id)
+    if stale_zips:
+        from .share_zip import delete_objects
+
+        delete_objects(stale_zips)
     return True
 
 

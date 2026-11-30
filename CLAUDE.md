@@ -1907,8 +1907,11 @@ reader every per-IP rule uses, moved here from `file_transfer` for this issue) n
   W-9 Tracker's rules (issue #360) are `W9_UPLOAD_USER`, `W9_UPLOAD_COMPLETE_USER`, `W9_DOWNLOAD_USER`, `W9_REPROCESS_USER`,
   `W9_EDIT_USER` (accounting contacts), `W9_SEND_USER` (30/hour, **one hit per email queued**, the `QR_SHARE_EMAIL_USER`
   shape: peeked, so a request that does not fit emails nobody) and, for the public page of a share, the per-IP
-  `W9_SHARE_VIEW_IP`, `W9_SHARE_CODE_IP`, `W9_SHARE_VERIFY_IP`, `W9_SHARE_DOWNLOAD_IP` and `W9_SHARE_ZIP_IP`, charged before the
-  lookup; see "W-9 Tracker" > "Sending W-9s to accounting".
+  `W9_SHARE_VIEW_IP`, `W9_SHARE_CODE_IP` (30/hour: one accounting office behind a NAT), `W9_SHARE_VERIFY_IP`,
+  `W9_SHARE_DOWNLOAD_IP` and `W9_SHARE_ZIP_IP`, charged before the lookup, plus two **failures-only** caps per share on
+  checking a code, `W9_SHARE_VERIFY_SHARE_EMAIL_DAY` (20 a day per share and typed address) and `W9_SHARE_VERIFY_SHARE_DAY`
+  (100 a day per share), peeked before and hit only on a failure like `LOGIN_OTP_VERIFY_EMAIL_DAY` (the arithmetic is in
+  the `RATELIMIT_RULES` comment); see "W-9 Tracker" > "Sending W-9s to accounting".
 - **The per-email-address-per-day cap** on email verification (`EMAIL_VERIFICATION_START_EMAIL`) is
   enforced once, centrally, inside `apps.core.services.email_verification.start` itself (raising
   `EmailVerificationRateLimited`) rather than by each caller, within a caller-supplied
@@ -9001,10 +9004,13 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
     (`W9ShareRecipient`), never a link to a contact: changing or deleting a contact changes nothing already sent.
   - **A share** (`W9Share`: UUID, `user`, `code` unique `secrets.token_urlsafe(16)`, never reused or edited, `message`,
     `expires_at` = made + `W9Settings.share_days` (14), `revoked_at`, `forms` M2M, the zip columns `zip_status`
-    none/building/ready/failed, `zip_key`, `zip_size_bytes`, `zip_build_started_at`; `W9ShareRecipient` unique per share
+    none/building/ready/failed, `zip_key` (the **current build's own key**), `zip_size_bytes`, `zip_build_started_at` and
+    `zip_generation` (see "Verification" > step 2); `W9ShareRecipient` unique per share
     ignoring case with `last_sent_at`; `W9ShareDownload` with `form` `SET_NULL`, `is_zip`, a `label` copied at the time,
     the verified `email` and the visitor's `ip`). A share **works** (`shares.is_available`) while not revoked, not
-    expired and its owner can sign in; a W-9 trashed or deleted afterwards just stops being listed.
+    expired, its owner can sign in **and their email is confirmed** (one definition: a link whose email task would send
+    nothing reads as unavailable like an inactive owner's; `require_resendable` still tells the owner "Confirm your email
+    address ..."); a W-9 trashed or deleted afterwards just stops being listed.
   - **`shares.send_share(user, form_ids, addresses, message, charge=)`** makes **every refusal before `charge`** (a
     refused request spends no budget), in this order: the owner's email is confirmed (`Confirm your email address to
     send W-9s.`), storage is set up and the account is not paused, 1 to 200 W-9s that are the user's, finished, out of
@@ -9022,7 +9028,10 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
     taxpayer ID, not even the last 4), the absolute link and expiry in the public wording, and the line that a code is
     emailed first. **A link, never the files.** HTML autoescaped. `resend` (10 minute `RESEND_COOLDOWN`, a conditional
     `UPDATE` claim, the same budget, the share's message again) and `revoke_share` (final, idempotent, always allowed,
-    **never rate limited**, deletes the zip) follow QR codes' share emails.
+    **never rate limited**, deletes the zip) follow QR codes' share emails. **`remove_recipient`** takes one person off
+    (a conditional delete, idempotent, always allowed, never rate limited; it retires their pending code): their verified
+    sessions stop on the next request, because every request re-reads the recipients, and the download log keeps the
+    address (a copy, not a link).
   - **Owner pages**: the To send tab's bulk bar and a ready W-9's Accounting box have **Send to accounting**, which
     `hx-get`s `w9:share-new` (`/w9/shares/new/?ids=...`) into `#w9-share-modal` (core's `fragmentModal`; outside the
     filter form, which would nest forms): the ready W-9s of the ids, the contacts ticked, an addresses box, a message and
@@ -9031,8 +9040,10 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
     contact id is `Choose your own contacts.`), 429 with `Retry-After` over the budget, success a flash and
     `HX-Redirect` to the share. `w9:shares` (`/w9/shares/`: to whom, when, expires or revoked, W-9 and download
     counts, one query for the people of the page) and `w9:share` (`/w9/shares/<uuid>/`: the link with Copy, the people
-    with Resend, the W-9s, the download log **without IPs**, Revoke through the confirmation modal); resend and revoke
-    are plain POSTs that flash and redirect. Another user's share or recipient is a 404. A W-9's page lists the shares
+    with **Resend** and **Remove** (`w9:share-recipient-remove`, the confirmation modal, an active share only), the W-9s
+    (a trashed one is marked "In the Trash: not shown to recipients", a deleted one simply disappears), the download log
+    **without IPs**, Revoke through the confirmation modal); resend, remove and revoke are plain POSTs that flash and
+    redirect. Another user's share or recipient is a 404. A W-9's page lists the shares
     it was in.
   - **The public pages** (`public_urls.py`, `app_name = 'w9s'`, root-mounted: `/w9s/<code>`, `/code`, `/verify`, `/done`,
     `/files/<form id>`, `/zip`, `/zip/status`, `/zip/download`; `/w9s/` is in `TIMEZONE_MIDDLEWARE_SKIP_PREFIXES`: never
@@ -9041,32 +9052,54 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
     noindex, nofollow` and a `noindex` meta. **Every link that doesn't work** (unknown or over-long code, revoked,
     expired, owner can't sign in) is the same standalone `share_unavailable.html`, 404, byte for byte (a test pins it,
     for every endpoint). Per-IP limits are charged **before** the lookup: `W9_SHARE_VIEW_IP` (120/min, the pages),
-    `W9_SHARE_CODE_IP` (10/hour, every request for a code), `W9_SHARE_VERIFY_IP` (20 per 10 min, every attempt),
+    `W9_SHARE_CODE_IP` (30/hour, every request for a code), `W9_SHARE_VERIFY_IP` (20 per 10 min, every attempt),
     `W9_SHARE_DOWNLOAD_IP` (60/min, a file and the zip) and `W9_SHARE_ZIP_IP` (120/min, starting the zip and its 2 s poll);
-    over any a plain 429 page.
+    over any a plain 429 page. Opening the link shows the owner's account name and the number of W-9s to anyone who has
+    it (the Privacy Policy says so); a share with **no W-9 left** asks for no address and queues no code: step 1 says
+    "There are no W-9s left to download from this link."
   - **Verification** (`services/share_public.py`, the sign-in code's shape, see "Auth" > "Sign in by emailed code or
     link"): **the link alone opens nothing** (the files carry SSNs). Step 1 shows the owner's account name and how many
     W-9s, nothing else, and asks for the reader's address. `POST /w9s/<code>/code` queues `send_share_code_email` for
-    **every valid address** and always answers the same redirect to the code page; the task sends only when the address is
-    one of the share's recipients (case-insensitive), the owner's email is confirmed and a W-9 is left, through
-    `core.services.email_verification.start` with purpose `w9.share:<share id>`, 30 minutes, `rate_limit_group='w9.share'`
-    (the shared per-address daily cap; a cooldown or cap is swallowed). Queued, not sent inline, so a recipient and a
-    stranger cost the same time. The code email has a fixed subject, the code and the owner's name, **no link**. A typed
-    code is checked with `confirm_latest_by_code` (the request that queued the email never learned a row id): one
-    neutral message for no recipient, no code, wrong, expired, burned (the row's own attempt limit), replaced and used.
-    A verified reader is remembered **in the session** (`w9s_verified`: share id -> address and expiry, at most 20) until
-    the earlier of 12 hours and the share's expiry, and **every request re-checks** that the share works and the address is
-    still a recipient. **Accepted:** someone holding a share's link can burn or supersede a recipient's pending code; the
-    recipient asks again (cooldown, daily cap, the per-IP limits bound it) and nothing else is touched.
+    **every valid address** and always answers the same redirect to the code page. **Only ids go into the task**: the
+    request looks the address up among the share's recipients and queues `(share id, recipient row id)`, or, for an
+    address that is not one, the same task with `recipient_id=None` (a no-op), so a stranger's typed address is never
+    stored in `django_tasks_db` (it stays in the reader's own session, to prefill the code page). The task sends when the
+    recipient is still on the share, the share works (so the owner's email is confirmed) and a W-9 is left, through
+    `core.services.email_verification.start` with the recipient's stored address, purpose `w9.share:<share id>`, 30
+    minutes and **`rate_limit_group` = the purpose too: the daily cap of codes per address is per share**, so one leaked
+    link can't use up an accountant's budget for other owners' shares (a cooldown or cap is swallowed). Queued, not sent
+    inline, so a recipient and a stranger cost the same time. The code email has a fixed subject, the code and the owner's name, **no link**. A typed
+    code is checked with `confirm_latest_by_code` for the recipient's stored address (the request that queued the email
+    never learned a row id): one neutral message for no recipient, no code, wrong, expired, burned (the row's own attempt
+    limit), replaced, used **and a spent failure cap**. **Brute force** is bounded by the two failures-only caps per share
+    (`W9_SHARE_VERIFY_SHARE_EMAIL_DAY`, `W9_SHARE_VERIFY_SHARE_DAY`): *peeked* before a code is checked (over either, the
+    code is not even checked and the answer is the same neutral one, no hint which) and *hit* only on a failure, a stranger's
+    address included, so they reveal nothing and a right code spends nothing. **On a verified code the session key is
+    cycled** (`request.session.cycle_key()`, as `login()` does). A verified reader is remembered **in the session**
+    (`w9s_verified`: share id -> address and expiry, at most 20) until the earlier of 12 hours and the share's expiry, and
+    **every request re-checks** that the share works and the address is still a recipient. **Accepted:** someone holding
+    a share's link can burn or supersede a recipient's pending code, and use up the share's failure budget with wrong
+    guesses (its recipients then wait for the day's window, or the owner sends the W-9s again: a new share, a new
+    budget); the recipient asks again (cooldown, daily cap, the per-IP limits bound it) and nothing else is touched.
   - **Step 2** (verified only): the W-9s still on file (vendor, legal name, classification, `EIN ••4417`, signed date;
     the owner's message), **Download** each (`/files/<id>`: a `W9ShareDownload` row with the address and IP, then a 302 to a
-    short-lived presigned attachment URL named `<vendor> - <legal name>.<ext>`, never the stored file name) and **Download
+    presigned attachment URL named `<vendor> - <legal name>.<ext>`, never the stored file name, **valid 120 seconds
+    (`SHARE_DOWNLOAD_URL_SECONDS`) and with `ResponseCacheControl: no-store, private`**: the redirect is followed at once, and
+    a URL issued before a revoke or a trash must not keep working for long) and **Download
     all** (a zip built by `build_share_zip` on the `default` queue with `core.services.zip_stream`, claimed with a lease
-    like file transfer's, into `w9/users/<owner>/shares/<share id>/all.zip`, polled by an htmx partial every 2 s up to 90
-    times, not billed, logged once per download). **While the owner's storage is paused or not set up** the page says
-    `These files can't be downloaded right now.` and every download answers 503 (never why). A **trashed or restored W-9
-    drops a ready zip** (`share_zip.invalidate_for_form`, called by `actions.trash` and `restore`), and a build that
-    runs meanwhile flips to ready first and then re-reads what is on file, so no stale zip survives either order. The
+    like file transfer's, polled by an htmx partial every 2 s up to 90 times, not billed, logged once per download).
+    **Each build has its own object key** (`w9/users/<owner>/shares/<share id>/<random>.zip`, chosen by the claim and
+    kept in `zip_key`): a build reclaimed after its lease and the one it replaced never write or delete the same object,
+    one that finds it was replaced deletes only its own, the claim deletes the object of the stale build it replaces, and
+    revoking or the purge delete **everything under the share's prefix** (orphans included). **While the owner's storage is paused or not set up** the page says
+    `These files can't be downloaded right now.` and every download answers 503 (never why). **Staleness is a value,
+    not a status**: `W9Share.zip_generation` goes up on every change to what the zip must hold -- a W-9 trashed, restored
+    or deleted for good (`share_zip.invalidate_rows`, **in the same transaction as the change**, called by
+    `actions.trash`, `restore` and `lifecycle.purge_form`) and a revoke (`discard_zip`) -- **whatever `zip_status` is**,
+    `building` included, and a ready zip is dropped by the same transaction. A build reads the generation **before** it
+    reads which W-9s are on file and turns `ready` only with `UPDATE ... WHERE zip_status = 'building' AND zip_key = <its
+    key> AND zip_generation = <the one it read>`; when that matches nothing it deletes the object it wrote and puts the
+    share back to `none` for a new build. So no request is handed a zip that holds a W-9 trashed before it was served. The
     **first download by each recipient** tells the owner in-app (`notify`, source `w9`, key `w9_share_downloaded:<share id>`,
     `<email> downloaded W-9s you shared`, one savepoint, skipped for an owner who can't sign in); no email.
   - **Jobs** (`jobs.py`): `w9.purge_shares` (daily: deletes the zip of every share that is over, forgets a stuck build,
@@ -9074,12 +9107,20 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
     `apps.core.services.ip_retention.clear_old_ips` on `W9ShareDownload.ip`, 90 days). Deleting a user cascades the rows and
     the zip is under their prefix (`delete_user_storage`).
   - **Admin**: read-only `W9ContactAdmin`, `W9ShareAdmin` (inlines for the people, the W-9s and the log **with the IP**,
-    the first 6 characters of a code, no zip key). **Every W-9 Tracker admin refuses a lookup with a `code` part**
+    the first 6 characters of a code, no zip key) with the action **Revoke selected shares** behind the new permission
+    `w9.revoke_share` (`W9Share.Meta.permissions`, `has_revoke_share_permission`, also checked inside the action since an
+    action ignores `has_change_permission`): the same `shares.revoke_share` the owner's button calls (final, deletes the zip),
+    one `admin_log.log_change` per share, shares already revoked skipped and said so, no email or notice to the owner. **Every W-9 Tracker admin refuses a lookup with a `code` part**
     (`ReadOnlyModelAdmin.lookup_allowed`, Notes' rule: `?code__startswith=` or `?shares__code=` would narrow a code down).
   - **Privacy Policy and Terms**: accounting contacts, shares, the addresses they were emailed to, the code emails, the
-    download log with its IP kept 90 days, the zip, and a Terms line on sending W-9s; `TERMS_VERSION` and `EFFECTIVE_DATE`
-    are **`2026-11-30`**.
-  - **Tests**: `apps/w9/tests/test_contacts.py`, `test_shares.py` (the order of checks and that a refusal spends nothing,
+    download log with its IP kept 90 days, the zip, that the share email lists each W-9's vendor and legal name, that anyone
+    with the link sees the owner's account name and the number of W-9s before verifying, that the code goes only to the
+    recipients (a stranger's typed address is not stored), and a Terms line on sending W-9s; `TERMS_VERSION` and
+    `EFFECTIVE_DATE` are **`2026-11-30`**.
+  - **Tests**: `apps/w9/tests/test_review_370.py` (the review of phase 4: the failure caps, the per-share code budget,
+    the generation and per-build keys with the trash-during-build race, the unconfirmed owner and the empty share, URL
+    lifetimes, the session key, task arguments, removing a recipient, the admin action, the Trash marker),
+    `apps/w9/tests/test_contacts.py`, `test_shares.py` (the order of checks and that a refusal spends nothing,
     the budget per email, the cooldown and its race, revoke, availability, the task's skip cases, the email's content),
     `test_views_shares.py`, `test_share_public.py` (every unavailable case identical, headers, the same answer for a
     stranger, the code flow, the session, files, logs, notices, paused storage), `test_share_zip.py` (building, names, the

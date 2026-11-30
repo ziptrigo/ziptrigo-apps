@@ -28,3 +28,8 @@ MAX_VERIFIED_SHARES = 20
 
 #: An expired share is deleted (its download log with it) this long after it expired.
 SHARE_RETENTION_AFTER_EXPIRY = timedelta(days=90)
+
+#: How long the presigned URL of a file or zip a recipient downloads works (seconds). The redirect
+#: to it is followed at once, so two minutes is plenty; a short life keeps one that was issued
+#: before a revoke or a trash (and sits in a browser's history) from working for long.
+SHARE_DOWNLOAD_URL_SECONDS = 120

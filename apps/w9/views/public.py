@@ -16,7 +16,11 @@ date wording, and the visitor may have no account at all.
 Rate limits are per IP and charged *before* the code is looked up (made-up codes spend them too):
 `W9_SHARE_VIEW_IP` on the pages, `W9_SHARE_CODE_IP` on asking for a code, `W9_SHARE_VERIFY_IP` on
 checking one, `W9_SHARE_DOWNLOAD_IP` on a file and the zip's download, `W9_SHARE_ZIP_IP` on
-starting the zip and polling it. Over any of them a plain 429 page.
+starting the zip and polling it. Over any of them a plain 429 page. Checking a code also has two
+failures-only caps per share, which answer as a wrong code does (`services.share_public`).
+
+**A share with no W-9 left** (every one trashed or deleted) asks for no address and emails no code:
+step 1 says so instead (a holder of the link may see that).
 """
 
 from django.http import HttpResponse
@@ -72,7 +76,9 @@ def _email_step(
 ) -> HttpResponse:
     """Step 1: the reader types their address."""
     count = live_forms_of(share).count()
-    context = _context(share, stage='email', count=count, error=error, typed=typed)
+    context = _context(
+        share, stage='email', count=count, none_left=count == 0, error=error, typed=typed
+    )
     context['has_pending'] = bool(share_public.pending_email(request.session, share))
     return private(render(request, 'w9/share_page.html', context, status=status))
 
@@ -151,6 +157,9 @@ def share_code(request: HttpRequest, code: str) -> HttpResponse:
     if share is None:
         assert response is not None
         return response
+    if not live_forms_of(share).exists():
+        # Nothing to open: no code is queued, and the page says why instead of promising one.
+        return _email_step(request, share)
     typed = request.POST.get('email', '')
     email = share_public.clean_email(typed)
     if email is None:
@@ -193,6 +202,8 @@ def share_verify(request: HttpRequest, code: str) -> HttpResponse:
         return response
     if _verified(request, share) is not None:
         return private(redirect(_page_url(share)))
+    if not live_forms_of(share).exists():
+        return _email_step(request, share)
     if request.method == 'GET':
         return _code_step(request, share)
     typed = request.POST.get('email', '')
@@ -208,6 +219,9 @@ def share_verify(request: HttpRequest, code: str) -> HttpResponse:
             email=typed[:254],
             status=422,
         )
+    # As `login()` does: the verified entry lives in a session key the browser only got after
+    # proving the code (defence in depth against session fixation).
+    request.session.cycle_key()
     share_public.mark_verified(request.session, share, verified)
     return private(redirect(_page_url(share)))
 

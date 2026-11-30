@@ -126,12 +126,21 @@ def owner_can_sign_in(user: User) -> bool:
     return bool(user.is_active and user.status == User.STATUS_ACTIVE)
 
 
-def is_available(share: W9Share, now: datetime | None = None) -> bool:
-    """The share works: not revoked, not expired, and its owner's account can still sign in
-    (`share.user` is read: load it with `select_related('user')`)."""
+def _is_live(share: W9Share, now: datetime | None = None) -> bool:
+    """Not revoked, not expired, and the owner's account can still sign in."""
     if share.revoked_at is not None or share.expires_at <= (now or timezone.now()):
         return False
     return owner_can_sign_in(share.user)
+
+
+def is_available(share: W9Share, now: datetime | None = None) -> bool:
+    """The share works: not revoked, not expired, its owner's account can still sign in **and
+    their email is confirmed** (`share.user` is read: load it with `select_related('user')`).
+
+    An owner whose address changed (so is unconfirmed) has the link read as unavailable, like an
+    inactive owner's: the code email (and the files) are only for a share that may email people,
+    so the public page never promises a code the task would refuse to send."""
+    return _is_live(share, now) and bool(share.user.email_confirmed)
 
 
 def get_available(code: str) -> W9Share | None:
@@ -352,8 +361,9 @@ def _cooldown_error(wait: timedelta) -> ValidationError:
 
 
 def require_resendable(share: W9Share) -> None:
-    """The share works and its owner's email is confirmed (`share.user` is read)."""
-    if not is_available(share):
+    """The share works and its owner's email is confirmed (`share.user` is read). An unconfirmed
+    owner is told so (not that the link no longer works)."""
+    if not _is_live(share):
         raise ValidationError(NOT_WORKING_MESSAGE)
     if not share.user.email_confirmed:
         raise ValidationError(UNCONFIRMED_MESSAGE)
@@ -396,6 +406,32 @@ def resend(recipient: W9ShareRecipient, *, charge: ChargeEmails | None = None) -
         recipient.last_sent_at = now
         enqueue_after_commit(send_share_email, str(share.pk), recipient.email, now.isoformat())
     return recipient
+
+
+def remove_recipient(recipient: W9ShareRecipient) -> bool:
+    """Take one person off the share (a wrong address, someone who left): a conditional delete,
+    idempotent, always allowed and never rate limited (it only reduces who may open the W-9s).
+    Returns whether this call removed them.
+
+    It takes effect on the next request: every request of the public page re-reads the
+    recipients (`share_public.verified_email`), so a reader already verified as this address is
+    sent back to the start, and no code can be asked for or checked for it. A code already
+    emailed to them is retired too. The download log keeps the address (it is a copy, not a
+    link), so what they downloaded stays on record."""
+    from apps.core.services.email_verification import invalidate
+
+    from . import share_public
+
+    email = recipient.email
+    removed = bool(
+        W9ShareRecipient.objects.filter(pk=recipient.pk, share_id=recipient.share_id).delete()[0]
+    )
+    if removed:
+        try:
+            invalidate(email, share_public.purpose_for(recipient.share_id))
+        except Exception:
+            logger.exception('Could not retire the pending code of a removed W-9 recipient')
+    return removed
 
 
 def revoke_share(share: W9Share) -> bool:

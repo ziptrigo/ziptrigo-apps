@@ -44,8 +44,14 @@ def build(share, callbacks):
     return reload(share)
 
 
+def no_zip_objects(fake_storage, share) -> bool:
+    """Nothing is stored under the share's zip prefix."""
+    prefix = share_zip.zip_prefix(share)
+    return not [key for key in fake_storage.objects if key.startswith(prefix)]
+
+
 def entries(fake_storage, share) -> dict[str, bytes]:
-    data = fake_storage.objects[share_zip.zip_key(share)]
+    data = fake_storage.objects[reload(share).zip_key]
     archive = zipfile.ZipFile(io.BytesIO(data))
     return {name: archive.read(name) for name in archive.namelist()}
 
@@ -59,7 +65,8 @@ class TestBuilding:
         built = build(share, django_capture_on_commit_callbacks)
 
         assert built.zip_status == ZipStatus.READY
-        assert built.zip_key == f'w9/users/{funded_user.pk}/shares/{share.pk}/all.zip'
+        prefix = f'w9/users/{funded_user.pk}/shares/{share.pk}/'
+        assert built.zip_key.startswith(prefix) and built.zip_key.endswith('.zip')
         assert built.zip_size_bytes == len(fake_storage.objects[built.zip_key]) > 0
         assert sorted(entries(fake_storage, share)) == [
             'Northwind - Northwind Studio LLC.pdf',
@@ -138,7 +145,7 @@ class TestBuilding:
         share_zip.build_share_zip.call(str(share.pk))
 
         assert reload(share).zip_status == ZipStatus.NONE
-        assert share_zip.zip_key(share) not in fake_storage.objects
+        assert no_zip_objects(fake_storage, share)
 
     def test_a_task_for_a_share_that_is_not_building_is_a_no_op(self, share, fake_storage):
         share_zip.build_share_zip.call(str(share.pk))
@@ -154,7 +161,7 @@ class TestBuilding:
         built = build(share, django_capture_on_commit_callbacks)
 
         assert built.zip_status == ZipStatus.FAILED
-        assert fake_storage.aborted_uploads and share_zip.zip_key(share) not in fake_storage.objects
+        assert fake_storage.aborted_uploads and no_zip_objects(fake_storage, share)
         fake_storage.failing_reads.clear()
         assert build(share, django_capture_on_commit_callbacks).zip_status == ZipStatus.READY
 
@@ -225,7 +232,7 @@ class TestStaleness:
 
         built = reload(share)
         assert built.zip_status == ZipStatus.NONE and built.zip_key == ''
-        assert share_zip.zip_key(share) not in fake_storage.objects
+        assert no_zip_objects(fake_storage, share)
 
     def test_a_revoke_during_the_build_leaves_no_object(self, share, fake_storage, monkeypatch):
         real = share_zip.copy_stream
@@ -240,7 +247,7 @@ class TestStaleness:
         share_zip.build_share_zip.call(str(share.pk))
 
         assert reload(share).zip_status == ZipStatus.NONE
-        assert share_zip.zip_key(share) not in fake_storage.objects
+        assert no_zip_objects(fake_storage, share)
 
     def test_a_storage_error_while_dropping_is_logged_not_raised(
         self, share, forms, fake_storage, django_capture_on_commit_callbacks, caplog
@@ -316,7 +323,7 @@ class TestEndpoints:
             'https://fake-s3.test/'
         )
         asked = fake_storage.get_urls[-1]
-        assert asked['key'] == share_zip.zip_key(share) and asked['filename'] == 'W-9 forms.zip'
+        assert asked['key'] == reload(share).zip_key and asked['filename'] == 'W-9 forms.zip'
         (log,) = W9ShareDownload.objects.all()
         assert (log.is_zip, log.form_id, log.email, log.ip) == (
             True,

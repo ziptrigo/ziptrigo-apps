@@ -423,7 +423,7 @@ class TestRevoke:
         from apps.w9.services import share_zip
 
         share = send(funded_user, [form])
-        key = share_zip.zip_key(share)
+        key = share_zip.new_zip_key(share)
         fake_storage.seed(key, b'zip')
         W9Share.objects.filter(pk=share.pk).update(zip_status='ready', zip_key=key)
 
