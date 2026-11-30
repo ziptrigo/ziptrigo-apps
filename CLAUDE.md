@@ -8655,7 +8655,7 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
 
 - **Models** (`migrations/0001_initial`; every new column has a `db_default` as well as `default`, the #102
   lesson, and a test inserts rows naming only the old columns). `W9Settings` (singleton, superusers,
-  `/admin/w9/w9settings/`): `price_per_file` (1, credits per reading), `max_pdf_pages_to_ai` (3), `max_ai_attempts` (3),
+  `/admin/w9/w9settings/`): `price_per_file` (1, credits per reading), `ai_reading_enabled` (on: the switch, see "Reading a W-9"), `max_pdf_pages_to_ai` (3), `max_ai_attempts` (3),
   `max_file_bytes` (15 MB), `allowed_types` (PDF,
   JPEG, PNG, HEIC, WebP; validated in `clean()` like Receipts'), `trash_days` (30), `share_days` (14, phase 4).
   `W9Account` (pk = the user; created lazily by `services.accounts.get_account`, **the lock row**; storage billing
@@ -8681,10 +8681,15 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
   (`services.actions.clean_tin_last4`: `4417`, and the masks people copy, `••4417`, `xx4417`, `***-4417`); a number
   with **more than four digits** is refused with "Only the last 4 digits are kept." (and anything else not four
   digits with "Enter the last 4 digits of the number.") before anything is written, and the typed value is not put
-  back in the error. **The free-text fields `notes` and `address` refuse a whole number too** (`contains_full_tin`:
-  nine digits in a row, or the `NNN-NN-NNNN` / `NN-NNNNNNN` shapes with a hyphen or spaces, never across a line) with "Only
-  the last 4 digits are kept. Remove the full number." keyed to the field and never echoing the value; a ZIP or ZIP+4
-  (`12345-6789`), a ten digit phone number and the common phone formats pass. A save that is refused writes nothing, and the
+  back in the error. **Every free-text field refuses a whole number too** -- the names, "other", the two codes, the address,
+  the form revision, the notes (`clean_fields`), the sent note and a decision's note -- (`contains_full_tin`: nine digits in
+  a row, or the `NNN-NN-NNNN` / `NN-NNNNNNN` shapes with a separator between the groups, never across a line) with "Only
+  the last 4 digits are kept. Remove the full number." keyed to the field and never echoing the value. **There is one
+  definition of the shape and of the separators**, `services/tin.py`, shared by the typed path and the AI path (review of #369:
+  the AI's own copy used to miss `123–45–6789` with en dashes and so did the typed path in the names): whitespace of every
+  kind (no-break and the other Unicode spaces too), every hyphen and dash (`-`, U+2010 to U+2015, the minus sign and its
+  look-alikes) and `.`, `/`, `_`, `,` and the middle dots. A ZIP or ZIP+4
+  (`12345-6789`, `78701–1234`), a ten digit phone number and the common phone formats pass. A save that is refused writes nothing, and the
   detail view is `@sensitive_post_parameters('tin_last4')`, so a typed number never reaches an error report. The rest of the
   number stays only inside the file. The admin shows `EIN ••4417` and never a
   file key, preview key, SHA-256 or checksum (`W9FormAdmin.exclude`). **The AI is held to the same rule** ("Reading a W-9").
@@ -8840,10 +8845,20 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
 - **Reading a W-9** (phase 3b; `services/processing.py`, `ai.py`, `documents.py`; migration `0002_reading_the_form`). Receipts'
   pipeline (see "Receipts" > Processing, which has the long reasoning) applied to a W-9, **copied, not imported** (products may not
   import each other; promoting the runner to `core` is a follow-up).
-  - **On or off.** `services.ai.is_configured()`: a client was installed (tests, the e2e server) or `OPENAI_API_KEY` **and**
-    `OPENAI_W9_MODEL` (falling back to `OPENAI_RECEIPTS_MODEL`) are set. Off: `complete_upload` leaves `needs_review`, nothing is queued
-    or charged, the "Read again" button, the upload page's price line and the retry job are all absent: exactly 3a. On: `complete_upload`
-    sets `received` with a new `attempt_id` and `enqueue_processing`s it on commit. Settings `W9_AI_TIMEOUT_SECONDS` (60) and
+  - **On or off** (`services.ai.reading_enabled()`, **the one answer every place asks**): the admin's switch
+    `W9Settings.ai_reading_enabled` (default on, `db_default` too, on the singleton page) **and** `ai.is_configured()` (a client was
+    installed -- tests, the e2e server -- or `OPENAI_API_KEY` **and** `OPENAI_W9_MODEL`, falling back to `OPENAI_RECEIPTS_MODEL`, are
+    set; since that fallback is required in prod, reading is on by default at deploy and the switch is how staff turn it off).
+    Off: `complete_upload` leaves `needs_review`, nothing is queued or charged, the "Read again" button is absent (and refused:
+    "Reading W-9s is switched off on this site. Fill in the details yourself."), the upload page and the Costs page say reading is
+    off. On: `complete_upload` sets `received` with a new `attempt_id` and `enqueue_processing`s it on commit.
+    **Nothing is stranded when it goes off** (`processing.give_up_reading`): a task that runs while off (`process`) and the
+    `retry_due` job move every `received` and `waiting_for_credits` W-9, and every `processing` one older than 30 minutes (its
+    worker is gone), to `needs_review` (`ready` when it already has a vendor and a legal name), with conditional writes keyed on the
+    status and `attempt_id` it read under the row lock, and **return what the attempt was charged, once** (the `refunded_at`
+    compare-and-swap, "W-9 reading cancelled"); and `update_w9` accepts the owner's edit of such a W-9 (`actions.may_take_over`: a
+    `waiting_for_credits` one always; `received`, or a stale `processing`, while reading is off) -- a W-9 a worker is on is still
+    refused until it settles. Settings `W9_AI_TIMEOUT_SECONDS` (60) and
     `W9_AI_MAX_RETRIES` (1) (the call is on a worker, not a request); `w9.W002` warns about a key with no model (a Warning, never an Error).
   - **Queue.** `process_w9(form_id)` is `@task(queue_name='receipts')`: **the `receipts` queue and its worker are the queue for slow
     document work** (Receipts' reading, W-9s), so no worker, supervisor or compose change. The worker plus `W9_DOCUMENT_MEMORY_MB` is the
@@ -8866,29 +8881,45 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
     strict `json_schema` with every property required (`is_w9`, `form_count`, the fields, `tin_type`, **`tin_last4`**, `signed_on`,
     `form_revision`, `confidence`). **The prompt asks for the last 4 digits only and never the whole number, and the validation
     guarantees it** (`ExtractedW9`, `extra='ignore'`): `tin_last4` is kept only as exactly 4 digits (a whole 9-digit number sent anyway is
-    cut to its last 4; anything else is dropped); every free-text field has a run of 5 or more digits (joined by spaces, hyphens, dots or
-    slashes) masked to `••` + its last 4 (`mask_digit_runs`); the **address and the form revision keep their own numbers** (a ZIP, `Rev.
+    cut to its last 4; anything else is dropped); every free-text field has a run of 5 or more digits (joined by the separators of `services/tin.py`: whitespace,
+    any dash, dots, slashes, underscores, commas, middle dots) masked to `••` + its last 4 (`mask_digit_runs`), and a code that held
+    such a run is dropped; the **address and the form revision keep their own numbers** (a ZIP, `Rev.
     3-2024`) and only text *shaped like* a taxpayer ID is masked there (`redact_full_tin`: 9 digits, `NNN-NN-NNNN`, `NN-NNNNNNN`, with
-    spaces, hyphens, dots or slashes); then `processing.read_values` runs the values through `actions.clean_fields` (the rules a typed value
+    any of those separators); then `processing.read_values` runs the values through `actions.clean_fields` (the rules a typed value
     follows) and **a value it refuses is left empty rather than failing the reading**. **The raw reply is not stored** (no `ai_result`):
     only these validated fields and the confidence. A reply that doesn't parse is logged by its **length and a short SHA-256 prefix, never
     its text**, and the error raised carries no values. Bad enum values (a classification that is no choice, a TIN type, an LLC class) and
-    an unusable date (before 1990, after 2100) become "missing".
+    an unusable date (before 1990, after 2100) become "missing". **An `is_w9` that is not a boolean is an invalid reply** (a
+    transient failure, retried), never a W-9 that gets charged and filled in.
   - **The result** (`_apply_result`, under the row lock, only while `processing` for the same `attempt_id`): `form_count > 1` ->
     `failed`/`multiple_forms`; not a W-9 (or none) -> `failed`/`not_a_w9` (**both stay charged**: the AI answered); otherwise the fields
     are filled **except `user_edited_fields` and `notes`**, the classification the user chose decides what goes with it (an LLC class
     only for an LLC, "other" text only for Other), and the W-9 is `ready` when it has a vendor **and** a legal name and the confidence is
     at least `LOW_CONFIDENCE_THRESHOLD` (0.5, or the user typed the legal name), else `needs_review`. **The vendor is never filled in**:
     the page keeps *offering* a match (`lookup_vendor`), the user saves to confirm; an upload made for a vendor (`?vendor=`) keeps it. A
-    W-9 trashed while read still gets its result.
+    W-9 trashed while read still gets its result. **A re-read never blanks**: a field the reading missed (empty) keeps what the W-9
+    already holds (`_fill_fields`; the user's typed fields were already left alone), and a new classification still clears the LLC
+    class / "other" text that doesn't belong to it. **A re-read of a W-9 that was already in order is not downgraded on this
+    reading's confidence alone**: with a vendor and a legal name before, and it was sent, or the earlier reading was confident, or
+    the user typed the legal name, it stays `ready` (`sent_at` and the sent note are kept). A *failed* reading (not a W-9, several
+    forms, an error) never touches the fields at all.
   - **Failures and refunds**: `failed`/`unreadable` (`too_large` for an over-budget file) and `extraction_error` for a permanent AI error
     refund via `add_credits(tx_type=REFUND, source='w9')` guarded by a compare-and-swap on `refunded_at`, **once**; a transient error
     (timeout, 5xx, 429, a reply that isn't JSON, a child that failed in a way that says nothing about the file, an unexpected exception)
     puts it back to `received` with `next_attempt_at` (5 min / 30 min / 2 h) and `attempts + 1`; at `max_ai_attempts` it fails
-    `extraction_error`, refunded. Neither `django.tasks` retries nor `run_after` are used.
+    `extraction_error`, refunded. Neither `django.tasks` retries nor `run_after` are used. **Purge and delete forever refund a
+    reading that never came** (`processing.refund_unread_locked`, called by `lifecycle.purge_form` under the row lock before the
+    row goes, so an S3 failure rolls the refund back too): a W-9 charged for its attempt and still `received` /
+    `waiting_for_credits`, or `failed` as `unreadable` / `too_large` / `extraction_error` and never refunded, gets its credits back
+    once (the same `refunded_at` compare-and-swap); one the AI answered about keeps its charge.
   - **Jobs**: `w9.retry_due` (every 5 minutes, lease 10): queues `received` W-9s whose retry is due or that nobody queued for 15 minutes
-    (`UNQUEUED_AFTER`), and counts a W-9 `processing` for over 30 minutes (`STUCK_AFTER`) as a failed try; per-row `try/except` +
-    `logger.exception`; does nothing while reading is off. **Credits arriving**: the `credits_added` receiver also queues
+    (`UNQUEUED_AFTER`), counts a W-9 `processing` for over 30 minutes (`STUCK_AFTER`) as a failed try, and sweeps
+    `waiting_for_credits` (`queue_waiting` for each user who has such rows, skipping frozen accounts: the net under the top-up
+    receiver); per-row `try/except` + `logger.exception`. **While reading is off it queues nothing and gives up the waiting W-9s
+    instead** (see "On or off"). **The queue throttle**: `W9Form.queued_at` (migration `0003`) is set by `enqueue_processing` and
+    cleared by the claim, and neither branch of `retry_due` nor `queue_waiting` queues a W-9 whose reading was queued less than
+    `REQUEUE_AFTER` (5 minutes) ago and not yet claimed, so a backed-up `receipts` queue doesn't collect a task result per waiting
+    W-9 every run (`queue_waiting` still counts such a W-9 against the balance). **Credits arriving**: the `credits_added` receiver also queues
     `resume_account` for a user with `waiting_for_credits` W-9s, and `metering.queue_waiting` queues them **oldest first, stopping at
     the first the balance can't cover** (one already paid for its attempt costs nothing); the daily storage job's resume fallback does it
     too. Restoring a trashed `received` W-9 queues it.
@@ -8899,13 +8930,24 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
     refused request spends none of the budget; the action is repeated under the row lock. Offered on a `needs_review`, `ready` or `failed`
     W-9 through the confirmation modal that names the cost.
   - **While it is being read** the fields are the reading's: `update_w9` refuses any field but `notes` (and the vendor) for a W-9 in
-    `received`, `processing` or `waiting_for_credits` ("This W-9 is being read. Wait a moment, then edit it."), and **delete forever** and
-    the Trash purge skip one that is `processing`.
-  - **Pages.** A W-9's page shows, in place of the form and the Accounting box, a progress panel (`Reading your W-9...`, `hx-get` of the
-    page itself every 3 s, `polls` capped at 40, refreshing `#w9-panel`, the heading, `#w9-added` and, for a HEIC with no preview yet, the
-    preview), "Waiting for credits" (a Top up link, no polling), "Trying again shortly" (a retry is scheduled, no polling), or, for a
-    `failed` one, the reason and next step (`w9_ui.FAILURE_HELP`), "Your credits for this attempt were returned." when refunded, **Read
-    again** (unless `too_large`) and **Move to trash**. The dashboard's statuses are the pills **Reading**, **Waiting for credits**,
+    `received` or `processing` ("This W-9 is being read. Wait a moment, then edit it."), **except** where nothing is reading it (see
+    "On or off"); a `waiting_for_credits` W-9 is the owner's to save at any time (it leaves the queue, a charge for the attempt, if
+    any, is returned). **Delete forever** and the Trash purge skip one that is `processing`.
+  - **"Fill it in yourself instead"** (`actions.fill_in_myself`, `POST /w9/<id>/fill-in/`, `w9:fill-in`, no rate limit: one
+    owner-only write): on a W-9 *waiting for credits*, a conditional write (`waiting_for_credits` -> `needs_review`, or `ready` with a
+    vendor and a legal name) under the row lock; a worker that claimed it meanwhile wins and the page says "This W-9 is no longer
+    waiting for credits." Nothing was charged while it waited, so nothing is refunded (`release_locked` returns a charge for the
+    attempt if there is one). A later top-up no longer reads it. The waiting panel shows the button **and the form below it**.
+  - **Pages.** A W-9's page shows, in place of the form and the Accounting box *only while a worker may be reading it*, a progress
+    panel (`Reading your W-9...`, `hx-get` of the page itself every 3 s, `polls` capped at 40, refreshing `#w9-panel`, the heading,
+    `#w9-added` and, for a HEIC with no preview yet, the preview) or "Trying again shortly" (a retry is scheduled, no polling).
+    **The form, the vendor field and the Accounting box stay below a banner, never replaced by it** (`show_form`), for a W-9
+    *waiting for credits* ("Waiting for credits", a Top up link, **Fill it in yourself instead**, no polling), one **nothing is reading**
+    ("Reading is switched off", no polling, so a poll never replaces what the user is typing) and one that **failed**: the reason
+    and next step (`w9_ui.FAILURE_HELP`), "You can also fill in the details below yourself.", "Your credits for this attempt were
+    returned." when refunded, **Read again** (unless `too_large`) and **Move to trash**, and the form below with every field, the
+    vendor, "Mark as not sent" for a sent one and the 1099 decision (`can_mark_sent` is unchanged: a failed W-9 is not `ready`).
+    Saving a failed W-9 moves it to `ready` / `needs_review` and clears the failure. The dashboard's statuses are the pills **Reading**, **Waiting for credits**,
     **Failed** (All tab only: To send lists `ready` ones), the row's second line says what is going on, and the list polls itself
     (`hx-trigger="load delay:3s"`, `?polls=`, capped at 40) while a W-9 on the page is being read. The upload page says "Reading each W-9
     costs N credit(s)" (or "is free"), read live from `price_per_file`, only while reading is on, and its rows say "Uploaded, now being
@@ -8919,7 +8961,13 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
   taxpayer ID in any column, the preview, every failure and refund once, retries, `retry_due`, credits arriving, reading
   again), `test_views_reading.py` (the panels, "Read again", the dashboard's statuses and polling, the upload page),
   `test_uploads.py`, `test_actions.py` (the taxpayer-ID rules, the vendor rules, sent, trash),
-  `test_decisions.py`, `test_listing.py` (tabs, the Missing query and its query count), `test_review_fixes.py` (the review of
+  `test_decisions.py`, `test_listing.py` (tabs, the Missing query and its query count), `test_review_369.py` (the review of #369:
+  one definition of a whole taxpayer ID with en dashes, underscores, commas and middle dots typed and read, refused in every
+  free-text field; reading switched off; fill it in yourself; the form after a failure; the queue throttle and the waiting sweep;
+  refunds on purge; a re-read that never blanks or downgrades; a non-boolean `is_w9`), `test_documents_drift.py` (the child
+  runner of `documents.py` -- limits, `oom_score_adj`, the `#started` marker, the exit and signal classification, the reply
+  protocol -- compared as syntax trees with Receipts' copy, so a fix in only one fails; add a name to `SHARED` only when it must not
+  differ), `test_review_fixes.py` (the review of
   #367: a vendor gone before its lock, the lock order, the sent pill in a non-UTC zone, taxpayer IDs in free text, refusals that
   spend no upload budget, the cheap Missing count, notes through a merge, mark as sent needing a ready W-9), `test_vendor_hooks.py` (the guards, merge
   with a decision clash, the column states, the tab, the card, query counts), `test_vendor_pages.py` (the pages with the real
@@ -8929,9 +8977,9 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
   `make_receipt`); plus `apps/vendors/tests/test_activity.py`
   and `test_lookup.py`, `apps/receipts/tests/test_vendor_activity.py`, `apps/core/tests/test_legal_pages.py`), the Playwright
   `tests_e2e/test_w9.py` (upload a PDF that is read, fix the form and file it under a new vendor, a whole taxpayer ID refused, a
-  file that is not a W-9, a whole ID in the reading, mark as sent in bulk, the
+  file that is not a W-9 (then typed in under its banner), a whole ID in the reading (an en-dash one too), mark as sent in bulk, the
   decision, the vendor's page and column, a vendor with a receipt in **Missing W-9**, Trash and restore) and the AI plan
-  `tests_e2e/ai/w9.md` (W9-01 to W9-21) with VEND-14 to VEND-16, MAIL-32, NOTIF-37, ADM-71 and the costs line in BILL-35.
+  `tests_e2e/ai/w9.md` (W9-01 to W9-25) with VEND-14 to VEND-16, MAIL-32, NOTIF-37, ADM-71 and the costs line in BILL-35.
 - **Not done / follow-ups**: everything from phase 4 on; the "send to accounting" box of the
   mock (screen 4); a **Settings** page (accounting contacts: phase 4); `W9Settings.share_days` exists and is unused;
   `docs/ui-design/mocks/w9-tracker-vendors.html` screens 1 to 3, 5 and 6 are built; the document runner is a copy of

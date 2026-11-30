@@ -42,7 +42,7 @@ is at-least-once and its backends don't retry, so everything here is written to 
 
 import logging
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -61,7 +61,7 @@ from apps.core.services.storage import ObjectTooLargeError
 from ..models import FailureReason, TaxClassification, W9Form, W9Settings, W9Status
 from . import ai, documents, sniff
 from .accounts import add_stored_bytes, get_account
-from .actions import clean_fields
+from .actions import clean_fields, settled_status
 from .storage import get_storage, preview_key
 
 logger = logging.getLogger(__name__)
@@ -78,6 +78,9 @@ RETRY_BACKOFF = (timedelta(minutes=5), timedelta(minutes=30), timedelta(hours=2)
 STUCK_AFTER = timedelta(minutes=30)
 #: A `received` W-9 nobody queued for this long (a queueing failure) is queued again.
 UNQUEUED_AFTER = timedelta(minutes=15)
+#: A W-9 queued and not yet claimed is queued again at most this often (`W9Form.queued_at`), so a
+#: backed-up queue doesn't collect a task result per waiting W-9 every `retry_due` run.
+REQUEUE_AFTER = timedelta(minutes=5)
 
 #: `CreditTransaction.description` is a 255-character column.
 _DESCRIPTION_MAX = 255
@@ -91,6 +94,7 @@ _BOOKKEEPING_FIELDS = [
     'attempts',
     'next_attempt_at',
     'processing_started_at',
+    'queued_at',
     'last_error',
     'refunded_at',
     'ai_confidence',
@@ -120,8 +124,17 @@ def retry_delay(failures: int) -> timedelta:
 
 
 def enqueue_processing(form_id: object) -> None:
-    """Queue `process_w9` once the surrounding transaction (if any) has committed."""
+    """Queue `process_w9` once the surrounding transaction (if any) has committed, and note when
+    (`queued_at`, which the claim clears) so `retry_due` and `queue_waiting` don't queue it again
+    for `REQUEUE_AFTER`."""
+    W9Form.objects.filter(pk=form_id).update(queued_at=timezone.now())
     enqueue_after_commit(process_w9, str(form_id))
+
+
+def recently_queued(form: W9Form, now: datetime | None = None) -> bool:
+    """Whether its reading was queued less than `REQUEUE_AFTER` ago and not yet claimed."""
+    queued = form.queued_at
+    return queued is not None and queued > (now or timezone.now()) - REQUEUE_AFTER
 
 
 def _description(prefix: str, form: W9Form) -> str:
@@ -136,7 +149,11 @@ def process_w9(form_id: str) -> None:
 
 def process(form_id: str) -> None:
     """The body of `process_w9`. Safe to call for any W-9 in any state: it does nothing unless it
-    wins the claim."""
+    wins the claim. While reading is off (switched off, or the AI not configured) it reads nothing:
+    a W-9 it was queued for is given up for the user to fill in (`give_up_reading`)."""
+    if not ai.reading_enabled():
+        give_up_reading(form_id)
+        return
     form = claim(form_id)
     if form is None:
         return
@@ -164,7 +181,12 @@ def claim(form_id: object) -> W9Form | None:
             status__in=[W9Status.RECEIVED, W9Status.WAITING_FOR_CREDITS],
             uploaded=True,
             deleted_at__isnull=True,
-        ).update(status=W9Status.PROCESSING, processing_started_at=now, next_attempt_at=None)
+        ).update(
+            status=W9Status.PROCESSING,
+            processing_started_at=now,
+            next_attempt_at=None,
+            queued_at=None,
+        )
         if not claimed:
             return None
         form = W9Form.objects.select_related('user').get(pk=form_id)
@@ -341,6 +363,12 @@ def _apply_result(form_id: object, attempt_id: UUID | None, extracted: ai.Extrac
         form = _lock_current(form_id, attempt_id)
         if form is None:
             return
+        # What it was before this reading, for "a re-read of a W-9 the user already had in order":
+        # the earlier reading's confidence, and whether it had a vendor and a legal name.
+        earlier_confident = (
+            form.ai_confidence is not None and form.ai_confidence >= LOW_CONFIDENCE_THRESHOLD
+        )
+        was_complete = form.vendor_id is not None and bool(form.legal_name.strip())
         form.ai_confidence = extracted.confidence
         form.next_attempt_at = None
         form.processing_started_at = None
@@ -356,16 +384,32 @@ def _apply_result(form_id: object, attempt_id: UUID | None, extracted: ai.Extrac
             _fill_fields(form, extracted)
             edited = set(form.user_edited_fields or [])
             confident = extracted.confidence >= LOW_CONFIDENCE_THRESHOLD or 'legal_name' in edited
+            # A re-read of a W-9 that was already in order (sent, or read confidently, or typed in
+            # by the user) is not downgraded on this reading's confidence alone: its vendor and
+            # legal name survive a reading (`_fill_fields` never blanks a field), `sent_at` stays.
+            already_in_order = was_complete and (
+                form.sent_at is not None or earlier_confident or 'legal_name' in edited
+            )
             complete = form.vendor_id is not None and bool(form.legal_name.strip())
-            form.status = W9Status.READY if complete and confident else W9Status.NEEDS_REVIEW
+            form.status = (
+                W9Status.READY
+                if complete and (confident or already_in_order)
+                else W9Status.NEEDS_REVIEW
+            )
             form.failure_reason = ''
         form.save(update_fields=_SAVE_FIELDS)
 
 
 def _fill_fields(form: W9Form, extracted: ai.ExtractedW9) -> None:
-    """Copy the read values onto `form`, except the fields the user typed."""
+    """Copy the read values onto `form`, except the fields the user typed. **A field this reading
+    missed (empty) keeps what the W-9 already holds**: a re-read never blanks an address or a name
+    an earlier reading found and the user may have confirmed by saving."""
     edited = set(form.user_edited_fields or [])
     values = read_values(extracted)
+    for name, value in values.items():
+        current = getattr(form, name)
+        if name not in edited and value in ('', None) and current not in ('', None):
+            values[name] = current
     classification = (
         form.tax_classification if 'tax_classification' in edited else values['tax_classification']
     )
@@ -385,7 +429,7 @@ def _fill_fields(form: W9Form, extracted: ai.ExtractedW9) -> None:
 # -- 5-6. Failures, retries, refunds --------------------------------------------------------------
 
 
-def _refund_locked(form: W9Form) -> None:
+def _refund_locked(form: W9Form, description: str = 'W-9 could not be read') -> None:
     """Give back what the current attempt cost, once (compare-and-swap on `refunded_at`)."""
     if not form.credits_charged or form.charged_attempt_id != form.attempt_id:
         return
@@ -398,9 +442,83 @@ def _refund_locked(form: W9Form) -> None:
         form.user,
         form.credits_charged,
         tx_type=CreditTransactionType.REFUND,
-        description=_description('W-9 could not be read', form),
+        description=_description(description, form),
         source='w9',
     )
+
+
+def release_locked(form: W9Form) -> None:
+    """Take a locked W-9 that is waiting to be read (or whose reading was given up) out of the
+    reading: any charge for the current attempt that never produced a reading is returned, once,
+    and the scheduling fields are cleared. Does not save, and does not set the status: the caller
+    decides where the W-9 goes (`settled_status`)."""
+    _refund_locked(form, 'W-9 reading cancelled')
+    form.next_attempt_at = None
+    form.processing_started_at = None
+    form.queued_at = None
+    form.last_error = ''
+
+
+#: Failures that come without an answer from the AI: refunded when they happen (a W-9 that
+#: failed so and still carries a charge is refunded when it is purged).
+_REFUNDABLE_FAILURES = (
+    FailureReason.UNREADABLE,
+    FailureReason.TOO_LARGE,
+    FailureReason.EXTRACTION_ERROR,
+)
+
+
+def refund_unread_locked(form: W9Form) -> bool:
+    """For a locked W-9 about to be deleted for good: a charge for an attempt that never produced
+    a reading (it is still waiting, or between retries, or failed without an answer and was never
+    refunded) is returned, once (compare-and-swap on `refunded_at`, like every refund). A W-9 the
+    AI did answer about (read, needs review, not a W-9, several forms) keeps its charge: the work
+    was done. Returns whether a refund was made."""
+    unread = form.status in (W9Status.RECEIVED, W9Status.WAITING_FOR_CREDITS) or (
+        form.status == W9Status.FAILED and form.failure_reason in _REFUNDABLE_FAILURES
+    )
+    if not unread or form.refunded_at is not None:
+        return False
+    _refund_locked(form, 'W-9 deleted before it was read')
+    return form.refunded_at is not None
+
+
+def give_up_reading(form_id: object, *, stuck_after: timedelta = STUCK_AFTER) -> bool:
+    """Reading is off: move a W-9 that is `received`, `waiting_for_credits` or `processing` for
+    longer than `stuck_after` (its worker is gone) to where the user fills it in -- `needs_review`,
+    or `ready` when it already has a vendor and a legal name -- and return what was charged for
+    the attempt, once. A conditional write keyed on the status and attempt it read under the lock,
+    so a worker finishing at the same moment wins. Returns whether it moved."""
+    cutoff = timezone.now() - stuck_after
+    with transaction.atomic():
+        form = (
+            W9Form.objects.select_for_update(of=('self',))
+            .select_related('user')
+            .filter(pk=form_id, uploaded=True)
+            .first()
+        )
+        if form is None:
+            return False
+        if form.status == W9Status.PROCESSING:
+            if form.processing_started_at is None or form.processing_started_at >= cutoff:
+                return False  # a worker is (probably) still on it
+        elif form.status not in (W9Status.RECEIVED, W9Status.WAITING_FOR_CREDITS):
+            return False
+        status = settled_status(has_vendor=form.vendor_id is not None, legal_name=form.legal_name)
+        won = W9Form.objects.filter(
+            pk=form.pk, status=form.status, attempt_id=form.attempt_id
+        ).update(
+            status=status,
+            failure_reason='',
+            next_attempt_at=None,
+            processing_started_at=None,
+            queued_at=None,
+            last_error='',
+            updated_at=timezone.now(),
+        )
+        if won:
+            release_locked(form)
+        return bool(won)
 
 
 def _fail_locked(form: W9Form, reason: str, detail: str = '', *, refund: bool = False) -> None:

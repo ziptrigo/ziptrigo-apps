@@ -264,7 +264,7 @@ class TestCosts:
 
     def test_the_reading_line_says_when_reading_is_not_switched_on(self, funded_user):
         note = cost_section(funded_user).lines[0].note
-        assert 'not switched on' in note and 'nothing is charged' in note
+        assert 'switched off' in note and 'nothing is charged' in note
 
     def test_it_does_not_create_an_account(self, funded_user):
         cost_section(funded_user)

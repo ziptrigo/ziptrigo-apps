@@ -49,7 +49,7 @@ from apps.core.services.queue import enqueue_after_commit
 from ..models import W9Account, W9Form, W9Settings, W9Status
 from . import ai
 from .emails import send_storage_paused_email
-from .processing import enqueue_processing
+from .processing import enqueue_processing, recently_queued
 
 logger = logging.getLogger(__name__)
 
@@ -191,20 +191,23 @@ def resume(user_id: str) -> bool:
 
 def queue_waiting(user_id: str) -> int:
     """Queue the user's `waiting_for_credits` W-9s for reading, oldest first, stopping at the first
-    one the balance can't cover (one already paid for this attempt costs nothing). Returns how many
-    were queued. Does nothing while the account is still frozen or when reading is off."""
+    one the balance can't cover (one already paid for this attempt costs nothing). One queued less
+    than `REQUEUE_AFTER` ago and not yet claimed is counted against the balance but not queued again.
+    Returns how many were queued. Does nothing while the account is still frozen or when reading is
+    off."""
     try:
         user = User.objects.get(pk=UUID(user_id))
     except User.DoesNotExist, ValueError:
         return 0
     if (
-        not ai.is_configured()
+        not ai.reading_enabled()
         or W9Account.objects.filter(user=user, frozen_at__isnull=False).exists()
     ):
         return 0
     price = W9Settings.load().price_per_file
     balance = get_balance(user)
     queued = 0
+    now = timezone.now()
     waiting = W9Form.objects.filter(
         user=user, status=W9Status.WAITING_FOR_CREDITS, uploaded=True, deleted_at__isnull=True
     ).order_by('created_at', 'id')
@@ -213,6 +216,8 @@ def queue_waiting(user_id: str) -> int:
         if cost > balance:
             break
         balance -= cost
+        if recently_queued(form, now):
+            continue
         enqueue_processing(form.pk)
         queued += 1
     return queued

@@ -50,6 +50,7 @@ from ..services import (
     current_tax_year,
     decisions_for,
     download_url,
+    fill_in_myself,
     get_account,
     mark_sent,
     mark_unsent,
@@ -58,6 +59,7 @@ from ..services import (
     trash,
     update_w9,
 )
+from ..services.actions import FILL_IN_GONE, may_take_over
 from ..services.listing import live_forms
 from ..services.storage import is_configured
 from .common import form_error_lines, message_response, owned_form, render_page
@@ -145,6 +147,7 @@ def detail_context(request: AuthenticatedHttpRequest, form: W9Form) -> dict:
             .order_by(F('signed_on').desc(nulls_last=True), '-created_at')
         )
     config = W9Settings.load()
+    reading = ai.reading_enabled(config)
     in_progress = form.in_progress
     trashed = form.deleted_at is not None
     try:
@@ -152,8 +155,11 @@ def detail_context(request: AuthenticatedHttpRequest, form: W9Form) -> dict:
     except ValueError:
         polls = 0
     poll_url = ''
+    # A W-9 the user may fill in meanwhile keeps its form: a poll would replace it under their hands.
+    show_form = not in_progress or may_take_over(form)
     if (
-        form.status in (W9Status.RECEIVED, W9Status.PROCESSING)
+        not show_form
+        and form.status in (W9Status.RECEIVED, W9Status.PROCESSING)
         and not form.retry_scheduled
         and polls < _MAX_AUTO_POLLS
     ):
@@ -161,12 +167,17 @@ def detail_context(request: AuthenticatedHttpRequest, form: W9Form) -> dict:
     return {
         'w9': form,
         'in_progress': in_progress,
+        'waiting': form.status == W9Status.WAITING_FOR_CREDITS,
+        'reading_off': not reading,
         'failed': form.status == W9Status.FAILED,
+        # A W-9 being read right now has no form; one waiting for credits, one failed and one
+        # nothing is reading (reading off) keep it (see `detail.html`).
+        'show_form': show_form,
         'poll_url': poll_url,
         'refunded': form.refunded_at is not None,
         'price_per_file': config.price_per_file,
         'can_reprocess': (
-            ai.is_configured()
+            reading
             and not trashed
             and not in_progress
             and form.uploaded
@@ -190,7 +201,7 @@ def detail_context(request: AuthenticatedHttpRequest, form: W9Form) -> dict:
         'dashboard_url': reverse('w9:dashboard'),
         'self_url': reverse('w9:detail', args=[form.pk]),
         'notes_max': MAX_NOTES_LENGTH,
-        'missing': form.missing_required_fields if form.status != W9Status.FAILED else [],
+        'missing': form.missing_required_fields,
         'trash_days': config.trash_days,
         'can_mark_sent': form.status == W9Status.READY,
         'show_other': form.tax_classification == TaxClassification.OTHER,
@@ -289,8 +300,9 @@ def _reprocess_refusal(request: AuthenticatedHttpRequest, form: W9Form, exc: Exc
         return _fail(
             request, form, "You don't have enough credits to read this W-9 again.", top_up=True
         )
-    assert isinstance(exc, ValidationError)
-    return _fail(request, form, exc.messages)
+    if isinstance(exc, ValidationError):
+        return _fail(request, form, exc.messages)
+    raise exc
 
 
 @login_required
@@ -312,6 +324,24 @@ def reprocess_form(request: AuthenticatedHttpRequest, form_id: str) -> HttpRespo
     except (AccountFrozenError, InsufficientCreditsError, ValidationError) as exc:
         return _reprocess_refusal(request, form, exc)
     messages.success(request, 'Reading the W-9 again. This usually takes a few seconds.')
+    return hx_redirect(request, reverse('w9:detail', args=[form.pk]))
+
+
+@login_required
+@require_POST
+def fill_in_form(request: AuthenticatedHttpRequest, form_id: str) -> HttpResponse:
+    """ "Fill it in yourself instead": cancel the pending reading of a W-9 waiting for credits and
+    show its form. Nothing was charged while it waited, so nothing is refunded; a W-9 a worker
+    claimed meanwhile is simply read (the page says so). No rate limit: one owner-only write."""
+    form = owned_form(request, form_id)
+    try:
+        done = fill_in_myself(form)
+    except ValidationError as exc:
+        return _fail(request, form, exc.messages)
+    if done:
+        messages.success(request, 'Fill in the details below. Nothing was charged.')
+    else:
+        messages.info(request, FILL_IN_GONE)
     return hx_redirect(request, reverse('w9:detail', args=[form.pk]))
 
 

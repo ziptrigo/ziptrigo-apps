@@ -75,11 +75,14 @@
     <div class="min-w-0">
         <div id="w9-form-msg" class="mb-4 text-sm" aria-live="polite"></div>
         <div id="w9-panel">
+            {% comment %} The banner for a failed reading or a pending one goes above the form, never in place of it: the user can
+               always type the W-9 in (and file it, mark it sent, decide on a 1099). Only a W-9 being read right now has no form. {% endcomment %}
             {% if failed %}
             {% include 'w9/partials/detail_failed.html' %}
             {% elif in_progress %}
             {% include 'w9/partials/detail_progress.html' %}
-            {% else %}
+            {% endif %}
+            {% if show_form %}
             {% include 'w9/partials/detail_form.html' %}
             {% include 'w9/partials/detail_accounting.html' %}
             {% endif %}

@@ -53,7 +53,20 @@ class W9Settings(models.Model):
             verbose_name='Price per file (credits)',
             help_text='Credits charged each time a W-9 is read automatically (once per reading, '
             'refunded when the reading fails without an answer). 0 makes it free. Reading is '
-            'off while the AI is not configured: then nothing is charged.',
+            'off while the AI is not configured or switched off: then nothing is charged.',
+        ),
+    )
+    ai_reading_enabled = cast(
+        bool,
+        models.BooleanField(
+            default=True,
+            db_default=True,
+            verbose_name='Read W-9s with AI',
+            help_text='The switch for reading uploaded W-9s automatically. Reading also needs the '
+            'AI to be configured on the server (OPENAI_API_KEY and a model). When it is off, '
+            'every upload goes to "Needs review" for the user to fill in, nothing is charged, '
+            'and W-9s still waiting to be read are moved to "Needs review" (credits already '
+            'charged for them are returned).',
         ),
     )
     max_pdf_pages_to_ai = cast(

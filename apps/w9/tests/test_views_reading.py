@@ -134,7 +134,7 @@ class TestUploadPage:
 
 
 class TestThePanels:
-    def test_a_w9_being_read_shows_progress_and_polls_not_the_form(self, web, make_w9):
+    def test_a_w9_being_read_shows_progress_and_polls_not_the_form(self, web, make_w9, reader):
         form = make_w9(status=W9Status.PROCESSING)
 
         content = web.get(url(form)).content.decode()
@@ -146,7 +146,7 @@ class TestThePanels:
         assert 'id="w9-accounting"' not in content
         assert 'w9-reprocess' not in content
 
-    def test_the_poll_counts_up_and_stops(self, web, make_w9):
+    def test_the_poll_counts_up_and_stops(self, web, make_w9, reader):
         form = make_w9(status=W9Status.RECEIVED)
 
         assert '?polls=6"' in web.get(url(form), {'polls': 5}).content.decode()
@@ -154,12 +154,12 @@ class TestThePanels:
         assert 'hx-get="' + url(form) not in stopped
         assert 'taking longer than usual' in stopped
 
-    def test_a_poll_that_is_not_a_number_starts_over(self, web, make_w9):
+    def test_a_poll_that_is_not_a_number_starts_over(self, web, make_w9, reader):
         form = make_w9(status=W9Status.RECEIVED)
 
         assert '?polls=1"' in web.get(url(form), {'polls': 'x'}).content.decode()
 
-    def test_a_retry_that_is_scheduled_says_so_and_does_not_poll(self, web, make_w9):
+    def test_a_retry_that_is_scheduled_says_so_and_does_not_poll(self, web, make_w9, reader):
         form = make_w9(
             status=W9Status.RECEIVED, next_attempt_at=timezone.now() + timedelta(minutes=5)
         )
@@ -180,7 +180,7 @@ class TestThePanels:
         assert '/billing/credits/?tab=history' in content
         assert 'hx-trigger="every 3s"' not in content
 
-    def test_the_poll_also_refreshes_a_preview_that_is_not_there_yet(self, web, make_w9):
+    def test_the_poll_also_refreshes_a_preview_that_is_not_there_yet(self, web, make_w9, reader):
         heic = make_w9(
             status=W9Status.PROCESSING, content_type='image/heic', original_filename='w9.heic'
         )
@@ -200,15 +200,20 @@ class TestThePanels:
             (FailureReason.EXTRACTION_ERROR, "couldn't read this W-9", 'again in a moment'),
         ],
     )
-    def test_a_failed_w9_says_why_and_what_next(self, web, make_w9, reason, text, step):
+    def test_a_failed_w9_says_why_and_what_next_above_its_form(
+        self, web, make_w9, reason, text, step
+    ):
         form = make_w9(status=W9Status.FAILED, failure_reason=reason)
 
         content = unescape(web.get(url(form)).content.decode())
 
         assert text in content and step in content
         assert 'data-w9-failed' in content
-        assert 'name="legal_name"' not in content
         assert 'Move to trash' in content
+        # The banner is *above* the form, never in place of it: the details can be typed in.
+        assert 'name="legal_name"' in content
+        assert 'id="w9-accounting"' in content
+        assert content.index('data-w9-failed') < content.index('name="legal_name"')
 
     def test_a_failed_w9_that_was_refunded_says_so(self, web, make_w9):
         form = make_w9(
@@ -380,7 +385,7 @@ class TestReprocessView:
         response = web.post(url(make_w9(), 'w9:reprocess'), **HTMX)
 
         assert response.status_code == 422
-        assert "isn't set up" in unescape(response.content.decode())
+        assert 'switched off on this site' in unescape(response.content.decode())
 
     def test_the_rate_limit_is_charged_after_the_checks_and_stops_a_flood(
         self, web, form, settings, ratelimit_clock, django_capture_on_commit_callbacks

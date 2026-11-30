@@ -16,6 +16,7 @@ from apps.vendors.models import Vendor
 from apps.vendors.services import lock_vendor
 
 from ..models import MAX_DECISION_NOTE_LENGTH, Decision, W9Decision
+from .actions import refuse_full_tin
 from .errors import UnknownVendorError
 
 #: How many tax years back (besides the current one) a decision can be set for.
@@ -62,6 +63,7 @@ def set_decision(
         raise ValidationError(
             {'note': f'Keep the note to {MAX_DECISION_NOTE_LENGTH} characters or fewer.'}
         )
+    refuse_full_tin('note', note)
     with transaction.atomic():
         # Vendor first, then this app's rows: the order a merge of the vendor takes too.
         locked = lock_vendor(vendor.pk)

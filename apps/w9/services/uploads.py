@@ -255,7 +255,7 @@ def complete_upload(form: W9Form) -> W9Form:
     if form.content_type and sniffed != form.content_type:
         _reject(form, "The file's contents do not match its type.")
 
-    reading = ai.is_configured()
+    reading = ai.reading_enabled(config)
     with transaction.atomic():
         won = W9Form.objects.filter(pk=form.pk, uploaded=False).update(
             uploaded=True,

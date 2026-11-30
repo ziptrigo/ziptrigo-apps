@@ -6,7 +6,7 @@ made of one line of text (`apps.receipts.tests.samples.text_pdf_bytes(<line>)`):
 - `NOT A W-9`: the model says it is not a W-9 (`failed`, not refunded);
 - `TWO FORMS`: two forms in one file (`failed`, not refunded);
 - `BUSY`: a transient failure, **once** per process (the retry then reads it);
-- `WHOLE TIN`: a reading that stuffs a whole taxpayer ID into the name and the address (the masks
+- `WHOLE TIN`: a reading that stuffs a whole taxpayer ID into the names (one with en dashes) and the address (the masks
   keep only ``6789``; it is otherwise the readable one);
 - **anything else** (an image, a PDF with other text): a *blank* reading -- the model found nothing
   it could read, confidence 0 -- so the W-9 is left to fill in by hand, as before reading existed.
@@ -58,6 +58,7 @@ def install_w9_reader() -> None:
             if WHOLE_TIN_MARKER in text:
                 values.update(
                     legal_name=f'{NORTHWIND} 12-3456789',
+                    business_name='Northwind Studio 123\u201345\u20136789',  # en dashes
                     address='410 Harbor St\n123-45-6789\nPortland, OR 97201',
                     tin_last4='12-3456789',
                 )

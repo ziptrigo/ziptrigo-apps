@@ -318,7 +318,8 @@ class TestApplyingTheReading:
 
         form = reload(form)
         assert form.legal_name == 'Northwind Studio Inc'
-        assert form.business_name == ''
+        # ... but a field this reading missed keeps what the earlier one found.
+        assert form.business_name == 'Northwind Studio'
 
     def test_the_result_of_a_superseded_attempt_is_dropped(self, received, reader):
         form = received()
@@ -790,14 +791,15 @@ class TestStuckAndRetryDue:
         assert seen == [second.pk]
         assert 'Failed to queue W-9' in caplog.text
 
-    def test_it_does_nothing_while_reading_is_off(self, received, queued, monkeypatch):
+    def test_it_queues_nothing_while_reading_is_off(self, received, queued, monkeypatch):
         form = received(next_attempt_at=timezone.now() - timedelta(minutes=1))
         monkeypatch.setattr(ai, '_client', None)
 
         jobs.retry_due()
 
         assert queued == []
-        assert reload(form).status == W9Status.RECEIVED
+        # ... it moves the W-9 on for its owner to fill in (see `TestReadingSwitchedOff`).
+        assert reload(form).status == W9Status.NEEDS_REVIEW
 
 
 class TestCreditsArriving:
@@ -968,7 +970,7 @@ class TestReprocess:
         form = received(status=W9Status.NEEDS_REVIEW)
         monkeypatch.setattr(ai, '_client', None)
 
-        with pytest.raises(ValidationError, match="isn't set up"):
+        with pytest.raises(ValidationError, match='switched off on this site'):
             check_reprocess(form)
 
     def test_a_failed_w9_that_is_read_again_loses_its_failure(

@@ -194,19 +194,41 @@ def test_a_file_that_is_not_a_w9_fails_and_can_be_read_again(
 
     expect(page.locator('[data-w9-failed]')).to_contain_text("This doesn't look like a W-9.")
     expect(page.locator('#w9-heading')).to_contain_text('Failed')
-    expect(page.locator('#w9-form')).to_have_count(0)  # no form to type into
+    # The banner is above the form, not in place of it: the details can be typed in.
+    expect(page.locator('#w9-form')).to_be_visible()
+    expect(page.locator('#w9-accounting')).to_be_visible()
     expect(page.locator('#w9-preview iframe')).to_be_visible()
 
     # "Read again" asks first, names the cost, and reads it again (still not a W-9).
     page.click('#w9-reprocess')
-    expect(page.locator('[role="dialog"]')).to_contain_text('This costs 1 credit.')
-    page.click('[role="dialog"] button[type="submit"]')
+    dialog = page.locator(
+        '[aria-labelledby="confirm-modal-title"]'
+    )  # (the form has a calendar too)
+    expect(dialog).to_contain_text('This costs 1 credit.')
+    dialog.locator('button[type="submit"]').click()
     expect(page.locator('body')).to_contain_text('Reading the W-9 again.')
     expect(page.locator('[data-w9-failed]')).to_contain_text("This doesn't look like a W-9.")
 
     # The dashboard's All tab lists it with its status.
     page.goto(f'{url}/w9/?status=all&q=not-a-w9')
     expect(page.locator('#w9-list')).to_contain_text('Failed')
+    page.click('#w9-list a:has-text("not-a-w9")')
+
+    # A whole taxpayer ID written with en dashes is refused in a name, like a hyphenated one.
+    page.fill('#id_legal_name', 'Typed Name 123\u201345\u20136789')
+    page.click('#w9-form button[type="submit"]')
+    expect(page.locator('#w9-form-msg')).to_contain_text(
+        'Legal name: Only the last 4 digits are kept. Remove the full number.'
+    )
+    expect(page.locator('#w9-form-msg')).not_to_contain_text('6789')
+
+    # Typing it in instead works: the failure goes and it is ready to send.
+    page.fill('#id_vendor', f'Typed in {uuid.uuid4().hex[:6]}')
+    page.fill('#id_legal_name', 'Typed Name LLC')
+    page.click('#w9-form button[type="submit"]')
+    expect(page.locator('body')).to_contain_text('Saved.')
+    expect(page.locator('[data-w9-failed]')).to_have_count(0)
+    expect(page.locator('#w9-heading')).to_contain_text('To send')
 
 
 def test_a_whole_taxpayer_id_in_the_reading_is_never_kept(
@@ -219,7 +241,9 @@ def test_a_whole_taxpayer_id_in_the_reading_is_never_kept(
 
     expect(page.locator('#w9-form')).to_be_visible(timeout=30000)
     expect(page.locator('#id_legal_name')).to_have_value(f'{NORTHWIND} ••6789')
+    expect(page.locator('#id_business_name')).to_have_value('Northwind Studio ••6789')
     expect(page.locator('#id_address')).to_have_value('410 Harbor St\n••6789\nPortland, OR 97201')
     expect(page.locator('#id_tin_last4')).to_have_value('6789')
     content = page.content()
     assert '12-3456789' not in content and '123-45-6789' not in content
+    assert '123\u201345' not in content

@@ -70,7 +70,7 @@ def upload_page(request: AuthenticatedHttpRequest) -> HttpResponse:
             ),
             'list_url': reverse('w9:dashboard'),
             'vendor': vendor,
-            'reading_on': ai.is_configured(),
+            'reading_on': ai.reading_enabled(config),
             'price_per_file': config.price_per_file,
         },
     )

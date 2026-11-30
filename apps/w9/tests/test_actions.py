@@ -4,6 +4,7 @@ import pytest
 from django.core.exceptions import ValidationError
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from apps.vendors.models import Vendor, VendorAlias
 from apps.vendors.services import normalize_key
@@ -258,11 +259,9 @@ class TestUpdateW9:
         assert saved.vendor is not None and saved.vendor.name == 'ACME'
         assert saved.notes == 'asked for a new one'
 
-    @pytest.mark.parametrize(
-        'status', [W9Status.RECEIVED, W9Status.PROCESSING, W9Status.WAITING_FOR_CREDITS]
-    )
-    def test_the_fields_of_a_w9_being_read_are_not_editable(self, make_w9, status):
-        form = make_w9(status=status)
+    @pytest.mark.parametrize('status', [W9Status.RECEIVED, W9Status.PROCESSING])
+    def test_the_fields_of_a_w9_being_read_are_not_editable(self, make_w9, reader, status):
+        form = make_w9(status=status, processing_started_at=timezone.now())
 
         with pytest.raises(ValidationError, match='is being read'):
             update_w9(form, {'legal_name': 'ACME'})

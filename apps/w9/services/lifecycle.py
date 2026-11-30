@@ -13,6 +13,7 @@ from apps.vendors.services import drop_if_orphan
 
 from ..models import W9Form, W9Status
 from .accounts import add_stored_bytes
+from .processing import refund_unread_locked
 from .storage import get_storage, user_prefix
 
 logger = logging.getLogger(__name__)
@@ -20,7 +21,8 @@ logger = logging.getLogger(__name__)
 
 def purge_form(form: W9Form, *, trashed_before: datetime | None = None) -> bool:
     """Delete `form` for good: its file (and the preview made from a HEIC) from S3, its row, and
-    its bytes from the account's storage count; an unvetted vendor it was the last use of goes too (a vetted one is the user's).
+    its bytes from the account's storage count, and a charge for a reading that never came back (see
+    `processing.refund_unread_locked`); an unvetted vendor it was the last use of goes too (a vetted one is the user's).
 
     `form` may be a stale instance (the `purge_trash` job loads a batch, then purges one at a
     time), so everything is decided from the row as it is *now*, under its lock: it must still be in
@@ -35,6 +37,7 @@ def purge_form(form: W9Form, *, trashed_before: datetime | None = None) -> bool:
         # unanswered). The next run of the job, or the user a minute later, finds it settled.
         trashed = (
             W9Form.objects.select_for_update(of=('self',))
+            .select_related('user')
             .filter(pk=form.pk, deleted_at__isnull=False)
             .exclude(status=W9Status.PROCESSING)
         )
@@ -43,6 +46,9 @@ def purge_form(form: W9Form, *, trashed_before: datetime | None = None) -> bool:
         current = trashed.first()
         if current is None:
             return False
+        # What was charged for a reading that never came is returned (once, before the row goes:
+        # the refund's compare-and-swap is on it; an S3 failure below rolls both back).
+        refund_unread_locked(current)
         if current.file_key:
             get_storage().delete_object(current.file_key)
         if current.preview_key:

@@ -9,12 +9,13 @@ from . import ai
 
 
 def cost_section(user: User) -> CostSection:
-    price = W9Settings.load().price_per_file
+    config = W9Settings.load()
+    price = config.price_per_file
     reading_note = (
         "Charged when a W-9 is uploaded. A file that can't be read is refunded."
-        if ai.is_configured()
-        else 'Reading is not switched on on this site yet: you fill in the details yourself and '
-        'nothing is charged.'
+        if ai.reading_enabled(config)
+        else 'Reading is switched off on this site: you fill in the details yourself and nothing '
+        'is charged.'
     )
     lines = [
         charge('Read a W-9 with AI', price, 'per file', reading_note),

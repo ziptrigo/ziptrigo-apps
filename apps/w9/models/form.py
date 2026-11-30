@@ -211,6 +211,15 @@ class W9Form(models.Model):
             null=True, blank=True, help_text='When to retry after a transient failure.'
         ),
     )
+    queued_at = cast(
+        'datetime | None',
+        models.DateTimeField(
+            null=True,
+            blank=True,
+            help_text='When its reading was last queued and not yet claimed: `w9.retry_due` '
+            'queues it again at most every 5 minutes.',
+        ),
+    )
     processing_started_at = cast(
         'datetime | None',
         models.DateTimeField(

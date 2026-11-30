@@ -98,16 +98,18 @@ class TestExtractedW9:
         assert reading.signed_on == date(2026, 3, 4)
         assert reading.form_revision == 'March 2024'
 
-    @pytest.mark.parametrize(
-        'field',
-        ['legal_name', 'business_name', 'other_classification', 'exempt_payee_code', 'fatca_code'],
-    )
+    @pytest.mark.parametrize('field', ['legal_name', 'business_name', 'other_classification'])
     @pytest.mark.parametrize('tin', [SSN, EIN, '123456789', '123 45 6789'])
     def test_a_whole_taxpayer_id_in_a_text_field_is_masked(self, field, tin):
         reading = ExtractedW9.model_validate({field: f'Jo {tin}'})
 
-        # (the two code fields are upper-cased)
-        assert getattr(reading, field) in ('Jo ••6789', 'JO ••6789')
+        assert getattr(reading, field) == 'Jo ••6789'
+
+    @pytest.mark.parametrize('field', ['exempt_payee_code', 'fatca_code'])
+    @pytest.mark.parametrize('tin', [SSN, EIN, '123456789', '123 45 6789'])
+    def test_a_code_that_held_a_number_is_dropped(self, field, tin):
+        # A code is a letter or a short number: one with a taxpayer ID in it is no code at all.
+        assert getattr(ExtractedW9.model_validate({field: tin}), field) is None
 
     @pytest.mark.parametrize('tin', [SSN, EIN, '123456789', '123.45.6789'])
     def test_a_whole_taxpayer_id_in_the_address_or_revision_is_redacted(self, tin):

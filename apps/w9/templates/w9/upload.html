@@ -21,6 +21,10 @@
     {% if price_per_file %}Reading each W-9 costs {{ price_per_file }} credit{{ price_per_file|pluralize }}.{% else %}Reading each W-9 is free.{% endif %}
     It fills in the details for you to check; if a W-9 can't be read, you get the credits back.
 </p>
+{% else %}
+<p class="mb-4 text-sm text-gray-600 dark:text-gray-400" data-w9-reading-off>
+    Reading W-9s automatically is switched off on this site. Upload the file, then fill in the details yourself; nothing is charged for that.
+</p>
 {% endif %}
 
 {% if vendor %}

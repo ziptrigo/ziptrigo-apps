@@ -15,8 +15,9 @@ digits only*, and the validation guarantees it even when the model ignores that:
 
 - `tin_last4` is kept only as exactly four digits (a whole nine-digit number sent by mistake is cut
   to its last four; anything else is dropped);
-- in every other text field a run of 5 or more digits, joined by spaces, hyphens, dots or slashes,
-  is masked to `••` and its last four digits (`mask_digit_runs`), so an SSN or EIN a model pasted
+- in every other text field a run of 5 or more digits, joined by whitespace, hyphens, dashes, dots,
+  slashes, underscores, commas or middle dots (`services.tin`, the one definition the typed path
+  shares), is masked to `••` and its last four digits (`mask_digit_runs`), so an SSN or EIN a model pasted
   into a name, a code or "other classification" never reaches a column; the **address** and the
   **form revision** keep their own digits (a ZIP code, `Rev. 3-2024`), and there only text shaped
   like a taxpayer ID (nine digits, `123-45-6789`, `12-3456789`, also dotted) is masked
@@ -52,43 +53,16 @@ from ..models import (
     LlcTaxClass,
     TaxClassification,
     TinType,
+    W9Settings,
 )
+from .tin import contains_full_tin, mask_digit_runs, masked, redact_full_tin  # noqa: F401
 
 logger = logging.getLogger(__name__)
-
-#: A run of digits (5 or more) joined by whitespace, dots, hyphens or slashes in any amount.
-_DIGIT_RUN = re.compile(r'\d(?:[\s.\-/]*\d){4,}')
-#: A whole taxpayer ID, the way it is written: nine digits, the SSN (3-2-4) and EIN (2-7) shapes with
-#: a space, a hyphen, a dot or a slash between the groups. At least one separator is needed in the
-#: grouped shapes (without one `12345-6789`, a ZIP+4, would read as 3-2-4), and a digit may not
-#: touch the match (a ten digit phone number is not nine).
-_TIN_SHAPE = re.compile(
-    r'(?<![0-9])(?:[0-9]{9}|[0-9]{3}[ \t .\-‐-―/]+[0-9]{2}[ \t .\-‐-―/]+[0-9]{4}'
-    r'|[0-9]{2}[ \t .\-‐-―/]+[0-9]{7})(?![0-9])'
-)
 
 _YEAR_RANGE = (1990, 2100)
 _MAX_CODE_LENGTH = 10
 _MAX_OTHER_LENGTH = 100
 _MAX_REVISION_LENGTH = 50
-
-
-def _masked(text: str) -> str:
-    return f'••{re.sub(r"\D", "", text)[-4:]}'
-
-
-def mask_digit_runs(value: str) -> str:
-    """Keep only the last 4 digits of any run of 5 or more digits (joined by whitespace, dots,
-    hyphens or slashes): `Jo Doe 123-45-6789` becomes `Jo Doe ••6789`. Text with no such run is
-    returned as it is."""
-    return _DIGIT_RUN.sub(lambda match: _masked(match.group()), value)
-
-
-def redact_full_tin(value: str) -> str:
-    """Mask text shaped like a whole taxpayer ID (`123456789`, `123-45-6789`, `12-3456789`, also
-    with spaces, dots or slashes) to `••` and its last 4 digits, leaving every other number (a ZIP
-    code, a ZIP+4, a phone number, a revision date) alone."""
-    return _TIN_SHAPE.sub(lambda match: _masked(match.group()), value)
 
 
 class TransientAIError(Exception):
@@ -149,9 +123,12 @@ class ExtractedW9(BaseModel):
         text = _text(value)
         if not text:
             return None
-        text = mask_digit_runs(text).upper()
         # A code is a letter or a short number ("A", "5", "1099"): anything longer is not one
-        # (the model wrote a sentence), and a half-cut code would be wrong, so none is kept.
+        # (the model wrote a sentence), and a half-cut code would be wrong, so none is kept. A
+        # run of 5 or more digits is no code either (it is a number that must not be kept).
+        if mask_digit_runs(text) != text:
+            return None
+        text = text.upper()
         return text if len(text) <= _MAX_CODE_LENGTH else None
 
     @field_validator('form_revision', mode='before')
@@ -219,7 +196,11 @@ class ExtractedW9(BaseModel):
     @field_validator('is_w9', mode='before')
     @classmethod
     def _is_w9(cls, value: Any) -> bool:
-        return value if isinstance(value, bool) else True
+        # A reply that is not even a yes or a no is not a reading: it is an invalid reply (a
+        # transient failure, `parse_response`), never a W-9 that gets charged and filled in.
+        if not isinstance(value, bool):
+            raise ValueError('is_w9 must be true or false')
+        return value
 
     @field_validator('confidence', mode='before')
     @classmethod
@@ -461,9 +442,19 @@ _client: AIClient | None = None
 
 
 def is_configured() -> bool:
-    """Whether W-9s are read automatically: a client was installed (tests, the e2e server) or the
-    key and the model are set. Otherwise the user types the details in."""
+    """Whether an AI client is available: one was installed (tests, the e2e server) or the key and
+    the model are set. Whether W-9s are *read* is `reading_enabled()`."""
     return _client is not None or bool(settings.OPENAI_API_KEY and settings.OPENAI_W9_MODEL)
+
+
+def reading_enabled(config: W9Settings | None = None) -> bool:
+    """Whether W-9s are read automatically: the admin's switch (`W9Settings.ai_reading_enabled`)
+    is on **and** the AI is configured. **The one answer every place asks** (uploads, the job that
+    moves W-9s on, "read again", the pages, the Costs page). Otherwise the user types the details
+    in, and nothing is charged. `config` saves a query for a caller that has the settings."""
+    if config is None:
+        config = W9Settings.load()
+    return config.ai_reading_enabled and is_configured()
 
 
 def get_client() -> AIClient:
