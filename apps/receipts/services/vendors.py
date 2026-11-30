@@ -26,7 +26,8 @@ from uuid import UUID
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Max, Q, QuerySet
+from django.db.models import Count, IntegerField, Max, OuterRef, Q, QuerySet, Subquery
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from apps.accounts.models import User
@@ -45,6 +46,7 @@ from apps.vendors.services import (  # noqa: F401 -- re-exported, see `__all__`
     drop_if_orphan,
     ensure_alias,
     find_vendor,
+    lock_vendor,
     match_vendor,
     merge_vendors,
     normalize_key,
@@ -175,7 +177,7 @@ def lock_vendor_for_assignment(
         vendor = find_vendor(receipt.user, cleaned, normalize_key(cleaned), VendorAliasSource.USER)
     if vendor is None or vendor.user_id != receipt.user_id or vendor.pk == receipt.vendor_ref_id:
         return
-    Vendor.objects.select_for_update(no_key=True).filter(pk=vendor.pk).first()
+    lock_vendor(vendor.pk)
 
 
 def clear_vendor(receipt: Receipt) -> None:
@@ -204,6 +206,26 @@ def count_by_vendor(user_id: UUID, vendor_ids: Sequence[int]) -> dict[int, int]:
         .annotate(total=Count('pk'))
     )
     return {row['vendor_ref_id']: row['total'] for row in rows}
+
+
+def exists_for_vendor(user_id: UUID, vendor_id: int) -> bool:
+    """Whether any receipt, live or in the Trash, uses the vendor (`VendorUse.exists`)."""
+    return Receipt.objects.filter(user_id=user_id, vendor_ref_id=vendor_id).exists()
+
+
+def annotate_receipt_count(queryset: QuerySet) -> QuerySet:
+    """Add `receipts_count`, the receipts (live and trashed) under each vendor, as one subquery
+    (`VendorUse.annotate`)."""
+    per_vendor = (
+        Receipt.objects.filter(vendor_ref=OuterRef('pk'))
+        .order_by()
+        .values('vendor_ref')
+        .annotate(total=Count('pk'))
+        .values('total')
+    )
+    return queryset.annotate(
+        receipts_count=Coalesce(Subquery(per_vendor, output_field=IntegerField()), 0)
+    )
 
 
 def reassign_receipts(keep: Vendor, others: Sequence[Vendor]) -> list[Any]:
@@ -250,6 +272,8 @@ VENDOR_USE = registry.VendorUse(
     noun='receipts',
     singular='receipt',
     count=count_by_vendor,
+    exists=exists_for_vendor,
+    annotate=annotate_receipt_count,
     reassign=reassign_receipts,
     renamed=rewrite_vendor_text,
     merged=recheck_duplicates,

@@ -2,6 +2,7 @@
 merging go through the services, which keep every app's rows and the aliases in step."""
 
 from django.contrib import admin
+from django.db.models import ExpressionWrapper, F, IntegerField, QuerySet, Value
 from django.http import HttpRequest
 
 from apps.core.admin_site import custom_admin_site
@@ -30,6 +31,19 @@ class VendorAdmin(admin.ModelAdmin):
     list_select_related = ['user']
     inlines = [VendorAliasInline]
 
+    def get_queryset(self, request: HttpRequest) -> QuerySet:
+        """Each app's own counts (`VendorUse.annotate`, one subquery each) and their sum, so the
+        "In use" column costs no query per row and sorts."""
+        queryset = super().get_queryset(request)
+        total = Value(0)
+        for use in registry.uses():
+            if use.annotate is not None:
+                queryset = use.annotate(queryset)
+                total = total + F(use.count_field)
+        return queryset.annotate(
+            _in_use_total=ExpressionWrapper(total, output_field=IntegerField())
+        )
+
     def has_add_permission(self, request: HttpRequest) -> bool:
         return False
 
@@ -43,15 +57,18 @@ class VendorAdmin(admin.ModelAdmin):
     def vetted(self, obj: Vendor) -> bool:
         return obj.vetted
 
-    @admin.display(description='In use')
+    @admin.display(description='In use', ordering='_in_use_total')
     def in_use(self, obj: Vendor) -> str:
-        """How many rows each app has under the vendor (one query per app and row: a page is
-        100 vendors at most)."""
-        counts = [
-            f'{use.noun}: {rows}'
-            for use in registry.uses()
-            if (rows := use.count(obj.user_id, [obj.pk]).get(obj.pk, 0))
-        ]
+        """How many rows each app has under the vendor, from the annotations of `get_queryset`
+        (an app with no `annotate` hook is counted here, one query for the row)."""
+        counts = []
+        for use in registry.uses():
+            if use.annotate is not None:
+                rows = getattr(obj, use.count_field, 0)
+            else:
+                rows = use.count(obj.user_id, [obj.pk]).get(obj.pk, 0)
+            if rows:
+                counts.append(f'{use.noun}: {rows}')
         return ', '.join(counts) or '-'
 
 

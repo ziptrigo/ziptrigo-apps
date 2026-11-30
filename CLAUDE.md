@@ -3700,16 +3700,28 @@ Phase 1 is a refactor with no visible change; the shared `/vendors/` page is a l
   `vendors.Vendor` and deletes the two models from Receipts' state, again with no database operations, and
   `vendors.0002_move_content_types` renames the `ContentType` rows (`receipts` -> `vendors`, models `vendor` and
   `vendoralias`) in place, so permissions, groups and admin history keep their ids (reversible; nothing to do
-  on a fresh database; when both rows exist the missing permissions move and the old row goes). No SQL runs, so
+  on a fresh database; when both rows exist the old row's permissions the new row lacks move, the ones both
+  have are replaced by the new row's for every group and user that held them (no duplicates), the admin's
+  history entries are re-pointed and the old row goes; the reverse does the same the other way round). No SQL runs, so
   the previous release's container keeps working while a deploy migrates, and **existing vendors, aliases and
   their receipts are untouched**. Receipts' earlier migrations (`0003`, `0004`) keep working: they use the
   state of their time. `apps/vendors/tests/test_migration.py` checks the table and constraint names, that rows
   written by plain SQL on the old tables read through the new models, the content type move, and (with the
-  autodetector) that migrations and models agree.
+  autodetector) that migrations and models agree; `test_migration_executor.py` runs the migrations for real
+  with `MigrationExecutor` (back to `receipts.0006` and forward again, a vendor, its alias, a receipt and a
+  group's `view_vendor` surviving each way; it writes the migration history the `--no-migrations` suite lacks
+  and removes it afterwards). They were also run forward and backward on Postgres by hand (the both-rows case
+  included) when written.
+- **Deploy notes.** The content types move in `vendors.0002`, which runs before the container swap, so for
+  that short window the *previous* release's non-superuser staff lose the vendor admin permissions (its
+  `ModelBackend` reads `app_label` from the database and now finds `vendors`; superusers are unaffected),
+  and the old process may recreate a stale `receipts | vendor` / `receipts | vendoralias` content type (with
+  no permissions) the first time it needs one. The new release behaves correctly either way and the stale
+  rows are harmless. **Phase 2 adds a migration that removes such stale rows** (not done in phase 1).
 - **Services** (`services/`: `names.py` (`clean_name`, `normalize_key`, `check_name`), `aliases.py`,
   `matching.py` (`find_vendor`, `create_with_alias`, `match_vendor`, `vet_vendor`), `editing.py`
-  (`rename_vendor`, `set_vetted`, `merge_vendors`, `delete_vendor`, `drop_if_orphan`, `lock_vendor`),
-  `listing.py` (`list_vendors`, `vendor_counts`, `suggest_vendors`, `with_alias_names`), `errors.py`
+  (`rename_vendor`, `set_vetted`, `merge_vendors`, `delete_vendor`, `drop_if_orphan`, `lock_vendor`, which Receipts' `lock_vendor_for_assignment` calls),
+  `listing.py` (`list_vendors`, `filter_by_name`, `vendor_counts`, `suggest_vendors`, `with_alias_names`), `errors.py`
   (`VendorNameTaken`), all re-exported from `__init__.py`, whose docstring is the long version). The rules, messages and lock order are
   exactly those described under "Receipts" > "Vendors". What used to touch `Receipt` goes through the
   registry; the receipt statistics (`receipt_count`, `trashed_count`, `last_receipt_date`) stay Receipts':
@@ -3724,19 +3736,26 @@ Phase 1 is a refactor with no visible change; the shared `/vendors/` page is a l
   costs no extra query), `reassign(keep, others) -> list` (merge: re-point the app's rows; runs inside the merge
   transaction after the vendor locks; what it returns is handed back to the same app's `merged`),
   `renamed(vendor, old_name)` (Receipts rewrites `Receipt.vendor`) and `merged(keep, moved)` (Receipts
-  re-checks duplicates). `noun` / `singular` name its rows in the messages ("ACME still has receipts. Merge
+  re-checks duplicates). Two more are optional (default `None`): `exists(user_id, vendor_id) -> bool` (a
+  cheap `.exists()` for the single-vendor questions, `registry.is_in_use` stops at the first app that says
+  yes; without it `count` answers) and `annotate(queryset)` (adds the integer annotation `<label>_count` to a
+  queryset of vendors in one query, for the admin column). `noun` / `singular` name its rows in the messages ("ACME still has receipts. Merge
   it into another vendor instead of deleting it."). **Rename, merge and delete hooks are not caught**: an
-  exception rolls the whole change back. Delete is refused while any app counts a row and `drop_if_orphan`
+  exception rolls the whole change back. The "try again" message of a merge that finds a row filed meanwhile,
+  and the delete refusal of the same race, name only the apps that have rows on a re-check (with only
+  Receipts registered they read exactly as before), or a neutral wording when the re-check finds none.
+  Delete is refused while any app counts a row and `drop_if_orphan`
   only drops an unvetted vendor no app uses. **Lock order, for every hook**: vendor rows first
   (`FOR NO KEY UPDATE`, in id order), then the app's own rows; `drop_if_orphan` keeps its `SKIP LOCKED`
   because it is called with an app's row lock held. The plan adds `activity`, `column` and `section` hooks
   with the shared Vendors page; they go on the dataclass with defaults.
-- **Admin** (`admin.py`): the read-only `VendorAdmin` (list column "In use" asks the registry, one `count` per
-  app and row), registered on `custom_admin_site`; `vendors` is in `CASCADE_WITH_USER_APP_LABELS`, so deleting
+- **Admin** (`admin.py`): the read-only `VendorAdmin` (the "In use" column is built from each app's `annotate` hook in the
+  queryset, so the changelist costs the same queries for any number of rows, and sorts by the total; an app
+  without `annotate` is counted per row), registered on `custom_admin_site`; `vendors` is in `CASCADE_WITH_USER_APP_LABELS`, so deleting
   a user with vendors still works. The admin URLs are `vendors_vendor_*` now.
 - **Unchanged**: the JWT API (`/api/receipts/vendors...` calls the same services; `docs/openapi.yml` is
   untouched), the Receipts web pages and CLI.
-- **Tests**: `apps/vendors/tests/test_registry.py` (a fake second app: merge re-points its rows and hears what
+- **Tests**: `apps/vendors/tests/test_services_package.py` (no exported name is a submodule) and `test_registry.py` (a fake second app: merge re-points its rows and hears what
   moved, delete is refused while it has rows, `renamed` gets the old name, a failing hook rolls the merge or
   rename back), `test_migration.py` (above, plus `lint-imports`); Receipts' vendor tests, whose patch targets
   for `find_vendor` and `ensure_alias` are `apps.vendors.services.matching` / `editing`, and whose backfill
@@ -3955,7 +3974,7 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     vendor -- never a guess between two); (2) an *unvetted* vendor, by alias or exact name (the
     pipeline never builds on its own guesses); (3) otherwise a new unvetted vendor named as the AI read it, created in a savepoint
     that on `IntegrityError` (a sibling receipt of the same email creating it at the same moment)
-    re-reads the winner's, with no lock on the account row. `_find` looks up the alias key first and
+    re-reads the winner's, with no lock on the account row. `find_vendor` looks up the alias key first and
     the exact name (case-insensitive) only when nobody holds the key; when they are two different
     vendors (a backfill leaves a vendor without the alias for its own name when another group claimed
     the key) the vetted one wins, the key's holder if both or neither are, so `match_vendor('Staples')`
@@ -3970,7 +3989,7 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     typed in, picked, renamed, merged into or marked), points the alias for the name the AI read
     (`vendor_extracted`) at it so the next receipt read that way lands there, and drops the vendor
     left behind if it is unvetted and empty. **Teaching never takes a vetted vendor's own-name key**
-    (`_is_own_name_key`: `normalize_key(vendor.name)`): moving a receipt read as "Staples" away from
+    (`is_own_name_key`: `normalize_key(vendor.name)`; `point_alias`, `ensure_alias`, `vet_vendor` and `create_with_alias` are the other shared helpers): moving a receipt read as "Staples" away from
     the vetted `Staples` still moves the receipt but leaves `staples` with `Staples`, otherwise
     matching would send "Staples" and "STAPLES INC" to different vendors and renaming `Staples` would
     be refused as a clash with the thief. `teaches_extracted_name(user, extracted)` says whether a

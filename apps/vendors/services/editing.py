@@ -142,7 +142,7 @@ def set_vetted(user: User, ids: Iterable[int | str], vetted: bool) -> int:
 
 
 def _used_by_text(uses: list[registry.VendorUse]) -> str:
-    return ' and '.join(use.noun for use in uses) or 'records'
+    return ' and '.join(use.noun for use in uses)
 
 
 def merge_vendors(keep: Vendor, others: Iterable[Vendor]) -> Vendor:
@@ -190,10 +190,7 @@ def merge_vendors(keep: Vendor, others: Iterable[Vendor]) -> Vendor:
             with transaction.atomic():
                 Vendor.objects.filter(pk__in=other_ids).delete()
         except RestrictedError:
-            raise ValidationError(
-                f'A {uses[0].singular if uses else "record"} was just filed under one of these '
-                'vendors. Try again.'
-            ) from None
+            raise ValidationError(_just_filed(keep.user_id, other_ids)) from None
         if target.vetted_at is None:
             target.vetted_at = now
         target.save(update_fields=['vetted_at', 'updated_at'])
@@ -201,6 +198,20 @@ def merge_vendors(keep: Vendor, others: Iterable[Vendor]) -> Vendor:
             use.merged(target, rows)
     keep.vetted_at = target.vetted_at
     return keep
+
+
+def _just_filed(user_id, vendor_ids: set[int]) -> str:
+    """The "try again" message of a merge that found a row filed under a merged vendor: it names the
+    apps that have rows under them now, or is neutral when none does any more."""
+    using = {
+        use.label: use
+        for found in registry.in_use(user_id, sorted(vendor_ids)).values()
+        for use in found
+    }
+    if not using:
+        return 'Something was just filed under one of these vendors. Try again.'
+    singulars = ' or '.join(f'a {use.singular}' for use in using.values())
+    return f'{singulars[0].upper()}{singulars[1:]} was just filed under one of these vendors. Try again.'
 
 
 def delete_vendor(vendor: Vendor) -> None:
@@ -217,7 +228,13 @@ def delete_vendor(vendor: Vendor) -> None:
         with transaction.atomic():
             vendor.delete()
     except RestrictedError:  # an app filed a row under it between the check and the delete
-        raise ValidationError(_still_used(vendor, registry.uses())) from None
+        using = registry.in_use(vendor.user_id, [vendor.pk]).get(vendor.pk, [])
+        if not using:
+            raise ValidationError(
+                f'{vendor.name} is still in use. '
+                'Merge it into another vendor instead of deleting it.'
+            ) from None
+        raise ValidationError(_still_used(vendor, using)) from None
 
 
 def _still_used(vendor: Vendor, using: list[registry.VendorUse]) -> str:

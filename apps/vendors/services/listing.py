@@ -25,7 +25,7 @@ VENDOR_STATUSES = ('all', 'to_vet', 'vetted')
 Annotate = Callable[[QuerySet], QuerySet]
 
 
-def matching(queryset: QuerySet, term: str) -> QuerySet:
+def filter_by_name(queryset: QuerySet, term: str) -> QuerySet:
     """Vendors whose name, or the name of one of their aliases, contains `term`."""
     if not term:
         return queryset
@@ -50,7 +50,7 @@ def list_vendors(
         queryset = queryset.filter(vetted_at__isnull=True)
     elif status == 'vetted':
         queryset = queryset.filter(vetted_at__isnull=False)
-    queryset = matching(queryset, q.strip())
+    queryset = filter_by_name(queryset, q.strip())
     if annotate is not None:
         queryset = annotate(queryset)
     return queryset.order_by(Lower('name'), 'pk')
@@ -79,7 +79,7 @@ def suggest_vendors(
     vetted_first = Case(
         When(vetted_at__isnull=False, then=0), default=1, output_field=IntegerField()
     )
-    queryset = matching(Vendor.objects.filter(user=user), q.strip())
+    queryset = filter_by_name(Vendor.objects.filter(user=user), q.strip())
     if annotate is not None:
         queryset = annotate(queryset)
     order: list[Any] = [vetted_first]

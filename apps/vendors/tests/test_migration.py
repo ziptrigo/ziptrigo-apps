@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pytest
 from django.apps import apps
-from django.contrib.auth.models import Permission
+from django.contrib.admin.models import CHANGE, LogEntry
+from django.contrib.auth.models import Group, Permission
 from django.contrib.contenttypes.models import ContentType
 from django.db import connection
 from django.db.migrations.autodetector import MigrationAutodetector
@@ -138,6 +139,88 @@ class TestContentTypes:
             'view_vendor',
             'custom',
         }
+
+
+class TestContentTypesWhenBothRowsExist:
+    """The old container recreated its rows between the two migrations: nothing is lost."""
+
+    def setup_rows(self, from_label='receipts', to_label='vendors'):
+        ContentType.objects.filter(model='vendor').delete()
+        old = ContentType.objects.create(app_label=from_label, model='vendor')
+        new = ContentType.objects.create(app_label=to_label, model='vendor')
+        old_view = Permission.objects.create(
+            content_type=old, codename='view_vendor', name='Can view vendor'
+        )
+        new_view = Permission.objects.create(
+            content_type=new, codename='view_vendor', name='Can view vendor'
+        )
+        return old, new, old_view, new_view
+
+    def test_a_group_with_the_old_permission_keeps_a_vendor_permission(self):
+        old, new, old_view, new_view = self.setup_rows()
+        group = Group.objects.create(name='Support')
+        group.permissions.add(old_view)
+
+        content_types.to_vendors(apps, None)
+
+        assert list(group.permissions.all()) == [new_view]
+
+    def test_a_user_with_the_old_permission_keeps_a_vendor_permission(self, user):
+        old, new, old_view, new_view = self.setup_rows()
+        user.user_permissions.add(old_view)
+
+        content_types.to_vendors(apps, None)
+
+        assert list(user.user_permissions.all()) == [new_view]
+
+    def test_someone_who_had_both_has_the_new_one_once(self, user):
+        old, new, old_view, new_view = self.setup_rows()
+        group = Group.objects.create(name='Support')
+        group.permissions.add(old_view, new_view)
+        user.user_permissions.add(old_view, new_view)
+
+        content_types.to_vendors(apps, None)
+
+        assert list(group.permissions.all()) == [new_view]
+        assert list(user.user_permissions.all()) == [new_view]
+
+    def test_a_permission_only_the_old_row_has_moves_with_its_holders(self, user):
+        old, new, old_view, new_view = self.setup_rows()
+        custom = Permission.objects.create(content_type=old, codename='custom', name='Custom')
+        user.user_permissions.add(custom)
+
+        content_types.to_vendors(apps, None)
+
+        custom.refresh_from_db()
+        assert custom.content_type_id == new.pk
+        assert list(user.user_permissions.all()) == [custom]
+
+    def test_a_history_entry_keeps_a_content_type(self, user):
+        old, new, *_ = self.setup_rows()
+        entry = LogEntry.objects.create(
+            user=user, content_type=old, object_id='1', object_repr='ACME', action_flag=CHANGE
+        )
+
+        content_types.to_vendors(apps, None)
+
+        entry.refresh_from_db()
+        assert entry.content_type_id == new.pk
+        assert not ContentType.objects.filter(pk=old.pk).exists()
+
+    def test_the_reverse_does_the_same_the_other_way_round(self, user):
+        old, new, old_view, new_view = self.setup_rows(from_label='vendors', to_label='receipts')
+        group = Group.objects.create(name='Support')
+        group.permissions.add(old_view)
+        entry = LogEntry.objects.create(
+            user=user, content_type=old, object_id='1', object_repr='ACME', action_flag=CHANGE
+        )
+
+        content_types.to_receipts(apps, None)
+
+        entry.refresh_from_db()
+        assert list(group.permissions.all()) == [new_view]
+        assert entry.content_type_id == new.pk
+        assert not ContentType.objects.filter(pk=old.pk).exists()
 
 
 def test_vendors_is_not_a_product():

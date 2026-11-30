@@ -14,6 +14,13 @@ The hooks:
     answer, or mapped to 0, is not used. Delete is refused while any app counts a row, and an
     unvetted vendor no app uses is dropped (`drop_if_orphan`). `user_id` rather than a user so the
     orphan check, which runs inside a receipt's transaction, costs no extra query.
+``exists(user_id, vendor_id) -> bool``
+    Optional. Whether any row of the app uses the vendor: a cheap `.exists()` for the single-vendor
+    questions (delete, `drop_if_orphan`). Without it, `count` answers.
+``annotate(queryset) -> queryset``
+    Optional. Adds an integer annotation named ``<label>_count`` (the same number `count` gives) to a
+    queryset of vendors, in one query, for the admin's "In use" column and its sorting; an app
+    without it is counted one vendor at a time with `count`.
 ``reassign(keep, others) -> list``
     Merge: re-point the app's rows from the vendors `others` to `keep`. Runs inside the merge
     transaction, **after** the vendor rows are locked (`FOR NO KEY UPDATE`, in id order), so an app's
@@ -38,6 +45,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
+
+from django.db.models import QuerySet
 
 from .models import Vendor
 
@@ -69,9 +78,22 @@ class VendorUse:
     noun: str = 'records'
     singular: str = 'record'
     count: Callable[[UUID, Sequence[int]], dict[int, int]] = _no_rows
+    exists: Callable[[UUID, int], bool] | None = None
+    annotate: Callable[[QuerySet], QuerySet] | None = None
     reassign: Callable[[Vendor, Sequence[Vendor]], list[Any]] = _nothing_to_move
     renamed: Callable[[Vendor, str], None] = _ignore_rename
     merged: Callable[[Vendor, list[Any]], None] = _ignore_merge
+
+    @property
+    def count_field(self) -> str:
+        """The name of the annotation `annotate` adds."""
+        return f'{self.label}_count'
+
+    def has_rows(self, user_id: UUID, vendor_id: int) -> bool:
+        """Whether any row of the app uses the vendor (`exists`, else derived from `count`)."""
+        if self.exists is not None:
+            return self.exists(user_id, vendor_id)
+        return bool(self.count(user_id, [vendor_id]).get(vendor_id, 0))
 
 
 _uses: dict[str, VendorUse] = {}
@@ -115,4 +137,5 @@ def in_use(user_id: UUID, vendor_ids: Sequence[int]) -> dict[int, list[VendorUse
 
 
 def is_in_use(user_id: UUID, vendor_id: int) -> bool:
-    return vendor_id in in_use(user_id, [vendor_id])
+    """Whether any app uses the vendor; stops at the first that does."""
+    return any(use.has_rows(user_id, vendor_id) for use in uses())

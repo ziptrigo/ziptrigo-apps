@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
+from django.db.models import Case, IntegerField, QuerySet, Value, When
 from django.utils import timezone
 
 from apps.accounts.models import User
@@ -36,6 +37,8 @@ class FakeApp:
     rows: dict[int, int] = field(default_factory=dict)  # row id -> vendor id
     calls: list[tuple[Any, ...]] = field(default_factory=list)
     fail_on: str | None = None  # the hook that raises
+    with_annotate: bool = True  # whether it gives the admin its counts in one query
+    exists_calls: int = 0
 
     def use(self) -> VendorUse:
         return VendorUse(
@@ -43,6 +46,8 @@ class FakeApp:
             noun='forms',
             singular='form',
             count=self.count,
+            exists=self.exists,
+            annotate=self.annotate if self.with_annotate else None,
             reassign=self.reassign,
             renamed=self.renamed,
             merged=self.merged,
@@ -58,6 +63,16 @@ class FakeApp:
             if vendor_id in vendor_ids:
                 found[vendor_id] = found.get(vendor_id, 0) + 1
         return found
+
+    def exists(self, user_id: UUID, vendor_id: int) -> bool:
+        self.exists_calls += 1
+        return vendor_id in self.rows.values()
+
+    def annotate(self, queryset: QuerySet) -> QuerySet:
+        counts = self.count(UUID(int=0), list(set(self.rows.values())))
+        whens = [When(pk=vendor_id, then=Value(n)) for vendor_id, n in counts.items()]
+        expression = Case(*whens, default=Value(0), output_field=IntegerField())
+        return queryset.annotate(**{f'{self.label}_count': expression})
 
     def reassign(self, keep: Vendor, others: Sequence[Vendor]) -> list[Any]:
         self.calls.append(('reassign', keep.pk, sorted(other.pk for other in others)))

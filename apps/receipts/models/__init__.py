@@ -1,6 +1,6 @@
 # Vendors live in `apps.vendors` (shared with the other apps that use them); re-exported here so
 # Receipts' own code and tests keep importing them from `..models`.
-from apps.vendors.models import (  # noqa: E402
+from apps.vendors.models import (
     MAX_VENDOR_NAME_LENGTH,
     Vendor,
     VendorAlias,
