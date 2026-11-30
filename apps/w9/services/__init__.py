@@ -27,7 +27,10 @@ from .decisions import (
 )
 from .errors import (
     AccountFrozenError,
+    BeingReadError,
+    ChangedElsewhereError,
     DailyLimitExceededError,
+    ReadingCostChangedError,
     StorageNotConfiguredError,
     UnknownVendorError,
 )
@@ -37,7 +40,10 @@ from .uploads import UploadTicket, abandon_upload, check_upload, complete_upload
 
 __all__ = [
     'AccountFrozenError',
+    'BeingReadError',
+    'ChangedElsewhereError',
     'DailyLimitExceededError',
+    'ReadingCostChangedError',
     'StorageNotConfiguredError',
     'UnknownVendorError',
     'UploadTicket',

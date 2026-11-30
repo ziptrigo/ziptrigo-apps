@@ -11,6 +11,7 @@ from apps.qr_code.api import router as qr_code_router
 from apps.receipts.api import router as receipts_router
 from apps.short_url.api import router as short_url_router
 from apps.todo.api import router as todo_router
+from apps.w9.api import router as w9_router
 from apps.world_time.api import router as world_time_router
 from config.api_version import API_VERSION
 
@@ -69,6 +70,16 @@ TAGS = [
         'description': 'Markdown notes, their versions, tags, share links and saved filters.',
     },
     {
+        'name': 'W-9 Tracker',
+        'description': 'The W-9s your vendors send you: uploads, the details typed in or read '
+        'from the form (only the last 4 digits of a taxpayer ID are ever kept or returned), '
+        'vendors, 1099 decisions, the Missing W-9 list, sending W-9s to accounting, asking a '
+        'vendor for a W-9, file exports, the inbox address and the settings. Errors are '
+        '`{"detail": ...}`: 400 a value refused, 402 not enough credits or storage unpaid, 404 '
+        'not yours or not there (never 403), 409 a conflict (see each endpoint), 422 a '
+        'malformed request, 429 rate limited (see `Retry-After`), 503 W-9 storage not set up.',
+    },
+    {
         'name': 'World Time',
         'description': 'The world clock: tabs of locations, the place search, the grid of a '
         'day across time zones, and shared events. Free: nothing here costs credits.',
@@ -91,6 +102,7 @@ api.add_router('/s/', short_url_router)
 api.add_router('/todo/', todo_router)
 api.add_router('/notes/', notes_router)
 api.add_router('/time/', world_time_router)
+api.add_router('/w9/', w9_router)
 
 
 @api.exception_handler(RateLimitExceeded)

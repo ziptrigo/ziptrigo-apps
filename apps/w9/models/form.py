@@ -51,6 +51,7 @@ class FormSource(models.TextChoices):
     UPLOAD = 'upload', 'Uploaded'
     EMAIL = 'email', 'Emailed'
     REQUEST = 'request', 'Requested'
+    API = 'api', 'API'
 
 
 class FailureReason(models.TextChoices):
