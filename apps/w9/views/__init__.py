@@ -10,6 +10,7 @@ from .detail import (
     send_unmark,
     trash_form,
 )
+from .inbox import inbox_regenerate, inbox_update
 from .shares import (
     share_detail,
     share_new,
@@ -34,6 +35,8 @@ __all__ = [
     'shares_page',
     'bulk_mark_sent',
     'dashboard',
+    'inbox_regenerate',
+    'inbox_update',
     'decision_set',
     'delete_form_forever',
     'detail',

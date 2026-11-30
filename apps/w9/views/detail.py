@@ -185,6 +185,14 @@ def detail_context(request: AuthenticatedHttpRequest, form: W9Form) -> dict:
             and bool(form.file_key)
             and form.failure_reason not in NOT_REPROCESSABLE
         ),
+        # An emailed W-9 stored without being read (no accepted senders): the page offers "Read it".
+        'unread_email': (
+            form.is_from_email
+            and form.never_read
+            and reading
+            and not trashed
+            and form.status in (W9Status.NEEDS_REVIEW, W9Status.READY)
+        ),
         'preview': _preview(form, frozen, unconfigured),
         'frozen': frozen,
         'trashed': form.deleted_at is not None,
@@ -321,11 +329,16 @@ def reprocess_form(request: AuthenticatedHttpRequest, form_id: str) -> HttpRespo
     limited = ratelimit.hit_user(request.user, 'W9_REPROCESS_USER')
     if not limited.allowed:
         return ratelimit.web_response(request, limited, retarget=FORM_SLOT)
+    first_reading = form.never_read
     try:
         reprocess(form)
     except (AccountFrozenError, InsufficientCreditsError, ValidationError) as exc:
         return _reprocess_refusal(request, form, exc)
-    messages.success(request, 'Reading the W-9 again. This usually takes a few seconds.')
+    messages.success(
+        request,
+        ('Reading the W-9.' if first_reading else 'Reading the W-9 again.')
+        + ' This usually takes a few seconds.',
+    )
     return hx_redirect(request, reverse('w9:detail', args=[form.pk]))
 
 

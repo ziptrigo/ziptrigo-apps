@@ -23,9 +23,10 @@ from apps.core.field_errors import validation_lines
 from apps.core.htmx import hx_redirect, is_htmx
 
 from ..limits import MAX_CONTACTS_PER_USER, MAX_FORMS_PER_SHARE
-from ..models import W9Contact
-from ..services import contacts
+from ..models import W9Contact, W9Settings
+from ..services import ai, contacts
 from .common import message_response, render_page
+from .inbox import inbox_context
 
 SLOT = '#w9-contact-msg'
 _LABELS = {'name': 'Name', 'email': 'Email'}
@@ -90,10 +91,19 @@ def settings_page(request: AuthenticatedHttpRequest) -> HttpResponse:
     """GET: the page. POST: add a contact."""
     if request.method == 'POST':
         return _create(request)
+    config = W9Settings.load()
     return render_page(
         request,
         'w9/settings.html',
-        _context(request, share_max=MAX_FORMS_PER_SHARE),
+        _context(
+            request,
+            share_max=MAX_FORMS_PER_SHARE,
+            max_per_day=config.max_files_per_user_per_day,
+            max_email_per_day=config.max_email_files_per_day,
+            price_per_file=config.price_per_file,
+            reading_on=ai.reading_enabled(config),
+            **inbox_context(request.user),
+        ),
     )
 
 

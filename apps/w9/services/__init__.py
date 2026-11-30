@@ -25,13 +25,19 @@ from .decisions import (
     decisions_for,
     set_decision,
 )
-from .errors import AccountFrozenError, StorageNotConfiguredError, UnknownVendorError
+from .errors import (
+    AccountFrozenError,
+    DailyLimitExceededError,
+    StorageNotConfiguredError,
+    UnknownVendorError,
+)
 from .files import can_preview, download_url, preview_url
 from .lifecycle import purge_form, purge_trash
 from .uploads import UploadTicket, abandon_upload, check_upload, complete_upload, start_upload
 
 __all__ = [
     'AccountFrozenError',
+    'DailyLimitExceededError',
     'StorageNotConfiguredError',
     'UnknownVendorError',
     'UploadTicket',

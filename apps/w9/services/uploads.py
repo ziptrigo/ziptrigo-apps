@@ -37,8 +37,8 @@ from apps.core.services.storage import ObjectTooLargeError
 
 from ..models import Vendor, W9Form, W9Settings, W9Status
 from . import ai, sniff
-from .accounts import add_stored_bytes, get_account
-from .errors import AccountFrozenError, StorageNotConfiguredError
+from .accounts import add_stored_bytes, get_account, intake_slots_remaining, take_intake_slot
+from .errors import AccountFrozenError, DailyLimitExceededError, StorageNotConfiguredError
 from .processing import enqueue_processing
 from .storage import PUT_URL_EXPIRES_SECONDS, file_key, get_storage, is_configured
 
@@ -121,6 +121,8 @@ def check_upload(
     Raises:
         StorageNotConfiguredError: W-9 storage is not set up on this site.
         AccountFrozenError: the account's storage is unpaid.
+        DailyLimitExceededError: the daily cap of W-9s (uploads and emails together) is used up
+            (an unlocked read: `start_upload` decides for good, under the account's lock).
         ValidationError: the vendor isn't the user's, the size is not between 1 byte and
             `max_file_bytes`, the type is not an allowed one, or the checksum is malformed.
     """
@@ -129,6 +131,10 @@ def check_upload(
     config = W9Settings.load()
     if get_account(user).is_frozen:
         raise AccountFrozenError()
+    if intake_slots_remaining(user, config.max_files_per_user_per_day) < 1:
+        raise DailyLimitExceededError(
+            f'You can add up to {config.max_files_per_user_per_day} W-9s per day.'
+        )
 
     if vendor is not None and vendor.user_id != user.pk:
         raise ValidationError('Unknown vendor.')
@@ -163,6 +169,9 @@ def start_upload(
     Raises:
         StorageNotConfiguredError: W-9 storage is not set up on this site.
         AccountFrozenError: the account's storage is unpaid.
+        DailyLimitExceededError: `max_files_per_user_per_day` W-9s (uploaded or emailed) were
+            already started in the account's current 24-hour window (`accounts.take_intake_slot`;
+            deleting W-9s does not give a slot back).
         ValidationError: the vendor isn't the user's, the size is not between 1 byte and
             `max_file_bytes`, the type is not an allowed one, or the checksum is malformed
             (see `check_upload`).
@@ -182,7 +191,9 @@ def start_upload(
         status=W9Status.RECEIVED,
     )
     form.file_key = file_key(user.pk, form.pk)
-    form.save()
+    with transaction.atomic():
+        take_intake_slot(user, W9Settings.load().max_files_per_user_per_day)
+        form.save()
     url = get_storage().presigned_put_url(
         form.file_key, content_length=size, checksum_sha256=checksum_sha256
     )

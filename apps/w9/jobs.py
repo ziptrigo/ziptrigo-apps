@@ -9,6 +9,9 @@ scheduler is at-least-once, so every job is idempotent, and each does its per-ro
 - `cleanup_uploads` (hourly): remove uploads never completed within 24 hours.
 - `purge_shares` (daily): delete the zips of shares that are over, and shares expired for 90 days.
 - `purge_share_ips` (daily): forget the IP of share downloads after 90 days.
+- `poll_inbound` (every minute) and `purge_inbound_messages` (daily: old `done` bookkeeping and old `failed`
+  parked emails): the email intake (`services.inbound`),
+  both doing nothing while W-9 storage isn't set up.
 - `retry_due` (every 5 minutes): queue W-9s waiting for a retry, recover W-9s stuck in `processing`
   and queue ones that were never picked up (see `services.processing`).
 """
@@ -23,7 +26,7 @@ from apps.core.services.ip_retention import clear_old_ips
 
 from .limits import SHARE_RETENTION_AFTER_EXPIRY
 from .models import W9Account, W9Form, W9Share, W9ShareDownload, W9Status, ZipStatus
-from .services import ai, lifecycle, share_zip
+from .services import ai, inbound, lifecycle, share_zip
 from .services.metering import meter_account, queue_waiting, resume
 from .services.processing import (
     REQUEUE_AFTER,
@@ -194,3 +197,29 @@ def purge_share_ips() -> None:
     """Daily: set `ip` to `NULL` on download log rows older than 90 days (the row stays).
     Errors propagate to `ScheduledJob.last_error`."""
     clear_old_ips(W9ShareDownload.objects.all(), field='ip')
+
+
+def poll_inbound() -> None:
+    """Every minute: look for new messages under `w9/inbound/` and queue them (see
+    `services.inbound`). Errors propagate to `ScheduledJob.last_error`."""
+    if not is_configured():
+        return
+    inbound.poll()
+
+
+def purge_inbound_messages() -> None:
+    """Daily: delete the bookkeeping rows (and objects) of old `done` messages that produced no
+    email line, and the parked objects and rows of messages that failed more than 30 days ago (raw
+    emails that may hold taxpayer IDs). Both always run; the first error is raised afterwards, so
+    it reaches `ScheduledJob.last_error` without one purge starving the other."""
+    if not is_configured():
+        return
+    error: Exception | None = None
+    for purge in (inbound.purge_done_messages, inbound.purge_failed_messages):
+        try:
+            purge()
+        except Exception as exc:
+            logger.exception('%s failed', purge.__name__)
+            error = error or exc
+    if error is not None:
+        raise error

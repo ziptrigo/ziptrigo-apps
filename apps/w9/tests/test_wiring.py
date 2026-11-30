@@ -115,6 +115,8 @@ class TestDatabaseDefaults:
         account = W9Account.objects.get(pk=funded_user.pk)
         assert (account.stored_bytes, account.billed_days, account.accrued) == (0, 0, Decimal('0'))
         assert W9Settings.objects.get(pk=1).trash_days == 30
+        assert account.email_intake_count == 0
+        assert W9Settings.objects.get(pk=1).max_email_files_per_day == 20
 
     def test_a_decision_row(self, funded_user):
         from django.db import connection
@@ -129,6 +131,64 @@ class TestDatabaseDefaults:
 
         row = W9Decision.objects.get()
         assert (row.decision, row.note) == ('undecided', '')
+
+    def test_the_email_intake_rows(self, funded_user):
+        """The tables of phase 5a, and the columns it added to the old ones, with only what the
+        previous release's container would name."""
+        from django.db import connection
+
+        from ..models import (
+            FormSource,
+            W9InboundEmail,
+            W9InboundEmailStatus,
+            W9InboundMessage,
+            W9InboundMessageStatus,
+            W9InboxCode,
+        )
+
+        user_hex = str(funded_user.pk).replace('-', '')
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'INSERT INTO w9_w9account (user_id, created_at) VALUES (%s, CURRENT_TIMESTAMP)',
+                [user_hex],
+            )
+            cursor.execute('INSERT INTO w9_w9settings (id) VALUES (1)')
+            cursor.execute(
+                'INSERT INTO w9_w9inboxcode (account_id, code, created_at) '
+                'VALUES (%s, %s, CURRENT_TIMESTAMP)',
+                [user_hex, 'abcd2345'],
+            )
+            cursor.execute(
+                'INSERT INTO w9_w9inboundmessage (s3_key, created_at) '
+                "VALUES ('w9/inbound/x', CURRENT_TIMESTAMP)"
+            )
+            cursor.execute(
+                'INSERT INTO w9_w9inboundemail (id, user_id, message_id, recipient, created_at) '
+                "SELECT '00000000000000000000000000000002', %s, id, 'w9+abcd2345@x.test', "
+                'CURRENT_TIMESTAMP FROM w9_w9inboundmessage',
+                [user_hex],
+            )
+
+        account = W9Account.objects.get(pk=funded_user.pk)
+        assert account.sender_allowlist == [] and account.intake_count == 0
+        assert account.intake_window_started_at is None
+        config = W9Settings.objects.get(pk=1)
+        assert (config.max_files_per_user_per_day, config.max_inbound_rows_per_day) == (50, 500)
+        assert W9InboxCode.objects.get().active is True
+        assert W9InboundMessage.objects.get().status == W9InboundMessageStatus.PENDING
+        email = W9InboundEmail.objects.get()
+        assert email.status == W9InboundEmailStatus.ACCEPTED and email.sender_authenticated is False
+        assert (email.from_address, email.subject, email.note) == ('', '', '')
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'INSERT INTO w9_w9form (id, user_id, created_at, updated_at) '
+                "VALUES ('00000000000000000000000000000003', %s, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+                [user_hex],
+            )
+        form = W9Form.objects.get(pk='00000000-0000-0000-0000-000000000003')
+        assert form.source == FormSource.UPLOAD and form.inbound_email is None
+        assert form.email_from == '' and form.email_from_authenticated is False
 
 
 class TestChecks:
@@ -234,6 +294,9 @@ class TestJobs:
         assert jobs['w9.cleanup_uploads'].interval == timedelta(hours=1)
         assert jobs['w9.purge_shares'].interval == timedelta(hours=24)
         assert jobs['w9.purge_share_ips'].interval == timedelta(hours=24)
+        assert jobs['w9.poll_inbound'].interval == timedelta(minutes=1)
+        assert jobs['w9.poll_inbound'].lease == timedelta(minutes=2)
+        assert jobs['w9.purge_inbound_messages'].interval == timedelta(hours=24)
         assert all(jobs[name].description for name in jobs if name.startswith('w9.'))
 
 
@@ -251,6 +314,14 @@ class TestCosts:
         assert [line.storage for line in section.lines] == [False, False, True, False]
         assert [line.free for line in section.lines] == [False, False, False, True]
         assert section.footnote
+
+    def test_the_notes_say_which_emailed_w9s_are_read_and_which_are_asked_for(
+        self, funded_user, reader
+    ):
+        section = cost_section(funded_user)
+
+        assert 'arrives by email from one of your accepted senders' in section.lines[0].note
+        assert '"Read it"' in section.lines[1].note
 
     def test_the_reading_lines_follow_the_price_setting(self, funded_user):
         from ..models import W9Settings

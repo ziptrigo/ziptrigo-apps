@@ -33,3 +33,7 @@ SHARE_RETENTION_AFTER_EXPIRY = timedelta(days=90)
 #: to it is followed at once, so two minutes is plenty; a short life keeps one that was issued
 #: before a revoke or a trash (and sits in a browser's history) from working for long.
 SHARE_DOWNLOAD_URL_SECONDS = 120
+
+#: An image referenced from an email's HTML by `cid:` with both sides under this many pixels is a
+#: logo or a signature, not a W-9 (the email intake skips it). Receipts' and To-do's 150.
+INLINE_IMAGE_MIN_PX = 150

@@ -103,6 +103,33 @@ class W9Config(AppConfig):
         )
         register_job(
             JobSpec(
+                name='w9.poll_inbound',
+                func=jobs.poll_inbound,
+                description=(
+                    'Looks for new emails sent to W-9 Tracker addresses in the inbound bucket '
+                    'prefix and queues each one to be read; also retries emails whose reading '
+                    'failed. Does nothing while W-9 storage is not set up.'
+                ),
+                interval=timedelta(minutes=1),
+                lease=timedelta(minutes=2),
+            )
+        )
+        register_job(
+            JobSpec(
+                name='w9.purge_inbound_messages',
+                func=jobs.purge_inbound_messages,
+                description=(
+                    'Deletes the bookkeeping rows (and any leftover objects) of inbound W-9 '
+                    'emails that were processed more than 30 days ago and produced nothing to '
+                    'show the user, and the kept copy and row of emails that could not be '
+                    'processed more than 30 days ago.'
+                ),
+                interval=timedelta(hours=24),
+                lease=timedelta(hours=1),
+            )
+        )
+        register_job(
+            JobSpec(
                 name='w9.cleanup_uploads',
                 func=jobs.cleanup_uploads,
                 description=(

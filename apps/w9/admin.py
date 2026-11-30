@@ -18,12 +18,16 @@ from .models import (
     W9Contact,
     W9Decision,
     W9Form,
+    W9InboundEmail,
+    W9InboundMessage,
+    W9InboxCode,
     W9Settings,
     W9Share,
     W9ShareDownload,
     W9ShareRecipient,
 )
 from .services import shares as share_services
+from .services.inbound import reset_message_for_retry
 
 
 class ReadOnlyModelAdmin(admin.ModelAdmin):
@@ -63,6 +67,7 @@ class W9FormAdmin(ReadOnlyModelAdmin):
         'vendor',
         'tax_classification',
         'status',
+        'source',
         'failure_reason',
         'tin_text',
         'signed_on',
@@ -73,13 +78,21 @@ class W9FormAdmin(ReadOnlyModelAdmin):
     ]
     list_filter = [
         'status',
+        'source',
         'failure_reason',
         'tax_classification',
         ('deleted_at', admin.EmptyFieldListFilter),
         ('sent_at', admin.EmptyFieldListFilter),
         'created_at',
     ]
-    search_fields = ['id', 'user__email', 'legal_name', 'business_name', 'vendor__name']
+    search_fields = [
+        'id',
+        'user__email',
+        'legal_name',
+        'business_name',
+        'vendor__name',
+        'email_from',
+    ]
     list_select_related = ['user', 'vendor']
     date_hierarchy = 'created_at'
     # Everything but the file's location (and the preview made from a HEIC), which says where a
@@ -98,11 +111,25 @@ class W9DecisionAdmin(ReadOnlyModelAdmin):
     list_select_related = ['user', 'vendor']
 
 
+class W9InboxCodeInline(admin.TabularInline):
+    """The account's `w9+<code>@...` addresses, the retired ones included. Read-only."""
+
+    model = W9InboxCode
+    extra = 0
+    can_delete = False
+    fields = ['code', 'active', 'created_at', 'retired_at']
+    readonly_fields = fields
+
+    def has_add_permission(self, request: HttpRequest, obj=None) -> bool:
+        return False
+
+
 class W9AccountAdmin(ReadOnlyModelAdmin):
     list_display = ['user', 'stored_bytes', 'frozen_at', 'last_billed_at', 'billed_days']
     list_filter = [('frozen_at', admin.EmptyFieldListFilter)]
     search_fields = ['user__email']
     list_select_related = ['user']
+    inlines = [W9InboxCodeInline]
 
 
 class W9ContactAdmin(ReadOnlyModelAdmin):
@@ -209,9 +236,73 @@ class W9ShareAdmin(ReadOnlyModelAdmin):
         return getattr(obj, '_recipients', 0)
 
 
+class W9InboundEmailInline(admin.TabularInline):
+    model = W9InboundEmail
+    extra = 0
+    can_delete = False
+    fields = ['recipient', 'user', 'from_address', 'subject', 'status', 'note', 'created_at']
+    readonly_fields = fields
+
+    def has_add_permission(self, request: HttpRequest, obj=None) -> bool:
+        return False
+
+
+class W9InboundMessageAdmin(ReadOnlyModelAdmin):
+    """The messages found under `w9/inbound/`: filter by status to find failures, read
+    `last_error`, and retry. **Never the S3 keys** (`s3_key`, `failed_key`): they locate raw
+    emails whose attachments may hold full taxpayer IDs, so, like a W-9's file key, they are in no
+    list, page, search or query-string lookup."""
+
+    list_display = [
+        'message_number',
+        'status',
+        'attempts',
+        'short_error',
+        'next_attempt_at',
+        'created_at',
+        'processed_at',
+    ]
+    list_filter = ['status', 'created_at']
+    search_fields = ['last_error']
+    exclude = ['s3_key', 'failed_key']
+    inlines = [W9InboundEmailInline]
+    actions = ['retry_action']
+
+    def lookup_allowed(self, lookup: str, value, request: HttpRequest | None = None) -> bool:
+        if lookup.split(LOOKUP_SEP)[0] in ('s3_key', 'failed_key'):
+            return False
+        return super().lookup_allowed(lookup, value, request)
+
+    @admin.display(description='Message', ordering='pk')
+    def message_number(self, obj: W9InboundMessage) -> str:
+        return f'Message {obj.pk}'
+
+    @admin.display(description='Last error')
+    def short_error(self, obj: W9InboundMessage) -> str:
+        return obj.last_error[:80]
+
+    def has_retry_permission(self, request: AuthenticatedHttpRequest) -> bool:
+        # An action ignores `has_change_permission` (False above), so it needs its own check.
+        return request.user.has_perm('w9.change_w9inboundmessage')
+
+    @admin.action(description='Retry selected failed messages', permissions=['retry'])
+    def retry_action(self, request: AuthenticatedHttpRequest, queryset) -> None:
+        count = sum(reset_message_for_retry(message) for message in queryset)
+        messages.success(request, f'Reset {count} failed message(s) to pending.')
+
+
+class W9InboundEmailAdmin(ReadOnlyModelAdmin):
+    list_display = ['recipient', 'user', 'from_address', 'subject', 'status', 'note', 'created_at']
+    list_filter = ['status', 'created_at']
+    search_fields = ['recipient', 'from_address', 'envelope_sender', 'subject', 'user__email']
+    list_select_related = ['user']
+
+
 custom_admin_site.register(W9Settings, W9SettingsAdmin)
 custom_admin_site.register(W9Form, W9FormAdmin)
 custom_admin_site.register(W9Decision, W9DecisionAdmin)
 custom_admin_site.register(W9Account, W9AccountAdmin)
 custom_admin_site.register(W9Contact, W9ContactAdmin)
 custom_admin_site.register(W9Share, W9ShareAdmin)
+custom_admin_site.register(W9InboundMessage, W9InboundMessageAdmin)
+custom_admin_site.register(W9InboundEmail, W9InboundEmailAdmin)

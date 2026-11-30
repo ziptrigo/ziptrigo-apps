@@ -28,3 +28,8 @@ class UnknownVendorError(ValidationError):
 
     def __init__(self, message: str = MESSAGE) -> None:
         super().__init__(message)
+
+
+class DailyLimitExceededError(ValidationError):
+    """The user already added the maximum number of W-9s (uploaded or emailed) in the last 24
+    hours."""
