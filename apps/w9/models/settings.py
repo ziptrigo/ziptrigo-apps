@@ -131,6 +131,19 @@ class W9Settings(models.Model):
             'cannot use up what the user can upload.',
         ),
     )
+    max_request_files_per_day = cast(
+        int,
+        models.PositiveIntegerField(
+            default=20,
+            db_default=20,
+            validators=[MinValueValidator(1)],
+            verbose_name='W-9s received through request links per user per day',
+            help_text='How many of the shared daily slots (W-9s per user per day) vendors may '
+            'take in 24 hours through the links that ask them for a W-9. Past it a link says it '
+            "can't accept a W-9 right now, so a link that is passed around cannot use up what "
+            'the user can upload.',
+        ),
+    )
     max_inbound_rows_per_day = cast(
         int,
         models.PositiveIntegerField(

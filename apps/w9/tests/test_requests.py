@@ -200,18 +200,29 @@ class TestRefusalsSpendNothing:
 
         assert charge.calls == []
 
-    def test_an_unconfirmed_owner_with_an_address_but_not_without(self, funded_user):
+    def test_an_unconfirmed_owner_can_make_no_request_with_or_without_an_address(self, funded_user):
+        """The link of an unconfirmed owner is dead (`is_available`), so a link-only request would
+        be a dead link too: refused before anything is charged or created."""
         funded_user.email_confirmed = False
         funded_user.save()
         charge = Charge()
 
-        error = refused(
+        with_address = refused(
             vr.create_request, funded_user, vendor_name='A', email='a@x.org', charge=charge
         )
-        no_address = vr.create_request(funded_user, vendor_name='A', charge=charge)
+        link_only = refused(vr.create_request, funded_user, vendor_name='A', charge=charge)
 
-        assert error.messages == [vr.UNCONFIRMED_MESSAGE]
-        assert charge.calls == [1] and no_address.email == ''
+        assert with_address.messages == link_only.messages == [vr.UNCONFIRMED_MESSAGE]
+        assert vr.UNCONFIRMED_MESSAGE == 'Confirm your email address to request W-9s.'
+        assert isinstance(with_address, vr.UnconfirmedEmailError)
+        assert charge.calls == [] and not W9Request.objects.exists()
+        assert not Vendor.objects.filter(user=funded_user).exists()
+
+    def test_what_the_page_will_serve_is_what_can_be_made(self, funded_user):
+        """`plan_request` and `is_available` agree: whoever can make a request has a working link."""
+        found = ask(funded_user)
+
+        assert vr.get_available(found.code) == found
 
     def test_the_validation_failures(self, funded_user):
         make_vendor(funded_user, 'Northwind', vetted=True)
@@ -276,16 +287,43 @@ class TestRememberedEmail:
 
 
 class TestEditing:
-    def test_the_address_and_the_message_change_and_the_old_send_is_forgotten(self, funded_user):
+    def test_the_address_and_the_message_change_and_the_last_send_is_kept(self, funded_user):
         found = ask(funded_user, email='old@x.org', message='hi')
-        assert found.last_sent_at is not None
+        sent = found.last_sent_at
+        assert sent is not None
 
         changed = vr.edit_request(found, email='new@x.org', message='hello')
 
         found.refresh_from_db()
         assert changed and (found.email, found.message) == ('new@x.org', 'hello')
-        assert found.last_sent_at is None
+        assert found.last_sent_at == sent
         assert vr.remembered_email(funded_user, found.vendor) == 'new@x.org'
+
+    def test_editing_a_to_b_to_a_does_not_skip_the_cooldown(self, funded_user):
+        found = ask(funded_user, email='a@x.org')
+        charge = Charge()
+
+        vr.edit_request(found, email='b@x.org')
+        vr.edit_request(found, email='a@x.org')
+        error = refused(vr.resend, found, charge=charge)
+
+        assert 'you can resend in' in error.messages[0]
+        assert charge.calls == []  # refused before a hit is spent
+
+    def test_a_corrected_address_can_be_resent_once_the_cooldown_is_over(
+        self, funded_user, request_mail, django_capture_on_commit_callbacks
+    ):
+        found = ask(funded_user, email='typo@x.org')
+        vr.edit_request(found, email='right@x.org')
+        W9Request.objects.filter(pk=found.pk).update(
+            last_sent_at=timezone.now() - RESEND_COOLDOWN - timedelta(seconds=5)
+        )
+        found.refresh_from_db()
+
+        with django_capture_on_commit_callbacks(execute=True):
+            vr.resend(found)
+
+        assert [mail['to'] for mail in request_mail] == ['right@x.org']
 
     def test_a_change_of_the_message_alone_keeps_the_send(self, funded_user):
         found = ask(funded_user, email='a@x.org')
@@ -384,7 +422,9 @@ class TestResend:
         funded_user.email_confirmed = False
         funded_user.save()
         found.user = funded_user
-        assert refused(vr.resend, found).messages == [vr.UNCONFIRMED_MESSAGE]
+        error = refused(vr.resend, found)
+        assert error.messages == [vr.UNCONFIRMED_MESSAGE]
+        assert isinstance(error, vr.UnconfirmedEmailError)
         funded_user.email_confirmed = True
         funded_user.save()
         vr.revoke_request(found)

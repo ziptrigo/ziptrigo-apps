@@ -49,3 +49,11 @@ MAX_OPEN_REQUESTS = 100
 REQUEST_RETENTION_AFTER_END = timedelta(days=90)
 #: Where a vendor gets a blank W-9 (the IRS's own form), linked from the page and the email.
 IRS_W9_URL = 'https://www.irs.gov/pub/irs-pdf/fw9.pdf'
+#: Uploads one request link can start in all (a start that replaces an unfinished upload counts):
+#: past it the link is "used too many times" and the owner makes a new one. Each start takes one of
+#: the owner's daily slots, so this bounds what one link, from any number of addresses, can use up.
+MAX_STARTS_PER_REQUEST = 5
+#: The details of a report about a request, and how long before the same address may report the
+#: same request again (a double click, a reload).
+MAX_REPORT_DETAILS_LENGTH = 2000
+REPORT_DEDUPE_WINDOW = timedelta(minutes=10)

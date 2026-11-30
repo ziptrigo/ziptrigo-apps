@@ -466,9 +466,24 @@ def test_request_a_w9_from_a_vendor_who_uploads_it_through_the_link_and_a_revoke
         dialog.get_by_role('button', name='Request W-9').click()
         expect(page.locator('body')).to_contain_text('Copy the link below and send it.')
         second_link = page.locator('[data-request-link]').inner_text().strip()
+        second_request_url = page.url
         expect(page.locator('[data-request-email]')).to_contain_text('you copy the link yourself')
         visitor.goto(second_link)
         expect(visitor.locator('h1')).to_contain_text('for ' + f'Quill {tag} Supply')
+
+        # The vendor can report a request they don't trust: a collapsed form, a thank-you box,
+        # and the owner is told nothing.
+        report_box = visitor.locator('#report-box')
+        expect(report_box).to_be_hidden()
+        visitor.get_by_role('button', name='Report this request').click()
+        expect(report_box).to_be_visible()
+        visitor.locator('#id_reason').select_option('phishing')
+        visitor.locator('#id_details').fill('I never heard of this person.')
+        visitor.locator('#report-box button[type="submit"]').click()
+        expect(report_box).to_contain_text('Thank you, your report has been submitted.')
+        page.goto(f'{url}/notifications/')
+        expect(page.locator('body')).not_to_contain_text('report')
+        page.goto(second_request_url)
         page.get_by_role('button', name='Revoke').click()
         page.locator('[role="dialog"] button[type="submit"]').click()
         expect(page.locator('body')).to_contain_text('Link revoked.')

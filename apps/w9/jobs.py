@@ -8,8 +8,8 @@ scheduler is at-least-once, so every job is idempotent, and each does its per-ro
 - `purge_trash` (daily): delete W-9s that have been in the Trash for `trash_days`.
 - `cleanup_uploads` (hourly): remove uploads never completed within 24 hours.
 - `purge_shares` (daily): delete the zips of shares that are over, and shares expired for 90 days.
-- `purge_share_ips` (daily): forget the IP of share downloads after 90 days.
-- `purge_requests` (daily): delete the W-9 requests that were revoked or expired 90 days ago and never fulfilled, and answered ones whose W-9 is gone.
+- `purge_share_ips` (daily): forget the IP of share downloads and of request reports after 90 days.
+- `purge_requests` (daily): delete the W-9 requests that were revoked or expired 90 days ago and never fulfilled, and ones answered over 90 days ago whose W-9 has been deleted.
 - `poll_inbound` (every minute) and `purge_inbound_messages` (daily: old `done` bookkeeping and old `failed`
   parked emails): the email intake (`services.inbound`),
   both doing nothing while W-9 storage isn't set up.
@@ -26,7 +26,15 @@ from apps.billing.services import get_storage_price_per_gb_per_day
 from apps.core.services.ip_retention import clear_old_ips
 
 from .limits import SHARE_RETENTION_AFTER_EXPIRY
-from .models import W9Account, W9Form, W9Share, W9ShareDownload, W9Status, ZipStatus
+from .models import (
+    W9Account,
+    W9Form,
+    W9RequestReport,
+    W9Share,
+    W9ShareDownload,
+    W9Status,
+    ZipStatus,
+)
 from .services import ai, inbound, lifecycle, share_zip, vendor_requests
 from .services.metering import meter_account, queue_waiting, resume
 from .services.processing import (
@@ -196,16 +204,29 @@ def purge_shares() -> None:
 
 def purge_requests() -> None:
     """Daily: delete the requests for a W-9 that were revoked or expired more than 90 days ago and
-    never fulfilled, and fulfilled ones whose W-9 is gone (a fulfilled one with its W-9 is kept),
-    in batches. Errors propagate to `ScheduledJob.last_error`."""
+    never fulfilled, and ones answered more than 90 days ago whose W-9 has been deleted for good (a
+    fulfilled one with its W-9 is kept), in batches. Errors propagate to
+    `ScheduledJob.last_error`."""
     while vendor_requests.purge_ended():
         pass
 
 
 def purge_share_ips() -> None:
-    """Daily: set `ip` to `NULL` on download log rows older than 90 days (the row stays).
-    Errors propagate to `ScheduledJob.last_error`."""
-    clear_old_ips(W9ShareDownload.objects.all(), field='ip')
+    """Daily: set `ip` to `NULL` on download log rows older than 90 days, and `reporter_ip` on
+    reports of requests older than that (the rows stay). Both always run; the first error is
+    raised afterwards, so it reaches `ScheduledJob.last_error` without one starving the other."""
+    error: Exception | None = None
+    for queryset, field in (
+        (W9ShareDownload.objects.all(), 'ip'),
+        (W9RequestReport.objects.all(), 'reporter_ip'),
+    ):
+        try:
+            clear_old_ips(queryset, field=field)
+        except Exception as exc:
+            logger.exception('Could not clear the old IPs of %s', queryset.model.__name__)
+            error = error or exc
+    if error is not None:
+        raise error
 
 
 def poll_inbound() -> None:

@@ -1285,4 +1285,24 @@ ADM-40, or ones made in the shell).
 | 8 | As `qa.admin` give `qa.staff` **Can revoke W-9 requests from the admin** and **Can view W-9 request**; Session B reloads. | The action appears and works (step 5), logging `qa.staff`. |
 | 9 | `/admin/w9/w9vendoremail/`. | The address remembered per vendor (user, vendor, address, updated), read-only. |
 | 10 | `/admin/w9/w9settings/`. | **Request days** (30) next to the other W-9 settings; changing it affects requests made afterwards only. |
-| 11 | `/admin/core/scheduledjob/`. | A job `w9.purge_requests` with its description. |
+| 11 | `/admin/core/scheduledjob/`. | A job `w9.purge_requests` with its description ("... requests answered more than 90 days ago whose W-9 has since been deleted for good ..."). |
+| 12 | `/admin/w9/w9settings/`. | Also **W-9s received through request links per user per day** (20; w9.md W9-67). |
+| 13 | The request list again. | A **Pending reports** column (sortable): 0 for requests nobody reported (ADM-76). |
+
+### ADM-76 W-9 request reports, dismissing them and revoking the request
+
+**Purpose:** staff review what vendors reported about a request and can revoke it, without the owner being told and without ever seeing a code (review of #372).
+**Preconditions:** Session A (`qa.admin`, a superuser); `w9.md` W9-68 done (two reports against `REQ_H`, from two IPs or one report and one made by hand); a staff user `qa.staff` with only **Can view W-9 request report** (Session B).
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | `/admin/`, **W-9 Tracker** group. | **W-9 request reports** (View only, no Add). |
+| 2 | `/admin/w9/w9requestreport/`. | A list: the request as `abc123...` (**six characters only**), the owner, the vendor's name, the reason, the status (`pending`), the reporter's email and IP, the date; filters Status, Reason and Created at; search by the vendor's name, the owner's email, the reporter's email and the details. No Add or delete. |
+| 3 | `/admin/w9/w9requestreport/?request__code__startswith=a`. | A 400 "disallowed lookup": a code cannot be narrowed down through the report either. |
+| 4 | Open a report. | The reason, details, reporter email and IP, status and the review fields; **never the request's full code**. Read-only. |
+| 5 | `/admin/w9/w9request/`. | `REQ_H` has **Pending reports: 2**; a request with none shows 0. |
+| 6 | Tick one report and run **Dismiss selected report(s)**. | "Dismissed 1 report(s)."; its status is `dismissed` with you as reviewer; the request is **not** revoked; its Pending reports is now 1. History: one entry "Dismissed the report from the admin." Run it again on the same report: "Dismissed 0 report(s). 1 had already been reviewed." |
+| 7 | Tick both reports and run **Revoke the reported request(s)**. | "Revoked 1 request(s)." (once, however many reports); the request is revoked; **both** reports are `actioned`; `LINK_H` is now the neutral page; **no email and no notice** to the owner (their bell and mailbox are empty of it). History of the request: "Revoked the request after a report." |
+| 8 | Run the revoke action again on the same reports. | "Revoked 0 request(s). 1 had already been revoked." |
+| 9 | Session B (`qa.staff`, view only): the list. | Opens; the actions menu shows **Dismiss** and **Revoke** only if the staff user holds **Can revoke W-9 requests from the admin** (it does not): posting either action by hand changes nothing. |
+| 10 | Give `qa.staff` that permission; reload. | Both actions appear and work (steps 6 and 7), logging `qa.staff`. |

@@ -36,6 +36,7 @@ from ..services import AccountFrozenError, StorageNotConfiguredError, vendor_req
 from ..services.vendor_requests import (
     NearVendorMatchError,
     OpenRequestExistsError,
+    UnconfirmedEmailError,
     charge_request_hits,
     link_url,
     qr_data_uri,
@@ -67,15 +68,18 @@ def _vendor_param(request: AuthenticatedHttpRequest) -> Vendor | None:
     return Vendor.objects.filter(pk=int(raw), user=request.user).first()
 
 
-def _blocked_reason(request: AuthenticatedHttpRequest) -> str:
-    """Why the dialog offers no form (W-9 storage off or paused), or `''`."""
+def _blocked_reason(request: AuthenticatedHttpRequest) -> tuple[str, bool]:
+    """`(why the dialog offers no form, whether the cure is confirming the email)`: W-9 storage
+    off or paused, or the owner's email unconfirmed; `('', False)` when it can be asked."""
     try:
-        vendor_requests.require_requestable(request.user, with_email=False)
+        vendor_requests.require_requestable(request.user)
     except AccountFrozenError as exc:
-        return exc.message
+        return exc.message, False
+    except UnconfirmedEmailError as exc:
+        return exc.messages[0], True
     except ValidationError as exc:
-        return exc.messages[0]
-    return ''
+        return exc.messages[0], False
+    return '', False
 
 
 @login_required
@@ -91,12 +95,13 @@ def request_new(request: AuthenticatedHttpRequest) -> HttpResponse:
     vendor = _vendor_param(request)
     existing = vendor_requests.open_request_for_vendor(request.user, vendor)
     config = W9Settings.load()
+    blocked_reason, needs_confirmation = _blocked_reason(request)
     context = {
         'vendor': vendor,
         'existing': existing,
-        'blocked_reason': _blocked_reason(request),
+        'blocked_reason': blocked_reason,
+        'needs_confirmation': needs_confirmation,
         'email': vendor_requests.remembered_email(request.user, vendor),
-        'email_confirmed': bool(request.user.email_confirmed),
         'request_days': config.request_days,
         'message_max': REQUEST_MESSAGE_MAX,
         'create_url': reverse('w9:request-new'),
@@ -140,6 +145,15 @@ def _create(request: AuthenticatedHttpRequest) -> HttpResponse:
         return _refuse(request, exc.message, top_up=True)
     except StorageNotConfiguredError as exc:
         return _refuse(request, exc.messages[0])
+    except UnconfirmedEmailError as exc:
+        return _refuse(
+            request,
+            exc.messages[0],
+            extra={
+                'link_url': reverse('accounts:resend-confirmation'),
+                'link_label': 'Resend the confirmation email',
+            },
+        )
     except OpenRequestExistsError as exc:
         return _refuse(
             request,
@@ -208,11 +222,14 @@ def request_detail(request: AuthenticatedHttpRequest, request_id: UUID) -> HttpR
     found = _owned_request(request, request_id)
     url = link_url(found)
     wait = vendor_requests.cooldown_wait(found)
+    needs_confirmation = False
     try:
         vendor_requests.check_resend(found)
         can_resend, resend_blocked = True, ''
     except AccountFrozenError as exc:
         can_resend, resend_blocked = False, exc.message
+    except UnconfirmedEmailError as exc:
+        can_resend, resend_blocked, needs_confirmation = False, exc.messages[0], True
     except ValidationError as exc:
         can_resend, resend_blocked = False, exc.messages[0]
     context = {
@@ -223,6 +240,8 @@ def request_detail(request: AuthenticatedHttpRequest, request_id: UUID) -> HttpR
         # A request that is open and has an address always says why it can't be resent (the cooldown
         # included); one with no address or no longer open just has no button.
         'resend_blocked': resend_blocked if found.is_open and found.email else '',
+        # The cure for that message is confirming the owner's email (a flag, not a text match).
+        'needs_confirmation': needs_confirmation,
         'resend_wait': wait,
         'message_max': REQUEST_MESSAGE_MAX,
         'w9': found.form if found.is_fulfilled and found.form_id else None,

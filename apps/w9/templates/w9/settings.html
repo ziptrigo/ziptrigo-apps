@@ -48,7 +48,7 @@
                 <i class="fas fa-arrows-rotate mr-2" aria-hidden="true"></i>Regenerate&hellip;
             </button>
         </div>
-        <p class="mt-2 mb-6 text-xs text-gray-500 dark:text-gray-400">Up to {{ max_per_day }} W-9s a day can be added, by upload and email together; email can take at most {{ max_email_per_day }} of them.</p>
+        <p class="mt-2 mb-6 text-xs text-gray-500 dark:text-gray-400">Up to {{ max_per_day }} W-9s a day can be added, by upload and email together; email can take at most {{ max_email_per_day }} of them, and vendors answering a request link at most {{ max_request_per_day }}.</p>
 
         <div id="inbox-settings" class="mb-6">
             {% include 'w9/partials/inbox_senders_form.html' %}

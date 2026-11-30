@@ -52,8 +52,10 @@ class W9Request(models.Model):
             Vendor,
             null=True,
             blank=True,
-            on_delete=models.RESTRICT,
+            on_delete=models.SET_NULL,
             related_name='w9_requests',
+            help_text='`SET_NULL`: only an open request is a use of the vendor (it blocks '
+            'deleting it); an ended one keeps `vendor_name` and lets the vendor go.',
         ),
     )
     vendor_id: int | None
@@ -109,6 +111,15 @@ class W9Request(models.Model):
             blank=True,
             help_text='The claim a send or resend makes: the email task sends nothing when it '
             'no longer matches what the request claimed. Also what the resend cooldown reads.',
+        ),
+    )
+    upload_starts = cast(
+        int,
+        models.PositiveIntegerField(
+            default=0,
+            db_default=0,
+            help_text='Uploads the vendor started through this link, in all (a start that '
+            'replaces an unfinished upload counts). Bounded by `limits.MAX_STARTS_PER_REQUEST`.',
         ),
     )
     created_at = cast(datetime, models.DateTimeField(auto_now_add=True))

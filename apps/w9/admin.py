@@ -5,6 +5,7 @@ count wrong. **The file's key is never shown**, and there is no full taxpayer ID
 last four digits are kept)."""
 
 from django.contrib import admin, messages
+from django.db.models import Count, Q
 from django.db.models.constants import LOOKUP_SEP
 from django.http import HttpRequest
 
@@ -21,15 +22,17 @@ from .models import (
     W9InboundEmail,
     W9InboundMessage,
     W9InboxCode,
+    W9ReportStatus,
     W9Request,
+    W9RequestReport,
     W9Settings,
     W9Share,
     W9ShareDownload,
     W9ShareRecipient,
     W9VendorEmail,
 )
+from .services import request_reports, vendor_requests
 from .services import shares as share_services
-from .services import vendor_requests
 from .services.inbound import reset_message_for_retry
 
 
@@ -254,6 +257,7 @@ class W9RequestAdmin(ReadOnlyModelAdmin):
         'expires_at',
         'fulfilled_at',
         'revoked_at',
+        'pending_reports',
     ]
     list_filter = [
         ('revoked_at', admin.EmptyFieldListFilter),
@@ -293,6 +297,17 @@ class W9RequestAdmin(ReadOnlyModelAdmin):
             message += f' {skipped} had already been revoked.'
         self.message_user(request, message, messages.SUCCESS)
 
+    def get_queryset(self, request: HttpRequest):
+        return (
+            super()
+            .get_queryset(request)
+            .annotate(
+                _pending_reports=Count(
+                    'reports', filter=Q(reports__status=W9ReportStatus.PENDING), distinct=True
+                )
+            )
+        )
+
     @admin.display(description='Code', ordering='created_at')
     def code_preview(self, obj: W9Request) -> str:
         return obj.code_preview
@@ -300,6 +315,90 @@ class W9RequestAdmin(ReadOnlyModelAdmin):
     @admin.display(description='State')
     def state_text(self, obj: W9Request) -> str:
         return obj.state
+
+    @admin.display(description='Pending reports', ordering='_pending_reports')
+    def pending_reports(self, obj: W9Request) -> int:
+        return getattr(obj, '_pending_reports', 0)
+
+
+class W9RequestReportAdmin(ReadOnlyModelAdmin):
+    """The reports made from the public page of a request. Read-only. **Never a full code** (only
+    the request's first 6 characters, and no lookup on a code, see `ReadOnlyModelAdmin`). The owner
+    is never told. Both actions need `w9.revoke_request`: an admin *action* ignores
+    `has_change_permission`, so without it any staff user who could merely view the list could
+    kill a request or bury a report. Each is logged in History."""
+
+    list_display = [
+        'request_code',
+        'owner',
+        'vendor_name',
+        'reason',
+        'status',
+        'reporter_email',
+        'reporter_ip',
+        'created_at',
+    ]
+    list_filter = ['status', 'reason', 'created_at']
+    search_fields = ['request__vendor_name', 'request__user__email', 'reporter_email', 'details']
+    list_select_related = ['request', 'request__user']
+    date_hierarchy = 'created_at'
+    exclude = ['request']
+    readonly_fields = ['request_code', 'owner', 'vendor_name']
+    actions = ['dismiss_action', 'revoke_action']
+
+    def has_revoke_request_permission(self, request: AuthenticatedHttpRequest) -> bool:
+        return request.user.has_perm('w9.revoke_request')
+
+    @admin.display(description='Request')
+    def request_code(self, obj: W9RequestReport) -> str:
+        return obj.request.code_preview
+
+    @admin.display(description='Owner')
+    def owner(self, obj: W9RequestReport) -> str:
+        return obj.request.user.email
+
+    @admin.display(description='Vendor')
+    def vendor_name(self, obj: W9RequestReport) -> str:
+        return obj.request.vendor_name
+
+    @admin.action(description='Dismiss selected report(s)', permissions=['revoke_request'])
+    def dismiss_action(self, request: AuthenticatedHttpRequest, queryset) -> None:
+        if not self.has_revoke_request_permission(request):  # also asked of a hand-made post
+            self.message_user(request, 'You may not review reports.', messages.ERROR)
+            return
+        dismissed = [
+            report for report in queryset if request_reports.dismiss_report(report, by=request.user)
+        ]
+        admin_log.log_change(request, dismissed, 'Dismissed the report from the admin.')
+        message = f'Dismissed {len(dismissed)} report(s).'
+        skipped = queryset.count() - len(dismissed)
+        if skipped:
+            message += f' {skipped} had already been reviewed.'
+        self.message_user(request, message, messages.SUCCESS)
+
+    @admin.action(description='Revoke the reported request(s)', permissions=['revoke_request'])
+    def revoke_action(self, request: AuthenticatedHttpRequest, queryset) -> None:
+        """Revoke the request of each selected report (final: its link stops working), once
+        however many of its reports are selected, and mark its pending reports actioned. A request
+        that had already been revoked is skipped and said so. No email or notice to the owner."""
+        if not self.has_revoke_request_permission(request):
+            self.message_user(request, 'You may not revoke requests.', messages.ERROR)
+            return
+        found = {
+            report.request_id: report.request
+            for report in queryset.select_related('request', 'request__user')
+        }
+        revoked = [
+            target
+            for target in found.values()
+            if request_reports.revoke_reported(target, by=request.user)
+        ]
+        admin_log.log_change(request, revoked, 'Revoked the request after a report.')
+        message = f'Revoked {len(revoked)} request(s).'
+        skipped = len(found) - len(revoked)
+        if skipped:
+            message += f' {skipped} had already been revoked.'
+        self.message_user(request, message, messages.SUCCESS)
 
 
 class W9VendorEmailAdmin(ReadOnlyModelAdmin):
@@ -379,6 +478,7 @@ custom_admin_site.register(W9Account, W9AccountAdmin)
 custom_admin_site.register(W9Contact, W9ContactAdmin)
 custom_admin_site.register(W9Share, W9ShareAdmin)
 custom_admin_site.register(W9Request, W9RequestAdmin)
+custom_admin_site.register(W9RequestReport, W9RequestReportAdmin)
 custom_admin_site.register(W9VendorEmail, W9VendorEmailAdmin)
 custom_admin_site.register(W9InboundMessage, W9InboundMessageAdmin)
 custom_admin_site.register(W9InboundEmail, W9InboundEmailAdmin)

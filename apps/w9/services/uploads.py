@@ -113,10 +113,12 @@ def check_upload(
     checksum_sha256: str,
     *,
     vendor: Vendor | None = None,
+    request_limit: int | None = None,
 ) -> tuple[str, str, str]:
     """Every refusal `start_upload` can make, with no writes: the view runs it *before* it charges
     the user's upload budget, so a refused request spends none of it. Returns the cleaned
-    `(filename, declared content type, checksum)`.
+    `(filename, declared content type, checksum)`. `request_limit` is the sub-cap of a vendor's
+    upload through a request link (`W9Settings.max_request_files_per_day`).
 
     Raises:
         StorageNotConfiguredError: W-9 storage is not set up on this site.
@@ -131,7 +133,7 @@ def check_upload(
     config = W9Settings.load()
     if get_account(user).is_frozen:
         raise AccountFrozenError()
-    if intake_slots_remaining(user, config.max_files_per_user_per_day) < 1:
+    if intake_slots_remaining(user, config.max_files_per_user_per_day, None, request_limit) < 1:
         raise DailyLimitExceededError(
             f'You can add up to {config.max_files_per_user_per_day} W-9s per day.'
         )

@@ -9205,7 +9205,8 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
     has its own sub-cap**, `W9Settings.max_email_files_per_day` (20): `W9Account.email_intake_count` counts the emailed slots of
     the same 24-hour window (reset with it), `take_intake_slot(..., email_limit=)` refuses an email slot past it (a web upload
     passes none and is never limited by it), and `intake_slots_remaining(user, limit, email_limit)` plans with both, so a flood
-    can use at most 20 of the 50 shared slots and uploads always keep 30. **Still accepted:** with "Anyone" a stranger can fill
+    can use at most 20 of the 50 shared slots and uploads always keep 30 (**request links have a sub-cap of their own**,
+    `max_request_files_per_day` / `request_intake_count`, the same shape: see "Requesting a W-9 from a vendor"). **Still accepted:** with "Anyone" a stranger can fill
     the 20 slots a day with stored files (about 15 MB each at most, billed as storage until the user trashes them and the Trash
     is purged); the allowlist and Regenerate are the controls.
   - **A lost race keeps its objects** (`_store`/`_store_round`): when another upload takes slots between the plan and the
@@ -9271,16 +9272,23 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
   migration `0008_requesting_a_w9`). A **request** is a link, `<BASE_URL>/w9r/<code>`, the owner emails (optional) or copies and a vendor
   opens **with no account** to upload **one** W-9 straight into the owner's W-9 Tracker. The module docstring of
   `services/vendor_requests.py` is the long version.
-  - **Models.** `W9Request` (UUID; `user`; `vendor` -> `vendors.Vendor`, **`RESTRICT`**, null; `vendor_name` a copy of the name the owner
-    used (at most 200; what the vendor's page says, whatever happens to the vendor row); `code` `secrets.token_urlsafe(16)`, unique,
+  - **Models.** `W9Request` (UUID; `user`; `vendor` -> `vendors.Vendor`, **`SET_NULL`** (review of #372: only an *open* request is a
+    use of the vendor, see "Vendors registry"), null; `vendor_name` a copy of the name the owner
+    used (at most 200; what the vendor's page says, whatever happens to the vendor row); `upload_starts` (uploads started through the
+    link, in all, at most `MAX_STARTS_PER_REQUEST` = 5); `code` `secrets.token_urlsafe(16)`, unique,
     never reused or edited, case-sensitive; `email` (whom it was emailed to, `''` for none); `message` (at most 2,000); `expires_at`
     (`W9Settings.request_days`, 30, after it was made); `revoked_at`; `fulfilled_at`; `form` -> `W9Form` **`SET_NULL`** (the upload in
     flight and, once fulfilled, the W-9; reverse `W9Form.requests`); `last_sent_at` (the email claim); permission
     `w9.revoke_request`). State: `revoked` > `fulfilled` > `expired` > `open` (`W9Request.state`). `W9VendorEmail` (`user`, `vendor`
     **CASCADE**, `email`; unique per user and vendor): the address of the vendor's last request, prefilled next time. `W9Form.source`
-    gained `request`; `W9Settings.request_days` is a column with a `db_default`.
+    gained `request`; `W9Settings.request_days` is a column with a `db_default`. `W9RequestReport` (see "Reporting a request"). The review
+    of #372 added migration `0009_request_reports_and_caps`: `W9Request.upload_starts`, `W9Account.request_intake_count`,
+    `W9Settings.max_request_files_per_day` (20), `W9Request.vendor` -> `SET_NULL` and `W9RequestReport` (every new column has a `db_default`).
   - **Making one** (`create_request`, the dialog `POST /w9/requests/new/`; refusals **all before the budget is charged**, in this
-    order): storage set up and not paused, and, only when an address was typed, the owner's **email confirmed**; the vendor (a picked
+    order): storage set up and not paused and the owner's **email confirmed, whether or not an address was typed** (`require_requestable`
+    -> `UnconfirmedEmailError`, "Confirm your email address to request W-9s."; `is_available` needs a confirmed owner for the link to work
+    at all, so a link-only request of an unconfirmed owner would be a dead link; the dialog says so with the resend-confirmation link
+    and no form, the detail page offers the same link through a `needs_confirmation` flag, never by matching message text); the vendor (a picked
     one by `vendor_id`, the one the typed name matches by name or alias key (`actions.resolve_vendor`), else a **new vendor created
     vetted**, as saving a W-9 under a typed name does; a typed name that is only *near* a vendor (`lookup_vendor`) is a
     `NearVendorMatchError`: the dialog offers that vendor and a "this is a new vendor" checkbox (`confirm_new`, swapped in out of
@@ -9290,7 +9298,8 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
     peeked first, so one that does not fit creates nothing. One transaction (**the vendor locked first, then the account**) creates
     the request, vets an existing vendor, remembers the address and queues `send_request_email(request_id, claimed_at)` on commit.
     Editing (`edit_request`: the address and the message of an *open* request, one hit when something changed, none for no change;
-    a changed address forgets the earlier send, so it can be resent at once and an email still queued for the old one is skipped;
+    **a changed address keeps `last_sent_at`**, so the 10-minute cooldown is the request's and an A -> B -> A edit can't skip it
+    (a corrected address can be resent once it is over; an email still queued goes to the address as edited);
     **nothing is emailed by saving**), `resend` (the owner's account must be able to ask, the request open with an address, the
     `RESEND_COOLDOWN` of 10 minutes over: a conditional `UPDATE` claim, one hit) and `revoke_request` (**final, idempotent, always
     allowed, never rate limited**).
@@ -9299,6 +9308,10 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
     public wording (UTC) and `https://www.irs.gov/pub/irs-pdf/fw9.pdf` (`limits.IRS_W9_URL`). The task re-reads and sends nothing for
     a request that is gone, no longer open (revoked, fulfilled, expired), with no address, whose owner can't sign in, has an
     unconfirmed email or whose storage is off or paused, or when `claimed_at` is no longer the request's `last_sent_at`.
+  - **The page shows only the owner's account name** (never an email, `Someone` with none) and what the owner typed: **no verified
+    identity**, so a confirmed account can ask a stranger for a document that holds a taxpayer ID (`W9_REQUEST_USER` bounds it at 15
+    requests with an address an hour). **Accepted, with two mitigations**: the **Report this request** form on the page and staff
+    revoking from the admin (below). Not done: showing the owner's confirmed email domain.
   - **The public page** (`request_urls.py`, `app_name = 'w9r'`, root-mounted: `GET /w9r/<code>`, `POST /w9r/<code>/upload/start`
     and `/upload/complete`, paths spelled without a trailing slash, one is accepted; `/w9r/` is in
     `TIMEZONE_MIDDLEWARE_SKIP_PREFIXES`: never terms-gated, UTC and the public wording). Every answer is `Cache-Control: no-store,
@@ -9310,13 +9323,25 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
     as the owner wrote it, the message, the IRS link and the upload zone (`request_upload.js`: one file, `initDropZone`,
     `initClipboardPaste`, Take photo). Rate limits per IP: `W9_REQUEST_VIEW_IP` (120/min) before the lookup on the page and both
     endpoints, `W9_REQUEST_UPLOAD_IP` (20/hour) on starting an upload, after the lookup and the file checks (a refused file spends
-    none). The endpoints are CSRF protected (the page sets the cookie).
+    none). The endpoints are CSRF protected (the page sets the cookie). The `complete` endpoint answers the neutral JSON 404 for a dead
+    link unless the body names the very upload in flight (both ids present and equal): with none in flight and none named, a revoked or
+    expired code answers byte for byte as an unknown one.
   - **The vendor's upload**: `start_request_upload` runs `uploads.check_upload` for the **owner** (their storage, frozen state, the
-    shared daily cap `max_files_per_user_per_day`; **the email sub-cap does not apply**; a refusal for the cap, storage or a paused
-    account reads the same neutral "This W-9 can't be accepted right now. Try again later."), then, under the **request row lock**,
-    deletes an earlier unfinished upload of the request (so there is at most one in flight, and its object is deleted), takes a
-    daily slot, saves the owner's `W9Form` (`source='request'`, filed under the request's vendor, **not confirmed** until the owner
-    saves the form) and links it as `request.form`. `complete_request_upload` runs `uploads.verify_upload` (the whole check of any
+    shared daily cap `max_files_per_user_per_day` and **the request sub-cap**; **the email sub-cap does not apply**; a refusal for a cap,
+    storage or a paused account reads the same neutral "This W-9 can't be accepted right now. Try again later."), then, under the
+    **request row lock**, takes a daily slot, saves the owner's `W9Form` (`source='request'`, filed under the vendor **of the locked
+    request row**, **not confirmed** until the owner saves the form) and links it as `request.form`, bumping `upload_starts`.
+    **What a link can use of the owner's daily cap is bounded twice** (review of #372: anyone holding a link could otherwise start
+    uploads until the owner's 50 daily slots were gone): the link allows `MAX_STARTS_PER_REQUEST` (5) starts in all, a replacement
+    included (past it "This link has been used too many times. Ask <owner name> for a new one.", refused before `W9_REQUEST_UPLOAD_IP`
+    is charged and decided again under the lock), and all request links together take at most `W9Settings.max_request_files_per_day`
+    (20) of the shared slots in the 24-hour window (`W9Account.request_intake_count`, `take_intake_slot(..., request_limit=)`,
+    `intake_slots_remaining(user, limit, email_limit, request_limit)`; web uploads and email are never limited by it, and it is
+    reset with the window). The Settings page and the admin's singleton show it.
+    **A replaced upload is detached, not deleted**: its row stays (`uploaded=False`) and so does its object, because its presigned PUT
+    stays valid for a while and deleting at once could leave an object nothing finds. The hourly `w9.cleanup_uploads` removes both
+    after 24 hours, and a PUT that lands later is collected the same way (the row is what lets it find the object). A late
+    `complete` of a replaced upload is refused (`REPLACED_MESSAGE`) and touches nothing. `complete_request_upload` runs `uploads.verify_upload` (the whole check of any
     upload: size, checksum, read back, magic bytes) and then **one transaction, the request row locked first** (lock order: request,
     W-9 rows, account) in which `uploads.mark_uploaded` flips the W-9 and the request is marked `fulfilled_at`; a request fulfilled,
     revoked, expired or unusable meanwhile, or an upload replaced by a newer one, is refused ("This request already has a W-9.
@@ -9333,24 +9358,51 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
     rest; `w9:requests`) and `/w9/requests/<uuid>/` (`w9:request`: Copy link, the QR code popup (`partials/request_qr.html`, a copy of
     Notes'), the edit form, **Resend**, **Revoke** through the confirmation modal; `request-edit`, `request-resend`,
     `request-revoke`); another user's request is a 404. A W-9 that came through a request says so on its page.
-  - **Vendors registry** (`services/vendors.py`): a request of any state is **a use of its vendor** (`count_by_vendor` /
-    `exists_for_vendor`: it blocks deleting the vendor, the noun stays "W-9 records"); a merge moves the requests
-    (`vendor_name` keeps the wording) and the remembered address (the kept vendor's stays, else the most recent of the merged ones'
+  - **Vendors registry** (`services/vendors.py`): only an **open** request is **a use of its vendor** (`count_by_vendor` /
+    `exists_for_vendor` use `vendor_requests.open_filter`: it blocks deleting the vendor, the noun stays "W-9 records"); a revoked, expired
+    or fulfilled one is not (`W9Request.vendor` is `SET_NULL`, `vendor_name` keeps the wording, the pages cope with no vendor; a
+    fulfilled request's W-9 keeps its own `RESTRICT` link, so the vendor of an answered request is still held by the W-9); a merge
+    moves the requests of every state (`vendor_name` keeps the wording; **two vendors that each have an open request leave the kept
+    one with both**, allowed: `open_request_for_vendor` answers the newest) **before** the W-9 rows (lock order: request, then W-9
+    rows, the order of a vendor's upload; a test records it) and the remembered address (the kept vendor's stays, else the most recent of the merged ones'
     moves); the address itself is **not** counted and goes with the vendor.
   - **Purge**: the daily `w9.purge_requests` job deletes requests revoked or expired more than 90 days ago that never got a W-9, and
-    fulfilled ones whose W-9 was deleted for good (they would block deleting the vendor for ever); one with its W-9 stays.
+    requests **answered more than 90 days ago whose W-9 has been deleted for good** (counted from when the request was answered, not
+    from the deletion: such a request goes at the next run after its W-9 does; the Privacy Policy and the job's description say the
+    same); one with its W-9 stays.
+  - **Reporting a request** (review of #372; `models/request_report.py`, `services/request_reports.py`, `forms/request_report.py`,
+    `views/request_public.report_request`, `partials/request_report_box.html`; a copy of QR code sharing's reports). The page of an
+    **open** request ends with a collapsed **Report this request** (reason: phishing, spam or other; details up to 2,000; an optional
+    email), `POST /w9r/<code>/report` (`w9r:report`, no login, CSRF protected; htmx gets the box back, a plain POST the whole page, 422
+    with the errors). `W9RequestReport` (UUID; `request` CASCADE, `reason`, `details`, `reporter_email`, `reporter_ip` kept 90 days,
+    `status` pending / actioned / dismissed, `reviewed_by` / `reviewed_at` / `resolution_note`, `created_at`). Rate limits:
+    `W9_REQUEST_REPORT_IP` (5 an hour per IP, every submission, charged first) and `W9_REQUEST_REPORT_CODE` (20 an hour per request,
+    *peeked*, *hit* only once a report was created; a made-up code creates no key). `create_report` locks the request row, answers
+    `ReportUnavailableError` for a link that no longer works (the neutral page; htmx: `HX-Refresh`) and refuses a repeat from the
+    same **normalised** IP against the same request within 10 minutes. **The owner is never told** (no notice, no email). The daily
+    `w9.purge_share_ips` job also nulls `reporter_ip` after 90 days (`clear_old_ips`, both purges always run). Admin:
+    read-only `W9RequestReportAdmin` (the request's first 6 code characters only, no `code` lookup, also through the request) with
+    **Dismiss selected report(s)** and **Revoke the reported request(s)** (once per request however many reports; its pending
+    reports become `actioned`; one already revoked is skipped and said so), both behind `w9.revoke_request` and logged; the request
+    admin has a **Pending reports** column. The remedy is staff revoking: final, no email or notice to the owner.
   - **Admin**: read-only `W9RequestAdmin` (**the code as its first 6 characters only, no lookup on a code**, the owner's message
-    never shown; **Revoke selected requests** behind `w9.revoke_request`, logged) and `W9VendorEmailAdmin`; `W9Settings.request_days`.
+    never shown; **Revoke selected requests** behind `w9.revoke_request`, logged; pending reports) and `W9VendorEmailAdmin`;
+    `W9Settings.request_days` and `max_request_files_per_day`.
   - **Privacy Policy**: `privacy.md` names requests (what is kept, that a vendor's upload becomes the owner's W-9, read and billed
-    to them, the retention); `TERMS_VERSION` stayed `2026-11-30`.
+    to them, the retention, that a request outlives its deleted vendor, and that a report stores its reason, details, the reporter's
+    IP address for 90 days and an optional email); `TERMS_VERSION` stayed `2026-11-30` (the owner decides).
   - **Tests**: `apps/w9/tests/test_requests.py` (every refusal and that it spends nothing, the vendor rules, the budget per email,
     the cooldown and its race, availability, the email task, the purge), `test_request_public.py` (the page, every unavailable case
     byte for byte, the headers, the budgets, the upload flow against the fake storage, the one-file rule and its races, the daily
     cap, the reading charged to the owner, the notice, CSRF), `test_views_requests.py` (the dialog, making, the list, the page,
     edit/resend/revoke, the buttons on the dashboard, the Missing row and the vendor page, query counts),
-    `test_requests_vendors_admin.py` (the vendors' guards and merge, the admin and its permission, the job, the settings); the
+    `test_requests_vendors_admin.py` (the vendors' guards and merge, the admin and its permission, the job, the settings),
+    `test_review_372.py` (the merge and upload lock order, an unconfirmed owner, starts per link and the request sub-cap, the
+    replaced upload and its cleanup, ended requests and deleting the vendor, the neutral dead-link completion, the retention
+    rule, the report form, its limits and its admin); the
     Playwright `tests_e2e/test_w9.py` (request with an email, the vendor uploads from a second context, the owner finds it read, a
-    revoked request is the neutral page); AI cases W9-57 to W9-65, MAIL-35, NOTIF-39, ADM-75 and VEND-17.
+    revoked request is the neutral page, a report from the vendor's page); AI cases W9-57 to W9-65 and the review's
+    W9-66 to W9-69, MAIL-35, NOTIF-39, ADM-75 and ADM-76, VEND-17 and VEND-18.
 - **Not done / follow-ups**: exports, the JWT API and CLI (the rest of phase 5);
   `docs/ui-design/mocks/w9-tracker-vendors.html` screens 1 to 5 and 6 are built; the document runner is a copy of
   Receipts' (promoting it to `core` is a follow-up); no notification or email when a reading fails (the page and the

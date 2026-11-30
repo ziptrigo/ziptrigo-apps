@@ -692,8 +692,16 @@ RATELIMIT_RULES: dict[str, tuple[int, int]] = {
     'W9_REQUEST_VIEW_IP': (120, 60),
     # Starting an upload through a request, `POST /w9r/<code>/upload/start`: per IP, charged after
     # the code is found and the file passed the checks that need no write. Each start takes one
-    # of the *owner's* daily slots, so 20 an hour bounds what one visitor can make of it.
+    # of the *owner's* daily slots, so 20 an hour bounds what one visitor can make of it; a link
+    # also allows `MAX_STARTS_PER_REQUEST` starts in all, and all request links together take at
+    # most `W9Settings.max_request_files_per_day` slots, whoever the visitors are.
     'W9_REQUEST_UPLOAD_IP': (20, 60 * 60),
+    # Reporting a request, `POST /w9r/<code>/report` (the QR share page's shape): the strict per-IP
+    # rule counts every submission and is charged first; the per-request one is *peeked* before a
+    # report is tried and *hit* only once one was created, so attempts that never become a report
+    # can't lock genuine reporters out.
+    'W9_REQUEST_REPORT_IP': (5, 60 * 60),
+    'W9_REQUEST_REPORT_CODE': (20, 60 * 60),
     # -- file_transfer: anonymous sending (issue #55 phase 2) --
     'FT_ANON_UPLOAD_IP': (90, 60),
     'FT_ANON_CONFIRM_START_IP': (10, 60 * 60),

@@ -12,7 +12,7 @@ accounting; the different prefixes keep the three apart for nginx and the middle
 
 from django.urls import re_path
 
-from .views.request_public import request_page, upload_complete, upload_start
+from .views.request_public import report_request, request_page, upload_complete, upload_start
 
 app_name = 'w9r'
 
@@ -22,4 +22,5 @@ urlpatterns = [
     re_path(rf'^w9r/{_CODE}/?$', request_page, name='page'),
     re_path(rf'^w9r/{_CODE}/upload/start/?$', upload_start, name='upload-start'),
     re_path(rf'^w9r/{_CODE}/upload/complete/?$', upload_complete, name='upload-complete'),
+    re_path(rf'^w9r/{_CODE}/report/?$', report_request, name='report'),
 ]

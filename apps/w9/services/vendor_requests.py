@@ -3,9 +3,10 @@ the vendor opens to upload their W-9 straight into the owner's W-9 Tracker, with
 owner emails it from here (optional) or copies it.
 
 **The owner's side.** `create_request` makes **every refusal before it charges**, so a refused
-request spends no budget, in this order: W-9 storage is set up and not paused, and (only when an
-address was given) the owner's email is confirmed ("an unconfirmed account must not email
-strangers"); the vendor (a picked one, one the typed name matches, or a new one: see below); the
+request spends no budget, in this order: W-9 storage is set up and not paused, and the owner's
+email is confirmed **whether or not an address was given** (`is_available` needs it for the link to
+work at all, so a link-only request of an unconfirmed owner would be a dead link, and an
+unconfirmed account must not email strangers); the vendor (a picked one, one the typed name matches, or a new one: see below); the
 address and the message (cleaned, at most `REQUEST_MESSAGE_MAX`, no whole taxpayer ID); no open
 request for that vendor yet (the existing one is offered instead); and at most `MAX_OPEN_REQUESTS`
 open requests. Then `charge(n)` spends one hit of `W9_REQUEST_USER` for the request plus one per
@@ -18,30 +19,45 @@ a typed name matches exactly (by name or by the key its aliases hold), else a ne
 **vetted** (the owner confirmed it by asking, as saving a W-9 under a typed name does). A typed name
 that is only *near* a vendor (`lookup_vendor`) is refused with `NearVendorMatchError` unless
 `confirm_new` is set: the dialog offers that vendor and asks. The request keeps a copy of the name
-(`vendor_name`, at most `REQUEST_VENDOR_NAME_MAX`); a request is a use of its vendor (a vendor with
-a request, of any state, cannot be deleted, and a merge moves it).
+(`vendor_name`, at most `REQUEST_VENDOR_NAME_MAX`). An **open** request is a use of its vendor (it
+blocks deleting the vendor, and a merge moves it); an ended one (revoked, expired or fulfilled) is
+not: `W9Request.vendor` is `SET_NULL`, so the vendor can be deleted and the request keeps
+`vendor_name`. A merge of two vendors that each have an open request leaves the kept vendor with
+both (allowed: `open_request_for_vendor` answers the newest).
 
 **The email.** `send_request_email(request_id, claimed_at)` (a task, queued on commit) re-reads
 everything and sends nothing for a request that is gone, no longer open (revoked, fulfilled,
 expired), whose owner can't sign in, has an unconfirmed email or whose storage is off or paused, a
-person no longer on it (the address was edited) or when `claimed_at` (the `last_sent_at` the
+request with no address left (it was edited away) or when `claimed_at` (the `last_sent_at` the
 request claimed) is no longer the request's: tasks run at least once, so a duplicate run, or one
-after a newer resend, finds a different value and stays quiet. **The subject is fixed**: nothing the
-owner typed goes in it.
+after a newer resend, finds a different value and stays quiet. It is sent to the request's address
+*now*, so an address edited before it runs is the one emailed. **The subject is fixed**: nothing
+the owner typed goes in it. **The cooldown is the request's, not the address's**: editing the
+address does not forget the last send (an A -> B -> A edit would otherwise skip the 10-minute wait
+before A is emailed again), so a corrected address can be resent once the cooldown is over.
 
 **The vendor's side** (`start_request_upload`, `complete_request_upload`; the page and endpoints are
-`views.request_public`). The vendor uploads **one** file: a start takes one of the owner's daily
-slots (the shared cap of `W9Settings.max_files_per_user_per_day`; the email sub-cap does not apply),
-replaces an earlier unfinished upload of the request (so a request never has more than one in
-flight) and links it as `request.form`; the completion verifies the object like any upload and, in
-one transaction with the request row locked first, marks the request fulfilled by a conditional
-write: a second upload of a fulfilled request is refused ("This request already has a W-9. Thank
-you."), one of a request revoked or expired meanwhile is refused and deleted. The W-9 is filed under
-the request's vendor (not confirmed until the owner saves the form), its source is `request`, and
-it is **read automatically** like any upload: the owner asked for it, so the usual reading price is
-charged to them (parked in `waiting for credits` when they can't pay, "Needs review" when reading
-is off). The owner gets one in-app notice. **Lock order**: the request row first, then the W-9 rows,
-then the account.
+`views.request_public`). The vendor uploads **one** file. Whoever holds the link can start uploads,
+so there are two bounds on what a link can use of the owner's daily cap: the link itself allows at
+most `MAX_STARTS_PER_REQUEST` starts in all (`W9Request.upload_starts`, bumped in the start's
+transaction; past it "This link has been used too many times. Ask <owner> for a new one."), and
+all request links together take at most `W9Settings.max_request_files_per_day` of the owner's
+shared slots in 24 hours (`take_intake_slot(request_limit=)`, the email sub-cap's twin: web uploads
+are never limited by it). A start takes one daily slot, links the new upload as `request.form` and
+**leaves the replaced unfinished upload alone, row and object**: its presigned PUT stays valid for
+a while, so deleting at once could leave an object nothing finds. The hourly `w9.cleanup_uploads`
+removes it (object and row) after 24 hours, and a PUT that lands later is collected the same way.
+A `complete` for a replaced upload is refused ("This upload was replaced by a newer one.") and
+touches nothing. The completion verifies the object like any upload and, in one transaction with
+the request row locked first, marks the request fulfilled by a conditional write: a second upload
+of a fulfilled request is refused ("This request already has a W-9. Thank you."), one of a request
+revoked or expired meanwhile is refused and deleted. The W-9 is filed under the request's vendor
+(not confirmed until the owner saves the form), its source is `request`, and it is **read
+automatically** like any upload: the owner asked for it, so the usual reading price is charged to
+them (parked in `waiting for credits` when they can't pay, "Needs review" when reading is off). The
+owner gets one in-app notice. **Lock order**: the request row first, then the W-9 rows, then the
+account; a vendor merge (`services.vendors.reassign_w9`) moves the requests before the W-9 rows, so
+it takes the same order.
 """
 
 import logging
@@ -57,7 +73,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import transaction
-from django.db.models import Case, IntegerField, Q, QuerySet, Value, When
+from django.db.models import Case, F, IntegerField, Q, QuerySet, Value, When
 from django.tasks import task
 from django.template.loader import render_to_string
 from django.urls import reverse
@@ -82,6 +98,7 @@ from apps.vendors.services import (
 from ..limits import (
     IRS_W9_URL,
     MAX_OPEN_REQUESTS,
+    MAX_STARTS_PER_REQUEST,
     REQUEST_MESSAGE_MAX,
     REQUEST_RETENTION_AFTER_END,
     REQUEST_VENDOR_NAME_MAX,
@@ -115,7 +132,8 @@ ChargeHits = Callable[[int], None]
 SUBJECT = 'A W-9 form was requested from you'
 NOTICE_KEY_PREFIX = 'w9_request_fulfilled:'
 
-UNCONFIRMED_MESSAGE = 'Confirm your email address to email a W-9 request.'
+UNCONFIRMED_MESSAGE = 'Confirm your email address to request W-9s.'
+LINK_USED_UP_MESSAGE = 'This link has been used too many times. Ask {owner} for a new one.'
 NOT_OPEN_MESSAGE = 'This request is no longer open.'
 NO_ADDRESS_MESSAGE = 'This request has no email address to send to.'
 TIN_IN_MESSAGE = (
@@ -133,6 +151,15 @@ VENDOR_GONE_MESSAGE = 'That vendor no longer exists. Choose another.'
 
 #: What the owner's fields say to a field that was not sent (`edit_request`).
 UNCHANGED: Any = object()
+
+
+class UnconfirmedEmailError(ValidationError):
+    """The owner's email is not confirmed, so a request would be a dead link (the page is neutral
+    for it) and could email a stranger. Its own class so the pages can offer the confirmation
+    link without comparing message text."""
+
+    def __init__(self) -> None:
+        super().__init__(UNCONFIRMED_MESSAGE)
 
 
 class OpenRequestExistsError(ValidationError):
@@ -211,7 +238,8 @@ def qr_data_uri(url: str) -> str:
     return f'data:image/png;base64,{base64.b64encode(png).decode("ascii")}'
 
 
-def _open_filter(now: datetime) -> Q:
+def open_filter(now: datetime) -> Q:
+    """The `Q` of the requests that are open at `now`."""
     return Q(revoked_at__isnull=True, fulfilled_at__isnull=True, expires_at__gt=now)
 
 
@@ -246,7 +274,7 @@ def accepting(request: W9Request, now: datetime | None = None) -> bool:
 
 def open_requests(user: User) -> QuerySet:
     """The user's requests that are open now."""
-    return W9Request.objects.filter(_open_filter(timezone.now()), user=user)
+    return W9Request.objects.filter(open_filter(timezone.now()), user=user)
 
 
 def open_request_for_vendor(user: User, vendor: Vendor | int | None) -> W9Request | None:
@@ -255,20 +283,21 @@ def open_request_for_vendor(user: User, vendor: Vendor | int | None) -> W9Reques
     return open_requests(user).filter(vendor=vendor).order_by('-created_at').first()
 
 
-def require_requestable(user: User, *, with_email: bool) -> None:
-    """The owner can ask: W-9 storage set up and not paused (the link would be dead otherwise) and,
-    when an email will be sent, their email confirmed.
+def require_requestable(user: User) -> None:
+    """The owner can ask: W-9 storage set up and not paused and their email confirmed -- whether
+    or not an address is given, because the link of an unconfirmed owner doesn't work
+    (`is_available`) and an unconfirmed account must not email strangers.
 
     Raises:
         StorageNotConfiguredError, AccountFrozenError: as everywhere W-9 files are touched.
-        ValidationError: `UNCONFIRMED_MESSAGE` (on no field).
+        UnconfirmedEmailError: `UNCONFIRMED_MESSAGE` (on no field).
     """
     if not is_configured():
         raise StorageNotConfiguredError()
     if is_frozen(user):
         raise AccountFrozenError('Your W-9s are paused until you add credits.')
-    if with_email and not user.email_confirmed:
-        raise ValidationError(UNCONFIRMED_MESSAGE)
+    if not user.email_confirmed:
+        raise UnconfirmedEmailError()
 
 
 # -- Checking ------------------------------------------------------------------------------------
@@ -330,7 +359,7 @@ def plan_request(
         ValidationError: keyed `vendor`, `vendor_id`, `email` or `message`, or on no field.
     """
     cleaned_email = clean_request_email(email)
-    require_requestable(user, with_email=bool(cleaned_email))
+    require_requestable(user)
     text = clean_name(str(vendor_name or ''))
     if not text and vendor_id in (None, ''):
         raise _error('vendor', "Enter the vendor's name.")
@@ -437,7 +466,7 @@ def _write(user: User, plan: Plan, *, confirm_new: bool) -> W9Request:
             if vendor is None or vendor.user_id != user.pk:
                 raise _vendor_gone()
         lock_account(user)
-        require_requestable(user, with_email=bool(plan.email))
+        require_requestable(user)
         if vendor is None:
             near = lookup_vendor(user, plan.vendor_name)
             if near is not None and not confirm_new:
@@ -496,9 +525,9 @@ def edit_request(
     charge: ChargeHits | None = None,
 ) -> bool:
     """Change the address and/or the message of an open request (nothing is emailed: **Resend**
-    does that; a changed address forgets the earlier send, so it can be emailed at once and an
-    email still queued for the old one is skipped). Returns whether anything changed; an edit that
-    changes nothing spends nothing.
+    does that). The last send is **kept** when the address changes, so the resend cooldown can't
+    be skipped by editing A -> B -> A; an email still queued is sent to the address as edited.
+    Returns whether anything changed; an edit that changes nothing spends nothing.
 
     Raises:
         ValidationError: the request is not open, or a field is invalid (keyed `email`/`message`).
@@ -513,15 +542,12 @@ def edit_request(
         fresh = W9Request.objects.select_for_update(of=('self',)).get(pk=request.pk)
         if not fresh.is_open:
             raise ValidationError(NOT_OPEN_MESSAGE)
-        if new_email != fresh.email:
-            fresh.last_sent_at = None
         fresh.email = new_email
         fresh.message = new_message
-        fresh.save(update_fields=['email', 'message', 'last_sent_at'])
+        fresh.save(update_fields=['email', 'message'])
         if new_email and fresh.vendor_id is not None:
             remember_email(fresh.user, fresh.vendor, new_email)
     request.email, request.message = new_email, new_message
-    request.last_sent_at = fresh.last_sent_at
     return True
 
 
@@ -547,7 +573,7 @@ def check_resend(request: W9Request) -> None:
         raise ValidationError(NOT_OPEN_MESSAGE)
     if not request.email:
         raise ValidationError(NO_ADDRESS_MESSAGE)
-    require_requestable(request.user, with_email=True)
+    require_requestable(request.user)
     wait = cooldown_wait(request)
     if wait is not None:
         raise _cooldown_error(wait)
@@ -574,7 +600,7 @@ def resend(request: W9Request, *, charge: ChargeHits | None = None) -> W9Request
             raise ValidationError(NOT_OPEN_MESSAGE)
         if not fresh.email:
             raise ValidationError(NO_ADDRESS_MESSAGE)
-        require_requestable(fresh.user, with_email=True)
+        require_requestable(fresh.user)
         now = timezone.now()
         claimed = (
             W9Request.objects.filter(pk=fresh.pk)
@@ -616,7 +642,7 @@ def list_requests(user: User) -> QuerySet:
         .select_related('vendor', 'form')
         .annotate(
             rank=Case(
-                When(_open_filter(now), then=Value(0)),
+                When(open_filter(now), then=Value(0)),
                 default=Value(1),
                 output_field=IntegerField(),
             )
@@ -676,21 +702,31 @@ def check_request_upload(
 ) -> tuple[str, str, str]:
     """Every refusal `start_request_upload` can make for the file itself, with no writes (the view
     runs it before it charges the per-IP upload budget): the request takes a W-9 (not fulfilled),
-    storage is set up and not paused, the owner's daily cap has room, and the file's size, type and
-    checksum are fine. Returns the cleaned `(filename, declared type, checksum)`.
+    the link has not been used too many times, storage is set up and not paused, the owner's daily
+    cap (and the request links' sub-cap) has room, and the file's size, type and checksum are
+    fine. Returns the cleaned `(filename, declared type, checksum)`.
 
     Raises:
-        ValidationError: `ALREADY_FULFILLED_MESSAGE`, `NOT_ACCEPTING_MESSAGE`, a file problem, or
-            `CANT_ACCEPT_NOW_MESSAGE` (storage, a paused account or the owner's daily cap: the
-            vendor is told nothing about the owner's account).
+        ValidationError: `ALREADY_FULFILLED_MESSAGE`, `NOT_ACCEPTING_MESSAGE`, `LINK_USED_UP_MESSAGE`
+            (`MAX_STARTS_PER_REQUEST` starts used), a file problem, or `CANT_ACCEPT_NOW_MESSAGE`
+            (storage, a paused account or a daily cap: the vendor is told nothing about the
+            owner's account).
     """
     if request.fulfilled_at is not None:
         raise ValidationError(ALREADY_FULFILLED_MESSAGE)
     if not accepting(request):
         raise ValidationError(NOT_ACCEPTING_MESSAGE)
+    if request.upload_starts >= MAX_STARTS_PER_REQUEST:
+        raise ValidationError(LINK_USED_UP_MESSAGE.format(owner=owner_name(request.user)))
     try:
         return uploads.check_upload(
-            request.user, filename, size, content_type, checksum_sha256, vendor=request.vendor
+            request.user,
+            filename,
+            size,
+            content_type,
+            checksum_sha256,
+            vendor=request.vendor,
+            request_limit=W9Settings.load().max_request_files_per_day,
         )
     except StorageNotConfiguredError, AccountFrozenError, DailyLimitExceededError:
         raise ValidationError(CANT_ACCEPT_NOW_MESSAGE) from None
@@ -700,12 +736,15 @@ def start_request_upload(
     request: W9Request, filename: str, size: int, content_type: str, checksum_sha256: str
 ) -> uploads.UploadTicket:
     """Register the vendor's upload and presign its PUT: the owner's `W9Form`, filed under the
-    request's vendor, source `request`, linked as `request.form` (replacing an earlier unfinished
-    upload of the request, whose object is deleted) and taking one of the owner's daily slots.
+    request's vendor (read from the locked row), source `request`, linked as `request.form` and
+    taking one of the owner's daily slots (and one of the request links' sub-cap) and one of the
+    link's `MAX_STARTS_PER_REQUEST` starts. An earlier unfinished upload of the request is
+    **detached, not deleted**: its row and object stay for the hourly cleanup of abandoned uploads
+    (see the module docstring).
 
     Raises:
         ValidationError: see `check_request_upload`; also a request fulfilled, revoked or expired
-            between the check and the lock.
+            between the check and the lock, or a link whose starts were used up meanwhile.
     """
     filename, declared, checksum_sha256 = check_request_upload(
         request, filename, size, content_type, checksum_sha256
@@ -713,7 +752,6 @@ def start_request_upload(
     owner = request.user
     form = W9Form(
         user=owner,
-        vendor=request.vendor,
         source=FormSource.REQUEST,
         original_filename=filename,
         content_type=declared,
@@ -723,7 +761,6 @@ def start_request_upload(
         status=W9Status.RECEIVED,
     )
     form.file_key = file_key(owner.pk, form.pk)
-    stale_key = ''
     with transaction.atomic():
         # The request row first (the lock order of the module docstring).
         locked = (
@@ -735,21 +772,24 @@ def start_request_upload(
             raise ValidationError(ALREADY_FULFILLED_MESSAGE)
         if not accepting(locked):
             raise ValidationError(NOT_ACCEPTING_MESSAGE)
-        earlier = locked.form
-        if earlier is not None and not earlier.uploaded:
-            stale_key = earlier.file_key
-            W9Form.objects.filter(pk=earlier.pk, uploaded=False).delete()
+        if locked.upload_starts >= MAX_STARTS_PER_REQUEST:
+            raise ValidationError(LINK_USED_UP_MESSAGE.format(owner=owner_name(locked.user)))
+        config = W9Settings.load()
         try:
-            take_intake_slot(owner, W9Settings.load().max_files_per_user_per_day)
+            take_intake_slot(
+                owner,
+                config.max_files_per_user_per_day,
+                request_limit=config.max_request_files_per_day,
+            )
         except DailyLimitExceededError:
             raise ValidationError(CANT_ACCEPT_NOW_MESSAGE) from None
+        # The vendor of the locked row: a merge that moved the request since the view read it
+        # must not leave the new W-9 under the vendor that was merged away.
+        form.vendor_id = locked.vendor_id
         form.save()
-        W9Request.objects.filter(pk=locked.pk).update(form=form)
-    if stale_key:
-        try:
-            get_storage().delete_object(stale_key)
-        except Exception:
-            logger.exception('Could not delete the replaced upload of W-9 request %s', request.pk)
+        W9Request.objects.filter(pk=locked.pk).update(
+            form=form, upload_starts=F('upload_starts') + 1
+        )
     url = get_storage().presigned_put_url(
         form.file_key, content_length=size, checksum_sha256=checksum_sha256
     )
@@ -792,8 +832,8 @@ def complete_request_upload(request: W9Request, form_id: object) -> W9Request:
     """Finish the vendor's upload after their PUT: verify the object like any upload, then, in one
     transaction with the request row locked first, mark the request fulfilled and the W-9 uploaded
     (and queue its reading). Idempotent for the W-9 that already fulfilled the request. A refused
-    upload (replaced by a newer one, the request revoked or expired meanwhile, a bad file) is
-    deleted.
+    upload (the request revoked, expired or fulfilled meanwhile, a bad file) is deleted; one that
+    was replaced by a newer upload is refused and left to the hourly cleanup.
 
     Raises:
         ValidationError: as above (`REPLACED_MESSAGE`, `NOT_ACCEPTING_MESSAGE`, a file problem).
@@ -809,6 +849,9 @@ def complete_request_upload(request: W9Request, form_id: object) -> W9Request:
         raise ValidationError(ALREADY_FULFILLED_MESSAGE)
     form = W9Form.objects.filter(pk=wanted, user_id=request.user_id).first()
     if form is None or request.form_id != wanted or form.source != FormSource.REQUEST:
+        # A replaced upload (or an id that is none of this request's): refused and left alone. A
+        # replaced one keeps its row, so the hourly cleanup of abandoned uploads removes it and
+        # any object that lands late.
         raise ValidationError(REPLACED_MESSAGE)
     if form.uploaded:
         return request
@@ -840,6 +883,10 @@ def complete_request_upload(request: W9Request, form_id: object) -> W9Request:
             locked.fulfilled_at = now
             form.status = W9Status.RECEIVED if verified.reading else W9Status.NEEDS_REVIEW
             _notify_fulfilled(locked, form)
+    if refusal == REPLACED_MESSAGE:
+        # Replaced between our check and the lock: left for the cleanup of abandoned uploads, like
+        # every replaced upload (its row is what lets that find the object).
+        raise ValidationError(refusal)
     if refusal:
         uploads.reject_upload(form, refusal)
     request.refresh_from_db()
@@ -850,11 +897,12 @@ def complete_request_upload(request: W9Request, form_id: object) -> W9Request:
 
 
 def purge_ended(now: datetime | None = None, limit: int = 500) -> int:
-    """Delete the requests that are over and of no use any more, more than
-    `REQUEST_RETENTION_AFTER_END` after they ended: ones revoked or expired that never got a W-9,
-    and **fulfilled ones whose W-9 was deleted for good** (`form` is `NULL` again: they would
-    otherwise block deleting the vendor for ever). A fulfilled request with its W-9 is kept with
-    the link to it. Returns how many were deleted."""
+    """Delete the requests that are over and of no use any more: ones revoked or expired more than
+    `REQUEST_RETENTION_AFTER_END` ago that never got a W-9, and **fulfilled ones that were answered
+    more than that long ago and whose W-9 is deleted for good** (`form` is `NULL` again; counted
+    from when the request was answered, not from the deletion, so such a request goes at the next
+    run after its W-9 does). A fulfilled request with its W-9 is kept with the link to it. Returns
+    how many were deleted."""
     cutoff = (now or timezone.now()) - REQUEST_RETENTION_AFTER_END
     ended = Q(fulfilled_at__isnull=True) & (
         Q(revoked_at__lte=cutoff) | Q(revoked_at__isnull=True, expires_at__lte=cutoff)

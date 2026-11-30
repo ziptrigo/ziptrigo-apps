@@ -6,7 +6,7 @@
 
 {% block w9_content %}
 {% comment %} One request for a W-9 (issue #360, phase 5b). Needs `req`, `link`, `qr_uri` (open requests only), `can_resend`, `resend_blocked` (why Resend is unavailable, or ''),
-   `message_max` and `w9` (the W-9 it became, when fulfilled and still there). {% endcomment %}
+   `needs_confirmation` (that reason is an unconfirmed email: offer the confirmation link), `message_max` and `w9` (the W-9 it became, when fulfilled and still there). {% endcomment %}
 <div x-data="confirmModal">
 <a href="{% url 'w9:requests' %}"
    class="text-sm text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-arrow-left mr-1" aria-hidden="true"></i>Requested W-9s</a>
@@ -81,7 +81,7 @@
         <button type="submit"
                 class="btn inline-flex items-center px-3 py-2 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 disabled:opacity-50">
             <i class="fas fa-floppy-disk mr-2" aria-hidden="true"></i>Save</button>
-        <p class="text-xs text-gray-500 dark:text-gray-400">Saving emails nobody: use Resend to send the vendor the new details.</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400">Saving emails nobody: use Resend to send the vendor the new details. Changing the address does not restart the wait between emails.</p>
     </form>
 
     {% if req.email %}
@@ -95,7 +95,7 @@
         </form>
         {% else %}
         <p class="text-sm text-gray-600 dark:text-gray-400" data-request-resend-blocked>{{ resend_blocked }}
-            {% if 'Confirm your email' in resend_blocked %}<a href="{% url 'accounts:resend-confirmation' %}" class="underline">Resend the confirmation email</a>.{% endif %}</p>
+            {% if needs_confirmation %}<a href="{% url 'accounts:resend-confirmation' %}" class="underline">Resend the confirmation email</a>.{% endif %}</p>
         {% endif %}
     </div>
     {% endif %}

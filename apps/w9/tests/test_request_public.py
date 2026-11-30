@@ -304,9 +304,11 @@ class TestStarting:
 
         assert start(anon, req).status_code == 201
 
-    def test_a_second_start_replaces_the_unfinished_first_and_deletes_its_object(
+    def test_a_second_start_replaces_the_unfinished_first_and_detaches_it(
         self, anon, req, fake_storage
     ):
+        """The replaced upload keeps its row and its object (the hourly cleanup removes them):
+        its presigned PUT may still land. See `test_review_372.TestReplacedUpload`."""
         first = start(anon, req).json()['upload_id']
         key = W9Form.objects.get(pk=first).file_key
         fake_storage.seed(key, samples.pdf_bytes())
@@ -314,11 +316,11 @@ class TestStarting:
         second = start(anon, req).json()['upload_id']
 
         assert first != second
-        assert not W9Form.objects.filter(pk=first).exists()
-        assert not fake_storage.exists(key) if hasattr(fake_storage, 'exists') else True
+        assert W9Form.objects.get(pk=first).uploaded is False
+        assert key in fake_storage.objects
         req.refresh_from_db()
         assert req.form_id == W9Form.objects.get(pk=second).pk
-        assert W9Form.objects.count() == 1
+        assert W9Form.objects.count() == 2
 
     def test_a_fulfilled_request_takes_no_second_file(self, anon, req, fake_storage):
         assert send_w9(anon, req, fake_storage).status_code == 200
@@ -485,7 +487,8 @@ class TestCompleting:
 
         assert late.status_code == 422 and late.json() == {'error': vr.REPLACED_MESSAGE}
         assert winner.status_code == 200
-        assert W9Form.objects.get().pk.hex == second.replace('-', '')
+        assert W9Form.objects.get(uploaded=True).pk.hex == second.replace('-', '')
+        assert W9Form.objects.get(pk=first).uploaded is False  # left for the cleanup
 
     def test_a_request_revoked_meanwhile_refuses_and_deletes_the_upload(
         self, anon, req, fake_storage

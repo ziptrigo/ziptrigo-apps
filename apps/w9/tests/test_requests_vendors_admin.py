@@ -37,7 +37,7 @@ def make(user, name='Northwind Studio', **kwargs) -> W9Request:
 
 
 class TestVendorGuards:
-    def test_a_request_of_any_state_counts_and_blocks_the_delete(self, funded_user):
+    def test_an_open_request_counts_and_blocks_the_delete_an_ended_one_does_not(self, funded_user):
         found = make(funded_user)
         vendor = found.vendor
         assert vendor is not None
@@ -49,11 +49,8 @@ class TestVendorGuards:
         assert 'W-9 record' in caught.value.messages[0]
 
         vr.revoke_request(found)
-        assert exists_for_vendor(funded_user.pk, vendor.pk) is True
-        W9Request.objects.filter(pk=found.pk).update(
-            expires_at=timezone.now() - timedelta(days=200)
-        )
-        assert count_by_vendor(funded_user.pk, [vendor.pk]) == {vendor.pk: 1}
+        assert exists_for_vendor(funded_user.pk, vendor.pk) is False
+        assert count_by_vendor(funded_user.pk, [vendor.pk]) == {}
 
     def test_the_remembered_address_is_not_a_use(self, funded_user):
         vendor = make_vendor(funded_user, 'ACME')
@@ -358,6 +355,21 @@ class TestWiring:
         assert columns['w9request.email'].db_default == ''
         assert columns['w9request.message'].db_default == ''
         assert columns['w9form.source'].db_default == 'upload'
+
+    def test_the_review_columns_have_database_defaults_too(self):
+        migration = import_module('apps.w9.migrations.0009_request_reports_and_caps')
+        columns = {
+            f'{operation.model_name}.{operation.name}': operation.field
+            for operation in migration.Migration.operations
+            if operation.__class__.__name__ == 'AddField'
+        }
+        assert columns['w9request.upload_starts'].db_default == 0
+        assert columns['w9account.request_intake_count'].db_default == 0
+        assert columns['w9settings.max_request_files_per_day'].db_default == 20
+
+    def test_the_new_rules_are_configured(self, settings):
+        assert settings.RATELIMIT_RULES['W9_REQUEST_REPORT_IP'] == (5, 3600)
+        assert settings.RATELIMIT_RULES['W9_REQUEST_REPORT_CODE'] == (20, 3600)
 
     def test_a_source_choice_exists(self):
         from apps.w9.models import FormSource

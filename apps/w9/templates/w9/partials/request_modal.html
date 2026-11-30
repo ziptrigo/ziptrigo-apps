@@ -1,6 +1,6 @@
 {% comment %} The "Request a W-9" dialog (issue #360, phase 5b), fetched into #w9-request-modal (the dashboard, the Requests page) or #vendor-modal (a vendor's page) by
    core's `fragmentModal`. Needs `vendor` (the vendor it is for, or none: then there is a vendor box), `existing` (that vendor's open request: shown instead
-   of a form), `blocked_reason` (W-9 storage off or paused), `email` (prefilled from the vendor's last request), `email_confirmed`, `request_days`,
+   of a form), `blocked_reason` (W-9 storage off or paused, or the owner's email unconfirmed: then `needs_confirmation` adds the confirmation link and there is no form), `email` (prefilled from the vendor's last request), `request_days`,
    `message_max`, `create_url`, `irs_url`. A refusal is a 422 into #w9-request-msg; success redirects to the request's page. The vendor box is the shared
    `vendorCombobox` (`vendors/js/vendor_combobox.js`, loaded by the pages that fetch this dialog without a vendor). {% endcomment %}
 <div x-data="fragmentModal" @keydown.escape.window="close()" @click.self="close()"
@@ -14,7 +14,8 @@
         </div>
 
         {% if blocked_reason %}
-        <p class="rounded-xl bg-amber-50 dark:bg-amber-400/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-200" role="status" data-request-blocked>{{ blocked_reason }}</p>
+        <p class="rounded-xl bg-amber-50 dark:bg-amber-400/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-200" role="status" data-request-blocked>{{ blocked_reason }}
+            {% if needs_confirmation %}The link would not work for the vendor until you do. <a href="{% url 'accounts:resend-confirmation' %}" class="underline">Resend the confirmation email</a>.{% endif %}</p>
         {% elif existing %}
         <p class="text-sm text-gray-700 dark:text-gray-300" data-request-existing>A W-9 was already requested from {{ existing.vendor_name }} and the vendor hasn't sent it yet.
             <a href="{% url 'w9:request' existing.pk %}" class="underline text-sage-600 dark:text-sage-300">Open the request</a> to resend it, change it or revoke it.</p>
@@ -54,7 +55,7 @@
                        {% if vendor %}data-autofocus{% endif %}
                        class="mt-1 w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm">
                 <p id="w9-request-email-hint" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                    {% if email_confirmed %}We email them the link. Leave it empty to copy the link and send it yourself.{% else %}Confirm your email address to email the link; until then leave this empty and copy the link yourself. <a href="{% url 'accounts:resend-confirmation' %}" class="underline">Resend the confirmation email</a>.{% endif %}
+                    We email them the link. Leave it empty to copy the link and send it yourself.
                 </p>
             </div>
             <div class="mb-3">

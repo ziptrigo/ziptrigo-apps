@@ -95,8 +95,9 @@ class W9Config(AppConfig):
                 func=jobs.purge_requests,
                 description=(
                     'Deletes the requests for a W-9 that were revoked or expired more than 90 '
-                    'days ago and never got a W-9, and answered ones whose W-9 was deleted for '
-                    'good more than 90 days ago (a request whose W-9 is still there is kept).'
+                    'days ago and never got a W-9, and requests answered more than 90 days ago '
+                    'whose W-9 has since been deleted for good (a request whose W-9 is still '
+                    'there is kept).'
                 ),
                 interval=timedelta(hours=24),
                 lease=timedelta(hours=1),
@@ -107,8 +108,9 @@ class W9Config(AppConfig):
                 name='w9.purge_share_ips',
                 func=jobs.purge_share_ips,
                 description=(
-                    'Forgets the IP address kept with each download of shared W-9s after 90 days '
-                    '(the download itself stays in the log).'
+                    'Forgets the IP address kept with each download of shared W-9s and with '
+                    'each report of a W-9 request after 90 days (the download and the report '
+                    'themselves stay).'
                 ),
                 interval=timedelta(hours=24),
                 lease=timedelta(hours=1),

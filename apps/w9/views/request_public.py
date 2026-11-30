@@ -21,6 +21,15 @@ Rate limits are per IP and charged *before* the code is looked up (made-up codes
 `W9_REQUEST_VIEW_IP` on the page and both endpoints; `W9_REQUEST_UPLOAD_IP` is charged on starting
 an upload, once the code is found and the file passed the checks that need no write. Over the
 first, a plain 429 page (JSON for the endpoints).
+
+**Reporting** (`report_request`, `POST /w9r/<code>/report`): the page ends with a collapsed "Report
+this request" (reason, details, optional email), for anyone with the link, no login. The page
+shows only the owner's account name, so this is how a recipient says a request is not legitimate;
+staff revoke it from the admin. `W9_REQUEST_REPORT_IP` (strict, every submission) is charged first;
+the request is looked up; `W9_REQUEST_REPORT_CODE` (per request) is *peeked* and *hit* only once a
+report was created. htmx gets the box back (a 422 with the errors, or the thank-you); a plain POST
+the whole page. A link that stopped working is the neutral page (htmx: `HX-Refresh`). The owner is
+never told.
 """
 
 from django.core.exceptions import ValidationError
@@ -33,11 +42,14 @@ from django.views.decorators.http import require_GET, require_POST
 
 from apps.accounts.http import MaybeAuthenticatedHttpRequest as HttpRequest
 from apps.core import ratelimit
+from apps.core.htmx import is_htmx
 from apps.core.json_numbers import whole_number
+from apps.core.services.client_ip import client_ip
 
+from ..forms import RequestReportForm
 from ..limits import IRS_W9_URL
 from ..models import W9Request, W9Settings
-from ..services import StorageNotConfiguredError, vendor_requests
+from ..services import StorageNotConfiguredError, request_reports, vendor_requests
 from ..services.shares import owner_name
 from .common import json_body
 from .public import private
@@ -64,16 +76,20 @@ def _json_limited(request: HttpRequest, rule: str) -> HttpResponse | None:
     return None if result.allowed else private(ratelimit.json_response(result))
 
 
-@require_GET
-@ensure_csrf_cookie
-def request_page(request: HttpRequest, code: str) -> HttpResponse:
-    if (response := _page_limited(request)) is not None:
-        return response
-    found = vendor_requests.get_available(code)
-    if found is None:
-        return unavailable(request)
+def render_page(
+    request: HttpRequest,
+    found: W9Request,
+    *,
+    report_form: RequestReportForm | None = None,
+    reported: bool = False,
+    status: int = 200,
+) -> HttpResponse:
+    """The page of a request that works, with the report box in the given state."""
     config = W9Settings.load()
     context = {
+        'report_form': report_form or RequestReportForm(),
+        'reported': reported,
+        'report_open': reported or report_form is not None,
         'req': found,
         'owner_name': owner_name(found.user),
         'fulfilled': found.is_fulfilled,
@@ -86,7 +102,18 @@ def request_page(request: HttpRequest, code: str) -> HttpResponse:
         'start_url': reverse('w9r:upload-start', args=[found.code]),
         'complete_url': reverse('w9r:upload-complete', args=[found.code]),
     }
-    return private(render(request, 'w9/request_page.html', context))
+    return private(render(request, 'w9/request_page.html', context, status=status))
+
+
+@require_GET
+@ensure_csrf_cookie
+def request_page(request: HttpRequest, code: str) -> HttpResponse:
+    if (response := _page_limited(request)) is not None:
+        return response
+    found = vendor_requests.get_available(code)
+    if found is None:
+        return unavailable(request)
+    return render_page(request, found)
 
 
 def _parse_size(raw: object) -> int | None:
@@ -159,7 +186,12 @@ def upload_complete(request: HttpRequest, code: str) -> HttpResponse:
     upload_id = body.get('upload_id')
     # A link that doesn't work answers like one that doesn't exist, unless the caller names the
     # upload in flight (only the vendor who started it knows its id): that one is refused below.
-    if not vendor_requests.is_available(found) and str(found.form_id) != str(upload_id):
+    # Both ids must be there to match: with no upload in flight and none named, a revoked or
+    # expired code answers exactly as an unknown one does.
+    names_the_upload = (
+        found.form_id is not None and upload_id is not None and str(found.form_id) == str(upload_id)
+    )
+    if not names_the_upload and not vendor_requests.is_available(found):
         return _unavailable_json()
     try:
         vendor_requests.complete_request_upload(found, upload_id)
@@ -168,3 +200,83 @@ def upload_complete(request: HttpRequest, code: str) -> HttpResponse:
     except ValidationError as exc:
         return private(JsonResponse({'error': exc.messages[0]}, status=422))
     return private(JsonResponse({'ok': True}))
+
+
+# -- Reports -------------------------------------------------------------------------------------
+
+
+def _became_unavailable(request: HttpRequest) -> HttpResponse:
+    """For a POST: an htmx request can't swap a full page into a box sized for a form (and htmx
+    doesn't swap a 404), so it reloads the page, which then renders the neutral answer."""
+    if not is_htmx(request):
+        return unavailable(request)
+    response = HttpResponse(status=204)
+    response['HX-Refresh'] = 'true'
+    return private(response)
+
+
+def _report_answer(
+    request: HttpRequest,
+    found: W9Request,
+    *,
+    form: RequestReportForm | None = None,
+    reported: bool = False,
+    status: int = 200,
+) -> HttpResponse:
+    if not is_htmx(request):
+        return render_page(request, found, report_form=form, reported=reported, status=status)
+    response = render(
+        request,
+        'w9/partials/request_report_box.html',
+        {
+            'req': found,
+            'report_form': form or RequestReportForm(),
+            'reported': reported,
+        },
+        status=status,
+    )
+    return private(response)
+
+
+@require_POST
+def report_request(request: HttpRequest, code: str) -> HttpResponse:
+    """Report a request (`POST /w9r/<code>/report`): no login. Only for a link that works now.
+
+    `W9_REQUEST_REPORT_IP` is strict and counts every submission; `W9_REQUEST_REPORT_CODE` is a
+    looser per-request ceiling that is *peeked* first and *hit* only once a report was actually
+    created (counting it up front would let a few addresses spend a request's whole budget on
+    attempts that never become a report and lock every genuine reporter out behind them). The
+    request is looked up before that per-request key is touched, so a made-up code creates none.
+    """
+    limited = ratelimit.hit_ip(request, 'W9_REQUEST_REPORT_IP')
+    if not limited.allowed:
+        return private(ratelimit.web_response(request, limited, retarget='#report-msg'))
+
+    found = vendor_requests.get_available(code)
+    if found is None:
+        return _became_unavailable(request)
+
+    code_key = str(found.pk)
+    limited = ratelimit.peek_value(code_key, 'W9_REQUEST_REPORT_CODE')
+    if not limited.allowed:
+        return private(ratelimit.web_response(request, limited, retarget='#report-msg'))
+
+    form = RequestReportForm(request.POST)
+    if form.is_valid():
+        try:
+            request_reports.create_report(
+                found,
+                reason=form.cleaned_data['reason'],
+                details=form.cleaned_data['details'],
+                reporter_email=form.cleaned_data['reporter_email'],
+                reporter_ip=client_ip(request),
+            )
+        except request_reports.ReportUnavailableError:
+            return _became_unavailable(request)
+        except ValidationError as exc:
+            form.add_error(None, exc.messages[0])
+        else:
+            # Only a report that was actually created counts against the per-request ceiling.
+            ratelimit.hit_value(code_key, 'W9_REQUEST_REPORT_CODE')
+            return _report_answer(request, found, reported=True)
+    return _report_answer(request, found, form=form, status=422)

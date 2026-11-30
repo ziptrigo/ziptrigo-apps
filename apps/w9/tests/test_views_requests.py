@@ -108,13 +108,20 @@ class TestDialog:
 
         assert 'paused until you add credits' in text and '<form' not in text
 
-    def test_an_unconfirmed_owner_is_told_to_confirm_for_the_email(self, web, funded_user):
+    def test_an_unconfirmed_owner_is_told_to_confirm_and_gets_no_form(self, web, funded_user):
         funded_user.email_confirmed = False
         funded_user.save()
 
         text = dialog(web).content.decode()
 
-        assert 'Confirm your email address to email the link' in text and '<form' in text
+        assert 'Confirm your email address to request W-9s.' in text
+        assert reverse('accounts:resend-confirmation') in text and '<form' not in text
+        assert 'data-request-blocked' in text
+
+    def test_a_confirmed_owner_sees_the_form_and_no_confirmation_link(self, web):
+        text = dialog(web).content.decode()
+
+        assert '<form' in text and 'Resend the confirmation email' not in text
 
     def test_not_htmx_goes_to_the_dashboard_and_login_is_needed(self, web):
         assert web.get(reverse(NEW)).status_code == 302
@@ -210,17 +217,19 @@ class TestMaking:
         assert again.status_code == 200
         assert Vendor.objects.filter(user=funded_user, name='Northwind Studios').exists()
 
-    def test_the_owner_must_be_confirmed_for_an_address_only(self, web, funded_user):
+    def test_the_owner_must_be_confirmed_with_or_without_an_address(self, web, funded_user):
         funded_user.email_confirmed = False
         funded_user.save()
 
-        refused = post_new(web, email='a@x.org')
-        fine = post_new(web)
+        with_address = post_new(web, email='a@x.org')
+        link_only = post_new(web)
 
-        assert (
-            refused.status_code == 422 and 'Confirm your email address' in refused.content.decode()
-        )
-        assert fine.status_code == 200
+        for refused in (with_address, link_only):
+            content = refused.content.decode()
+            assert refused.status_code == 422
+            assert 'Confirm your email address to request W-9s.' in content
+            assert reverse('accounts:resend-confirmation') in content
+        assert not W9Request.objects.exists() and not Vendor.objects.exists()
 
     def test_frozen_is_a_422_with_a_top_up_link(self, web, funded_user):
         get_account(funded_user)
