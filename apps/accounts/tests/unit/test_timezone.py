@@ -500,6 +500,7 @@ def test_the_default_skip_prefixes(settings):
         '/w/',
         '/q/',
         '/w9s/',
+        '/w9r/',
         '/static/',
         '/api/',
         '/sw.js',

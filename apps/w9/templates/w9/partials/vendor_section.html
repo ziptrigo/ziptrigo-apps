@@ -3,7 +3,8 @@
 {% comment %} W-9 Tracker's card on a vendor's page (`VendorSection`): the current W-9, the 1099 decision per tax year
    (each a three-way choice that saves on change) and the earlier W-9s. Also the answer of the decision form
    (`ctx=vendor`), which swaps this block. Needs `vendor`, `current`, `earlier`, `decisions`, `choices`, `this_year`
-   and `upload_url`. {% endcomment %}
+   `upload_url`, `open_request` (the vendor's open request for a W-9, or none) and `request_new_url` (the dialog that asks the vendor
+   for one, fetched into the page's `#vendor-modal`). {% endcomment %}
 <div id="w9-vendor-section">
     {% if current %}
     <p class="text-sm"><a href="{% url 'w9:detail' current.pk %}" class="font-medium text-sage-600 dark:text-sage-300 hover:underline">{{ current.display_name }}</a>
@@ -12,6 +13,17 @@
     {% else %}
     <p class="text-sm text-gray-600 dark:text-gray-400">No W-9 on file for this vendor. <a href="{{ upload_url }}" class="text-sage-600 dark:text-sage-300 hover:underline">Upload one</a>.</p>
     {% endif %}
+
+    <div class="mt-3 text-sm" data-w9-request-line>
+        {% if open_request %}
+        <p class="text-gray-600 dark:text-gray-400"><i class="fas fa-hourglass-half mr-1" aria-hidden="true"></i>A W-9 was requested {{ open_request.created_at|fdate }}{% if open_request.email %} from {{ open_request.email }}{% endif %}, and the vendor hasn't sent it yet.
+            <a href="{% url 'w9:request' open_request.pk %}" class="text-sage-600 dark:text-sage-300 hover:underline">Open the request</a></p>
+        {% else %}
+        <button type="button" hx-get="{{ request_new_url }}" hx-target="#vendor-modal" hx-swap="innerHTML" hx-disabled-elt="this" hx-sync="this:replace"
+                class="btn inline-flex items-center rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1 text-sm hover:bg-gray-50 dark:hover:bg-gray-700">
+            <i class="fas fa-envelope-open-text mr-2" aria-hidden="true"></i>Request a W-9</button>
+        {% endif %}
+    </div>
 
     <h3 class="mt-4 mb-1 text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">1099 decisions</h3>
     <ul class="divide-y divide-gray-100 dark:divide-gray-700">

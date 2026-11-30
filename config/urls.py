@@ -51,6 +51,8 @@ urlpatterns = [
     path('', include('apps.qr_code.public_urls')),
     # W-9s sent to accounting live at the root too (`/w9s/<code>`, issue #360 phase 4).
     path('', include('apps.w9.public_urls')),
+    # The page a vendor opens to send a W-9 (`/w9r/<code>`, issue #360 phase 5b).
+    path('', include('apps.w9.request_urls')),
     path('', include('apps.core.urls')),
 ]
 

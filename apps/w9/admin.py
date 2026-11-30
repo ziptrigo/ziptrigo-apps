@@ -21,12 +21,15 @@ from .models import (
     W9InboundEmail,
     W9InboundMessage,
     W9InboxCode,
+    W9Request,
     W9Settings,
     W9Share,
     W9ShareDownload,
     W9ShareRecipient,
+    W9VendorEmail,
 )
 from .services import shares as share_services
+from .services import vendor_requests
 from .services.inbound import reset_message_for_retry
 
 
@@ -236,6 +239,77 @@ class W9ShareAdmin(ReadOnlyModelAdmin):
         return getattr(obj, '_recipients', 0)
 
 
+class W9RequestAdmin(ReadOnlyModelAdmin):
+    """Requests for a W-9 for support. **Never a full code**: only its first 6 characters are shown
+    (and the code is in no search and no lookup, see `ReadOnlyModelAdmin`). The vendor's email
+    address is shown, as the owner typed it; the message is not (free text meant for the vendor)."""
+
+    list_display = [
+        'code_preview',
+        'user',
+        'vendor_name',
+        'email',
+        'state_text',
+        'created_at',
+        'expires_at',
+        'fulfilled_at',
+        'revoked_at',
+    ]
+    list_filter = [
+        ('revoked_at', admin.EmptyFieldListFilter),
+        ('fulfilled_at', admin.EmptyFieldListFilter),
+        'created_at',
+    ]
+    search_fields = ['id', 'user__email', 'vendor_name', 'email']
+    list_select_related = ['user']
+    date_hierarchy = 'created_at'
+    exclude = ['code', 'message']
+    readonly_fields = ['code_preview']
+    actions = ['revoke_action']
+
+    def has_revoke_request_permission(self, request: AuthenticatedHttpRequest) -> bool:
+        """The check behind the action's `permissions=['revoke_request']`: an admin *action*
+        ignores `has_change_permission` (this admin is read-only), so without it any staff user who
+        could merely view the list could kill a request."""
+        return request.user.has_perm('w9.revoke_request')
+
+    @admin.action(description='Revoke selected requests', permissions=['revoke_request'])
+    def revoke_action(self, request: AuthenticatedHttpRequest, queryset) -> None:
+        """Revoke the links of the selected requests (final, like the owner's Revoke), skipping
+        ones already revoked. No email or notice to the owner. Each is logged in the request's
+        History."""
+        if not self.has_revoke_request_permission(request):  # also asked of a hand-made post
+            self.message_user(request, 'You may not revoke requests.', messages.ERROR)
+            return
+        revoked = [
+            found
+            for found in queryset.select_related('user')
+            if vendor_requests.revoke_request(found)
+        ]
+        admin_log.log_change(request, revoked, 'Revoked the request from the admin.')
+        message = f'Revoked {len(revoked)} request(s).'
+        skipped = queryset.count() - len(revoked)
+        if skipped:
+            message += f' {skipped} had already been revoked.'
+        self.message_user(request, message, messages.SUCCESS)
+
+    @admin.display(description='Code', ordering='created_at')
+    def code_preview(self, obj: W9Request) -> str:
+        return obj.code_preview
+
+    @admin.display(description='State')
+    def state_text(self, obj: W9Request) -> str:
+        return obj.state
+
+
+class W9VendorEmailAdmin(ReadOnlyModelAdmin):
+    """The address remembered for a vendor's W-9 requests."""
+
+    list_display = ['user', 'vendor', 'email', 'updated_at']
+    search_fields = ['user__email', 'vendor__name', 'email']
+    list_select_related = ['user', 'vendor']
+
+
 class W9InboundEmailInline(admin.TabularInline):
     model = W9InboundEmail
     extra = 0
@@ -304,5 +378,7 @@ custom_admin_site.register(W9Decision, W9DecisionAdmin)
 custom_admin_site.register(W9Account, W9AccountAdmin)
 custom_admin_site.register(W9Contact, W9ContactAdmin)
 custom_admin_site.register(W9Share, W9ShareAdmin)
+custom_admin_site.register(W9Request, W9RequestAdmin)
+custom_admin_site.register(W9VendorEmail, W9VendorEmailAdmin)
 custom_admin_site.register(W9InboundMessage, W9InboundMessageAdmin)
 custom_admin_site.register(W9InboundEmail, W9InboundEmailAdmin)

@@ -1,0 +1,76 @@
+{% comment %} The "Request a W-9" dialog (issue #360, phase 5b), fetched into #w9-request-modal (the dashboard, the Requests page) or #vendor-modal (a vendor's page) by
+   core's `fragmentModal`. Needs `vendor` (the vendor it is for, or none: then there is a vendor box), `existing` (that vendor's open request: shown instead
+   of a form), `blocked_reason` (W-9 storage off or paused), `email` (prefilled from the vendor's last request), `email_confirmed`, `request_days`,
+   `message_max`, `create_url`, `irs_url`. A refusal is a 422 into #w9-request-msg; success redirects to the request's page. The vendor box is the shared
+   `vendorCombobox` (`vendors/js/vendor_combobox.js`, loaded by the pages that fetch this dialog without a vendor). {% endcomment %}
+<div x-data="fragmentModal" @keydown.escape.window="close()" @click.self="close()"
+     class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 dark:bg-black/70">
+    <div role="dialog" aria-modal="true" aria-labelledby="w9-request-title"
+         class="max-h-[90vh] w-full max-w-lg mx-4 overflow-y-auto rounded-2xl bg-white dark:bg-gray-800 shadow-2xl p-6">
+        <div class="mb-3 flex items-start justify-between gap-3">
+            <h2 id="w9-request-title" class="min-w-0 text-lg font-semibold text-gray-900 dark:text-gray-100">Request a W-9{% if vendor %} from {{ vendor.name }}{% endif %}</h2>
+            <button type="button" @click="close()"
+                    class="btn inline-flex items-center px-3 py-1 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors">Close</button>
+        </div>
+
+        {% if blocked_reason %}
+        <p class="rounded-xl bg-amber-50 dark:bg-amber-400/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-200" role="status" data-request-blocked>{{ blocked_reason }}</p>
+        {% elif existing %}
+        <p class="text-sm text-gray-700 dark:text-gray-300" data-request-existing>A W-9 was already requested from {{ existing.vendor_name }} and the vendor hasn't sent it yet.
+            <a href="{% url 'w9:request' existing.pk %}" class="underline text-sage-600 dark:text-sage-300">Open the request</a> to resend it, change it or revoke it.</p>
+        {% else %}
+        <form method="post" action="{{ create_url }}" hx-post="{{ create_url }}" hx-target="#w9-request-msg" hx-swap="innerHTML" hx-disabled-elt="find button[type='submit']">
+            {% csrf_token %}
+            <div id="w9-request-msg" class="mb-3 text-sm" aria-live="polite"></div>
+
+            {% if vendor %}
+            <input type="hidden" name="vendor" value="{{ vendor.name }}">
+            <input type="hidden" name="vendor_id" value="{{ vendor.pk }}">
+            {% else %}
+            <div class="mb-3" x-data="vendorCombobox" data-name="" data-vendor-id="" data-extracted="" @click.outside="close()">
+                <label for="id_vendor" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Vendor</label>
+                <div class="relative mt-1">
+                    <input id="id_vendor" name="vendor" type="text" maxlength="255" autocomplete="off" required data-autofocus
+                           role="combobox" aria-autocomplete="list" aria-controls="vendor-suggestions" aria-expanded="false"
+                           :aria-expanded="open ? 'true' : 'false'" :aria-activedescendant="activeId"
+                           x-ref="input" x-model="name" @input="edited()" @keydown="onKeydown($event)"
+                           hx-get="{% url 'vendors:suggest' %}" hx-trigger="input changed delay:200ms, focus"
+                           hx-target="#vendor-suggestions" hx-swap="innerHTML" hx-sync="this:replace"
+                           hx-disabled-elt="unset"
+                           class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm">
+                    <input type="hidden" name="vendor_id" value="" :value="vendorId">
+                    <div id="vendor-suggestions" x-ref="list" x-show="open" style="display: none"
+                         role="listbox" aria-label="Your vendors" @htmx:after-swap="onSwap()"
+                         class="absolute left-0 right-0 top-full z-20 mt-1 max-h-60 overflow-y-auto rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 py-1 text-sm shadow-lg origin-top"></div>
+                </div>
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Pick one of your vendors, or type a new name to add it.</p>
+            </div>
+            <div id="w9-request-confirm-new"></div>
+            {% endif %}
+
+            <div class="mb-3">
+                <label for="w9-request-email" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Their email address (optional)</label>
+                <input id="w9-request-email" name="email" type="email" maxlength="254" value="{{ email }}" autocomplete="off" aria-describedby="w9-request-email-hint"
+                       {% if vendor %}data-autofocus{% endif %}
+                       class="mt-1 w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm">
+                <p id="w9-request-email-hint" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                    {% if email_confirmed %}We email them the link. Leave it empty to copy the link and send it yourself.{% else %}Confirm your email address to email the link; until then leave this empty and copy the link yourself. <a href="{% url 'accounts:resend-confirmation' %}" class="underline">Resend the confirmation email</a>.{% endif %}
+                </p>
+            </div>
+            <div class="mb-3">
+                <label for="w9-request-message" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Message (optional)</label>
+                <textarea id="w9-request-message" name="message" rows="3" maxlength="{{ message_max }}" autocomplete="off"
+                          class="mt-1 w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm"></textarea>
+            </div>
+            <div class="mb-5 rounded-lg bg-sky-50 dark:bg-sky-400/10 px-3 py-2 text-sm text-sky-800 dark:text-sky-200">
+                <i class="fas fa-lock mr-1" aria-hidden="true"></i>The vendor doesn't need an account: the link opens a page where they upload their W-9, and it goes straight into your W-9 Tracker (it is read for you, as an upload of yours is). The link works for {{ request_days }} day{{ request_days|pluralize }} and can be revoked. They get a link to the IRS's blank form too.
+            </div>
+            <div class="flex justify-end gap-2">
+                <button type="button" @click="close()" class="btn rounded-lg px-4 py-2 text-sm border border-gray-300 dark:border-gray-600">Cancel</button>
+                <button type="submit" class="btn inline-flex items-center rounded-lg bg-brand-primary px-4 py-2 text-sm font-medium text-gray-900 hover:bg-sage-400 disabled:opacity-50">
+                    <i class="fas fa-envelope-open-text mr-2" aria-hidden="true"></i>Request W-9</button>
+            </div>
+        </form>
+        {% endif %}
+    </div>
+</div>

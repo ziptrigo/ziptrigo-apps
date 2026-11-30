@@ -1,0 +1,65 @@
+{% extends 'core/base.html' %}
+{% load datetime_format static %}
+
+{% block title %}Send a W-9 - ZipTrigo{% endblock %}
+
+{% block extra_css %}<meta name="robots" content="noindex">{% endblock %}
+
+{% block content %}
+{% comment %} The page a vendor opens to send a W-9 (issue #360, phase 5b). Needs `req`, `owner_name`, `fulfilled`, `irs_url`, the upload limits
+   (`max_file_bytes`, `allowed_labels`, `allowed_types_text`, `allowed_extensions`, `allowed_browser_types`) and the two endpoints. Shows nothing about the
+   owner but the account name (never an email). {% endcomment %}
+<div class="container mx-auto px-4 py-8 max-w-2xl">
+    {% if fulfilled %}
+    <div class="rounded-xl border border-green-600/40 dark:border-green-400/40 bg-green-50 dark:bg-gray-800 px-6 py-8 text-center" data-request-thanks>
+        <i class="fas fa-circle-check mb-3 text-3xl text-green-600 dark:text-green-400" aria-hidden="true"></i>
+        <h1 class="mb-2 text-2xl font-semibold tracking-tight text-gray-900 dark:text-gray-100">Thank you</h1>
+        <p class="text-sm text-gray-700 dark:text-gray-300">{{ owner_name }} has your W-9. You don't need to do anything else.</p>
+    </div>
+    {% else %}
+    <h1 class="mb-2 text-3xl font-semibold tracking-tight text-gray-900 dark:text-gray-100">{{ owner_name }} asked you for a W-9 for {{ req.vendor_name }}</h1>
+    <p class="mb-6 text-sm text-gray-600 dark:text-gray-400">Send it here: you don't need an account. Only {{ owner_name }} can see what you send. The link works until {{ req.expires_at|fdate }}.</p>
+
+    {% if req.message %}
+    <div class="mb-6 rounded-xl border-l-4 border-sage-300 bg-gray-50 dark:bg-gray-800 px-4 py-3 text-sm whitespace-pre-line break-words text-gray-800 dark:text-gray-200" data-request-message>{{ req.message }}</div>
+    {% endif %}
+
+    <p class="mb-4 text-sm text-gray-600 dark:text-gray-400">Choose the file (or take a photo of the form). If you don't have one yet,
+        <a href="{{ irs_url }}" target="_blank" rel="noopener noreferrer" class="underline text-sage-600 dark:text-sage-300">get a blank W-9 from the IRS</a>.</p>
+
+    <div id="request-upload-root"
+         data-start-url="{{ start_url }}" data-complete-url="{{ complete_url }}"
+         data-max-bytes="{{ max_file_bytes }}"
+         data-extensions="{{ allowed_extensions|join:',' }}" data-types="{{ allowed_browser_types|join:',' }}"
+         data-types-text="{{ allowed_types_text }}">
+        <div id="drop-zone"
+             class="flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed border-gray-300 dark:border-gray-600 px-4 py-10 text-center transition-colors">
+            <i class="fas fa-cloud-arrow-up text-3xl text-gray-400" aria-hidden="true"></i>
+            <p class="text-sm text-gray-700 dark:text-gray-300">Drop your W-9 here, or</p>
+            <input type="file" id="file-input" class="hidden" tabindex="-1"
+                   accept="{{ allowed_extensions|join:',' }},{{ allowed_browser_types|join:',' }}">
+            <input type="file" id="camera-input" accept="image/*" capture="environment" class="hidden" tabindex="-1">
+            <div class="flex flex-wrap items-center justify-center gap-3">
+                <button type="button" id="pick-file-btn"
+                        class="btn inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg text-gray-900 bg-brand-primary disabled:opacity-50 disabled:cursor-not-allowed hover:bg-sage-400">
+                    <i class="fas fa-file mr-2" aria-hidden="true"></i>Choose file</button>
+                <button type="button" id="take-photo-btn"
+                        class="btn inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed">
+                    <i class="fas fa-camera mr-2" aria-hidden="true"></i>Take photo</button>
+            </div>
+            {% include 'core/partials/paste_hint.html' with id='paste-hint' %}
+            <p class="text-xs text-gray-500 dark:text-gray-400">{{ allowed_labels|join:', ' }} &middot; one file, up to {{ max_file_bytes|filesizeformat }}</p>
+        </div>
+        <ul id="upload-list" class="mt-6 space-y-3" aria-live="polite"></ul>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block extra_js %}
+{% if not fulfilled %}
+<script src="{% static 'core/js/drop_zone.js' %}"></script>
+<script src="{% static 'core/js/clipboard_paste.js' %}"></script>
+<script src="{% static 'w9/js/request_upload.js' %}"></script>
+{% endif %}
+{% endblock %}

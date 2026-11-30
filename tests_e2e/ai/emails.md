@@ -66,6 +66,7 @@ Subjects are quoted from the code; `<...>` is filled in at send time.
 | 32 | `Your W-9 Tracker storage is paused` | W-9 Tracker storage can't be paid (shell step; issue #360) | The owner, if confirmed | MAIL-32 |
 | 33 | `W-9 forms were shared with you` | **Send to accounting** or **Resend** on a W-9 share (issue #360 phase 4) | Each address, from a confirmed owner | MAIL-33 |
 | 34 | `Your code to open the W-9 forms` | A recipient asks for a code on the public page of a share | Only an address the share was sent to | MAIL-34 |
+| 35 | `A W-9 form was requested from you` | **Request a W-9** with an address, or **Resend** on a request (issue #360 phase 5b) | The request's address, from a confirmed owner | MAIL-35 |
 
 Out of scope (see the end of the file): the Google / Microsoft wording of email 2, delivery
 failures, and rate-limited sends.
@@ -663,10 +664,26 @@ two paid notes; the admin spends the balance down to exactly 7; shell access.
 | 4 | Ask with an address that is not a recipient; ask again for the recipient within a minute. | No email in either case (and the page looks the same: `w9.md` W9-33). |
 | 5 | MAIL-23's sweep. | Both emails follow the rules (fixed subject, absolute `BASE_URL`, no unescaped user text). |
 
+### MAIL-35 W-9 Tracker: "A W-9 form was requested from you"
+
+**Purpose:** asking a vendor for a W-9 emails them a link and the IRS's blank form, never anything of the owner's account but its name, from a confirmed owner only; the subject is fixed (issue #360, phase 5b).
+**Preconditions:** `w9.md` W9-57 and W9-60 (a request to `VENDOR_EMAIL` with the message `Please send <b>your</b> W-9.`); Main window.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | `/__e2e__/mail/?to=<VENDOR_EMAIL>`. | One email, subject exactly `A W-9 form was requested from you` (never the owner's name, the vendor's name or the message). |
+| 2 | Text body. | "<owner's account name> asked you for a W-9 form." (`Someone` for an owner with no name; never their email address), "The request is for <vendor name>.", the message as typed, `Send your W-9 here: <BASE>/w9r/<22 characters>`, "You do not need an account: open the link and choose the file (a PDF or a photo).", "If you do not have a W-9 yet, the IRS has a blank one: https://www.irs.gov/pub/irs-pdf/fw9.pdf" and "The link works until <date, time> UTC. Only the person who asked can see what you send." |
+| 3 | HTML source. | The same content; the message shows as `Please &lt;b&gt;your&lt;/b&gt; W-9.`; a vendor or owner name containing `<i>x</i>` shows escaped; the links in `<a>`; no raw `<script>`; no image, no attachment. |
+| 4 | Press **Resend** after the cooldown (`w9.md` W9-60 step 6). | A second email with the same subject and body (the edited message). Within the cooldown: no email. |
+| 5 | Edit the address on the request's page (**Save**) and look at the mailbox of the new address. | No email from saving; the old address gets nothing more. |
+| 6 | Un-confirm the owner (shell, as MAIL-28 step 8) and press **Resend** (after the cooldown); also try making a request with an address. | Refused ("Confirm your email address to email a W-9 request."), no email; a request with **no** address still works. Re-confirm. |
+| 7 | Revoke the request and resend, or let a queued email run after a revoke, an expiry, the vendor's reply (a received W-9) or a pause of the owner's storage. | No email. |
+| 8 | MAIL-23's sweep. | The email follows the rules (fixed subject, absolute `BASE_URL`, no unescaped user text). |
+
 ### MAIL-23 Every email of the run follows the rules
 
 **Purpose:** a final sweep over everything this file made the site send.
-**Preconditions:** MAIL-01 to MAIL-34 have run.
+**Preconditions:** MAIL-01 to MAIL-35 have run.
 
 | # | Action | Expected result |
 |---|---|---|

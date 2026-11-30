@@ -162,6 +162,16 @@ class W9Settings(models.Model):
             'affects links made from now on.',
         ),
     )
+    request_days = cast(
+        int,
+        models.PositiveIntegerField(
+            default=30,
+            db_default=30,
+            validators=[MinValueValidator(1)],
+            help_text='Days the link that asks a vendor for a W-9 keeps working. Changing it '
+            'affects requests made from now on.',
+        ),
+    )
 
     class Meta:
         verbose_name = 'W-9 Tracker settings'

@@ -37,3 +37,15 @@ SHARE_DOWNLOAD_URL_SECONDS = 120
 #: An image referenced from an email's HTML by `cid:` with both sides under this many pixels is a
 #: logo or a signature, not a W-9 (the email intake skips it). Receipts' and To-do's 150.
 INLINE_IMAGE_MIN_PX = 150
+
+# -- Requesting a W-9 from a vendor (issue #360, phase 5b) --
+
+#: The owner's message to the vendor, after cleaning; and what the request calls the vendor.
+REQUEST_MESSAGE_MAX = 2000
+REQUEST_VENDOR_NAME_MAX = 200
+#: Requests one user can have open at once (not revoked, not fulfilled, not expired).
+MAX_OPEN_REQUESTS = 100
+#: A request revoked or expired this long ago (and never fulfilled) is deleted.
+REQUEST_RETENTION_AFTER_END = timedelta(days=90)
+#: Where a vendor gets a blank W-9 (the IRS's own form), linked from the page and the email.
+IRS_W9_URL = 'https://www.irs.gov/pub/irs-pdf/fw9.pdf'

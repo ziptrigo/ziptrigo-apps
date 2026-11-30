@@ -91,6 +91,19 @@ class W9Config(AppConfig):
         )
         register_job(
             JobSpec(
+                name='w9.purge_requests',
+                func=jobs.purge_requests,
+                description=(
+                    'Deletes the requests for a W-9 that were revoked or expired more than 90 '
+                    'days ago and never got a W-9, and answered ones whose W-9 was deleted for '
+                    'good more than 90 days ago (a request whose W-9 is still there is kept).'
+                ),
+                interval=timedelta(hours=24),
+                lease=timedelta(hours=1),
+            )
+        )
+        register_job(
+            JobSpec(
                 name='w9.purge_share_ips',
                 func=jobs.purge_share_ips,
                 description=(

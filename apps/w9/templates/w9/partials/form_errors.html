@@ -3,5 +3,16 @@
 <div class="text-red-600 dark:text-red-400" role="alert">
     {% for line in messages_list %}{{ line }}<br>{% endfor %}
     {% if top_up %}<a href="{% credits_url 'history' %}" class="underline">Top up your credits</a>{% endif %}
+    {% if link_url %}<a href="{{ link_url }}" class="underline">{{ link_label }}</a>{% endif %}
 </div>
 {% field_errors messages_list %}
+{% if offer_new_vendor %}
+{% comment %} The request dialog's "it is a new vendor" box, swapped in next to the vendor field when the typed name only looks like one of the
+   user's vendors (`NearVendorMatchError`); ticking it and sending again creates the vendor. {% endcomment %}
+<div id="w9-request-confirm-new" hx-swap-oob="true" class="mb-3">
+    <label class="flex items-start gap-2 text-sm text-gray-700 dark:text-gray-300">
+        <input type="checkbox" name="confirm_new" value="1" class="mt-0.5 h-4 w-4 rounded border-gray-300 accent-sage-500" data-confirm-new>
+        <span>"{{ offer_new_vendor }}" is a new vendor, not "{{ offer_existing_vendor }}".</span>
+    </label>
+</div>
+{% endif %}

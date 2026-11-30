@@ -4,7 +4,9 @@
 sent from the dashboard, set a 1099 decision, see the W-9 on the vendor's page and the vendors list,
 and find a vendor with a receipt in "Missing W-9". A second test reads a file that is not a W-9, a
 third one with a whole taxpayer ID in the reading. The last sends a W-9 to accounting and opens the
-link as someone with no account (a code by email, a download, the zip), then revokes it."""
+link as someone with no account (a code by email, a download, the zip), then revokes it. The
+last one (phase 5b) asks a vendor for a W-9 by email and uploads it through the link as someone
+with no account; a revoked request is the neutral page."""
 
 import re
 import uuid
@@ -374,5 +376,104 @@ def test_send_w9s_to_accounting_open_the_link_with_a_code_download_and_revoke(
         visitor.reload()
         expect(visitor.locator('h1')).to_have_text("This link isn't available")
         expect(visitor.locator('body')).not_to_contain_text('Northwind')
+    finally:
+        visitor_context.close()
+
+
+def test_request_a_w9_from_a_vendor_who_uploads_it_through_the_link_and_a_revoked_one_is_neutral(
+    page: Page, browser: Browser, receipts_server: ReceiptsServer, tmp_path
+):
+    """Phase 5b: the owner asks a vendor for a W-9 by email, the vendor (no account, a second
+    browser context) opens the link from the email and uploads a PDF, the owner finds it read and
+    filed under the vendor, and the link now says thank you; a second request, revoked, is the
+    neutral page."""
+    tag = f'R{uuid.uuid4().hex[:6]}'
+    url = receipts_server.url
+    vendor_email = f'{tag.lower()}-ar@example.com'
+    visitor_context = browser.new_context()
+    try:
+        receipts_server.login(page)
+
+        # The dashboard's button opens the dialog; a new vendor, an address and a message.
+        page.goto(f'{url}/w9/')
+        page.click('#w9-request-open')
+        dialog = page.locator('#w9-request-modal [role="dialog"]')
+        expect(dialog).to_contain_text('Request a W-9')
+        dialog.locator('#id_vendor').fill(f'Zephyr {tag} Traders')
+        dialog.locator('#w9-request-email').fill('nobody@vendor')
+        dialog.get_by_role('button', name='Request W-9').click()
+        expect(dialog.locator('#w9-request-msg')).to_contain_text('is not a valid email address')
+        expect(dialog.locator('#w9-request-email')).to_have_attribute('aria-invalid', 'true')
+        dialog.locator('#w9-request-email').fill(vendor_email)
+        dialog.get_by_label('Message (optional)').fill('Please send your W-9 for 2026.')
+        dialog.get_by_role('button', name='Request W-9').click()
+        expect(page.locator('body')).to_contain_text(f'Asked Zephyr {tag} Traders for a W-9')
+        expect(page.locator('h1')).to_contain_text(f'W-9 requested from Zephyr {tag} Traders')
+        expect(page.locator('.rounded-full', has_text='Waiting').first).to_be_visible()
+        link = page.locator('[data-request-link]').inner_text().strip()
+        request_url = page.url
+        assert '/w9r/' in link
+
+        # The email has the link, the message and the IRS's blank form, in a fixed subject.
+        page.goto(f'{url}/__e2e__/mail/?to={vendor_email}')
+        email = page.locator('article.email')
+        expect(email).to_have_count(1)
+        expect(email.locator('.subject')).to_have_text('A W-9 form was requested from you')
+        expect(email.locator('.text-body')).to_contain_text(link)
+        expect(email.locator('.text-body')).to_contain_text('Please send your W-9 for 2026.')
+        expect(email.locator('.text-body')).to_contain_text(
+            'https://www.irs.gov/pub/irs-pdf/fw9.pdf'
+        )
+
+        # The vendor, with no account, opens the link and uploads a PDF.
+        visitor = visitor_context.new_page()
+        visitor.goto(link)
+        expect(visitor.locator('h1')).to_contain_text(
+            f'asked you for a W-9 for Zephyr {tag} Traders'
+        )
+        expect(visitor.locator('[data-request-message]')).to_contain_text('for 2026.')
+        pdf = tmp_path / 'vendor-w9.pdf'
+        pdf.write_bytes(text_pdf_bytes(f'{READABLE_MARKER} from the vendor'))
+        visitor.set_input_files('#file-input', str(pdf))
+        expect(visitor.locator('[data-request-thanks]')).to_contain_text(
+            'has your W-9', timeout=30000
+        )
+
+        # The owner: the request is received, and the W-9 was read and filed under the vendor.
+        page.goto(request_url)
+        expect(page.locator('[data-request-fulfilled]')).to_contain_text(
+            'The vendor sent their W-9'
+        )
+        page.click('[data-request-fulfilled] a:has-text("Open the W-9")')
+        page.wait_for_url(re.compile(r'/w9/[0-9a-f-]{36}/$'))
+        expect(page.locator('#w9-form')).to_be_visible(timeout=30000)
+        expect(page.locator('#id_legal_name')).to_have_value(NORTHWIND)
+        expect(page.locator('#id_vendor')).to_have_value(f'Zephyr {tag} Traders')
+        expect(page.locator('#w9-from-request')).to_contain_text('through a request you made')
+        page.goto(f'{url}/notifications/')
+        expect(page.locator('body')).to_contain_text(f'Zephyr {tag} Traders sent a W-9')
+
+        # The link says thank you, and takes no second file.
+        visitor.reload()
+        expect(visitor.locator('[data-request-thanks]')).to_be_visible()
+        expect(visitor.locator('#file-input')).to_have_count(0)
+
+        # A second request with no address: copy the link, then revoke it: the neutral page.
+        page.goto(f'{url}/w9/requests/')
+        page.get_by_role('button', name='Request a W-9').click()
+        dialog = page.locator('#w9-request-modal [role="dialog"]')
+        dialog.locator('#id_vendor').fill(f'Quill {tag} Supply')
+        dialog.get_by_role('button', name='Request W-9').click()
+        expect(page.locator('body')).to_contain_text('Copy the link below and send it.')
+        second_link = page.locator('[data-request-link]').inner_text().strip()
+        expect(page.locator('[data-request-email]')).to_contain_text('you copy the link yourself')
+        visitor.goto(second_link)
+        expect(visitor.locator('h1')).to_contain_text('for ' + f'Quill {tag} Supply')
+        page.get_by_role('button', name='Revoke').click()
+        page.locator('[role="dialog"] button[type="submit"]').click()
+        expect(page.locator('body')).to_contain_text('Link revoked.')
+        visitor.reload()
+        expect(visitor.locator('h1')).to_have_text("This link isn't available")
+        expect(visitor.locator('body')).not_to_contain_text('Supply')
     finally:
         visitor_context.close()

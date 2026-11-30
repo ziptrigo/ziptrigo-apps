@@ -50,6 +50,7 @@ class FormSource(models.TextChoices):
 
     UPLOAD = 'upload', 'Uploaded'
     EMAIL = 'email', 'Emailed'
+    REQUEST = 'request', 'Requested'
 
 
 class FailureReason(models.TextChoices):
@@ -406,8 +407,9 @@ class W9Form(models.Model):
         ),
     )
     user_edited_fields = cast(list[str], models.JSONField(default=list, db_default=[], blank=True))
-    # Reverse accessor of `W9Share.forms`.
+    # Reverse accessors of `W9Share.forms` and `W9Request.form`.
     shares: ClassVar['Manager']
+    requests: ClassVar['Manager']
 
     sent_at = cast(
         'datetime | None',
@@ -454,6 +456,10 @@ class W9Form(models.Model):
     @property
     def is_from_email(self) -> bool:
         return self.source == FormSource.EMAIL
+
+    @property
+    def is_from_request(self) -> bool:
+        return self.source == FormSource.REQUEST
 
     @property
     def never_read(self) -> bool:

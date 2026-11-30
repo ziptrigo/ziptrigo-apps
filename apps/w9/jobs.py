@@ -9,6 +9,7 @@ scheduler is at-least-once, so every job is idempotent, and each does its per-ro
 - `cleanup_uploads` (hourly): remove uploads never completed within 24 hours.
 - `purge_shares` (daily): delete the zips of shares that are over, and shares expired for 90 days.
 - `purge_share_ips` (daily): forget the IP of share downloads after 90 days.
+- `purge_requests` (daily): delete the W-9 requests that were revoked or expired 90 days ago and never fulfilled, and answered ones whose W-9 is gone.
 - `poll_inbound` (every minute) and `purge_inbound_messages` (daily: old `done` bookkeeping and old `failed`
   parked emails): the email intake (`services.inbound`),
   both doing nothing while W-9 storage isn't set up.
@@ -26,7 +27,7 @@ from apps.core.services.ip_retention import clear_old_ips
 
 from .limits import SHARE_RETENTION_AFTER_EXPIRY
 from .models import W9Account, W9Form, W9Share, W9ShareDownload, W9Status, ZipStatus
-from .services import ai, inbound, lifecycle, share_zip
+from .services import ai, inbound, lifecycle, share_zip, vendor_requests
 from .services.metering import meter_account, queue_waiting, resume
 from .services.processing import (
     REQUEUE_AFTER,
@@ -191,6 +192,14 @@ def purge_shares() -> None:
             share.delete()
         except Exception:
             logger.exception('Could not delete the expired share %s', share.pk)
+
+
+def purge_requests() -> None:
+    """Daily: delete the requests for a W-9 that were revoked or expired more than 90 days ago and
+    never fulfilled, and fulfilled ones whose W-9 is gone (a fulfilled one with its W-9 is kept),
+    in batches. Errors propagate to `ScheduledJob.last_error`."""
+    while vendor_requests.purge_ended():
+        pass
 
 
 def purge_share_ips() -> None:

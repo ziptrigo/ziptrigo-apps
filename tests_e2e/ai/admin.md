@@ -1266,3 +1266,23 @@ ADM-40, or ones made in the shell).
 - Google/Microsoft sign-in, so the read-only "Google sub" and "Microsoft id" fields are only checked empty.
 - A promo code reserved at signup ("+N pending" while the account is unconfirmed) is in `billing.md`/`accounts.md` (the
   register page's promo field), not repeated here.
+
+
+### ADM-75 W-9 requests, and revoking them
+
+**Purpose:** staff can see the requests for W-9s and, with the new permission, kill one (a link that leaked, abuse), without ever seeing a code or the owner's message (issue #360, phase 5b).
+**Preconditions:** Session A (`qa.admin`, a superuser); `w9.md` W9-57 and W9-61 done as `qa.user@example.com` (an open request and an answered one); a staff user `qa.staff` with only **Can view W-9 request** (Session B).
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | `/admin/`, **W-9 Tracker** group. | **W-9 requests** and **Vendors' W-9 emails** (View only, no Add). |
+| 2 | `/admin/w9/w9request/`. | A list with the code as `abc123...` (**six characters, never the whole code**), the owner, the vendor's name, the address, the state (`open`, `fulfilled`, `revoked`, `expired`) and the dates; filters Revoked, Fulfilled and Created at; search by the owner's email, the vendor's name or the address. Read-only (no Add, no delete). |
+| 3 | Open one. | The page shows the first six characters of the code, **never** the whole code and **never the owner's message**; no file key. |
+| 4 | Try `/admin/w9/w9request/?code__startswith=a` and `?code=x`. | A 400 "disallowed lookup": the query string cannot narrow a code down. |
+| 5 | Tick the open request and choose **Revoke selected requests**. | "Revoked 1 request(s)."; **Revoked at** is set; the public link now answers the neutral page; the owner's page shows a red **Revoked** pill. **No email and no notice** to the owner. History of the request: one entry by `qa.admin`: "Revoked the request from the admin." |
+| 6 | Select the same one and the answered one and run it again. | "Revoked 1 request(s). 1 had already been revoked." (or the answered one is revoked too: a received request can still be revoked, which only makes its thank-you page unavailable). The already revoked one gets no new History line. |
+| 7 | Session B (`qa.staff`, view only): the list. | Opens; the actions menu has **no** "Revoke selected requests"; posting the action by hand changes nothing. |
+| 8 | As `qa.admin` give `qa.staff` **Can revoke W-9 requests from the admin** and **Can view W-9 request**; Session B reloads. | The action appears and works (step 5), logging `qa.staff`. |
+| 9 | `/admin/w9/w9vendoremail/`. | The address remembered per vendor (user, vendor, address, updated), read-only. |
+| 10 | `/admin/w9/w9settings/`. | **Request days** (30) next to the other W-9 settings; changing it affects requests made afterwards only. |
+| 11 | `/admin/core/scheduledjob/`. | A job `w9.purge_requests` with its description. |
