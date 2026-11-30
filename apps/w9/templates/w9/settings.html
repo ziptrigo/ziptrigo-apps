@@ -1,0 +1,31 @@
+{% extends 'w9/layout.html' %}
+{% load static %}
+
+{% block title %}Settings - W-9 Tracker - ZipTrigo{% endblock %}
+{% block page_width %}max-w-3xl{% endblock %}
+
+{% block w9_content %}
+<div x-data="confirmModal">
+    <a href="{% url 'w9:dashboard' %}"
+       class="text-sm text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-arrow-left mr-1" aria-hidden="true"></i>W-9 Tracker</a>
+    <h1 class="mt-2 mb-2 text-3xl font-semibold tracking-tight text-gray-900 dark:text-gray-100">Settings</h1>
+
+    <section aria-labelledby="w9-contacts-title">
+        <h2 id="w9-contacts-title" class="pb-2 mb-2 text-xl font-semibold border-b border-sage-200 dark:border-sage-700">Accounting contacts</h2>
+        <p class="mb-4 text-sm text-gray-600 dark:text-gray-400">The people you send W-9s to. When you choose <strong>Send to accounting</strong> you can tick any of them (or type other addresses). They get a link, not the files, and need a code emailed to them to open it. Up to {{ max_contacts }} contacts.</p>
+        <div id="w9-contact-msg" class="mb-4 text-sm" aria-live="polite"></div>
+        <div id="w9-contacts">
+            {% include 'w9/partials/contact_list.html' %}
+        </div>
+    </section>
+
+    <p class="mt-8 text-sm"><a href="{% url 'w9:shares' %}" class="text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-link mr-1" aria-hidden="true"></i>W-9s you sent to accounting</a></p>
+
+    {% include 'core/partials/confirm_modal.html' %}
+</div>
+{% endblock %}
+
+{% block w9_js %}
+{% include 'core/partials/sortable_script.html' %}
+<script defer src="{% static 'w9/js/contacts.js' %}"></script>
+{% endblock %}

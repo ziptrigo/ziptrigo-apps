@@ -1,0 +1,30 @@
+"""Constants for accounting contacts and the links that send W-9s to accounting (issue #360,
+phase 4). In their own module so the models and the services can both import them."""
+
+from datetime import timedelta
+
+#: A contact's name and email (the email column is the usual 254).
+CONTACT_NAME_MAX = 100
+CONTACT_EMAIL_MAX = 254
+#: Accounting contacts one user can keep.
+MAX_CONTACTS_PER_USER = 20
+
+#: W-9s one share holds, and people one share is emailed to.
+MAX_FORMS_PER_SHARE = 200
+MAX_RECIPIENTS_PER_SHARE = 20
+#: The owner's message, after cleaning.
+SHARE_MESSAGE_MAX = 2000
+#: How long before the same person can be emailed the same link again.
+RESEND_COOLDOWN = timedelta(minutes=10)
+#: The text kept on a W-9 that was shared: `W9Form.sent_note` holds 255 characters.
+SENT_NOTE_MAX = 255
+
+#: How long a recipient's verified session lasts, at most (the share's own expiry may come first).
+VERIFIED_SESSION_MAX = timedelta(hours=12)
+#: How long a code emailed to a recipient is valid.
+CODE_VALIDITY = timedelta(minutes=30)
+#: Shares one session remembers a verification for.
+MAX_VERIFIED_SHARES = 20
+
+#: An expired share is deleted (its download log with it) this long after it expired.
+SHARE_RETENTION_AFTER_EXPIRY = timedelta(days=90)

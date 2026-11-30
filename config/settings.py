@@ -119,7 +119,8 @@ MIDDLEWARE = [
 ]
 # Paths `TimezoneMiddleware` leaves alone: it would otherwise resolve `request.user` (a session and
 # a user query) on the hot public ones. The short links, the download page and the shared note
-# pages (`/n/<code>`, issue #260) and shared QR codes (`/q/<code>`, issue #5) serve visitors, not accounts, static files render nothing, and
+# pages (`/n/<code>`, issue #260), shared QR codes (`/q/<code>`, issue #5) and the W-9s sent to
+# accounting (`/w9s/<code>`, issue #360) serve visitors, not accounts, static files render nothing, and
 # the API authenticates with JWTs, not sessions, so none of them has a saved zone to activate;
 # they render in `TIME_ZONE` (UTC).
 # The service worker, the manifest and the push answer endpoint (issue #239) are fetched by the
@@ -131,6 +132,7 @@ TIMEZONE_MIDDLEWARE_SKIP_PREFIXES = (
     '/n/',
     '/w/',
     '/q/',
+    '/w9s/',
     '/static/',
     '/api/',
     '/sw.js',
@@ -625,6 +627,32 @@ RATELIMIT_RULES: dict[str, tuple[int, int]] = {
     # and an AI call; charged after the checks that need no write (frozen, balance, state), so a
     # refused request spends none of it. Receipts' `RECEIPTS_REPROCESS_USER`.
     'W9_REPROCESS_USER': (30, 60 * 60),
+    # Changing the accounting contacts (add, edit, delete, reorder), `/w9/settings/`: per user,
+    # session bound, charged after the form validated so a refused one spends nothing.
+    'W9_EDIT_USER': (240, 60),
+    # Sending W-9s to accounting, `POST /w9/shares/new/` and a resend: per user, **one hit per
+    # email queued** (like `QR_SHARE_EMAIL_USER`). 30 an hour is the most such emails an account
+    # sends, not requests. Charged only once every other refusal has been made, and peeked first,
+    # so a request that does not fit emails nobody and spends nothing.
+    'W9_SEND_USER': (30, 60 * 60),
+    # -- w9: the public page of a share (`/w9s/<code>`, issue #360 phase 4) --
+    # Opening the page, per IP, charged *before* the code is looked up so made-up codes spend it
+    # too. Over it a plain 429 page. A recipient opening a link stays far below it.
+    'W9_SHARE_VIEW_IP': (120, 60),
+    # Asking for the emailed code, `POST /w9s/<code>/code`: per IP, charged on every request
+    # (before the code is looked up, whoever the address is), so nothing reveals whether the
+    # address is a recipient. The core per-address daily cap (`EMAIL_VERIFICATION_START_EMAIL`,
+    # group `w9.share`) and the resend cooldown bound the emails one address is sent.
+    'W9_SHARE_CODE_IP': (10, 60 * 60),
+    # Checking the typed code, `POST /w9s/<code>/verify`: per IP, on every attempt, plus the
+    # verification row's own attempt limit (`CoreSettings.email_verification_max_attempts`). A
+    # stranger can burn a recipient's pending code with wrong guesses; the recipient asks for a new
+    # one (bounded by the cooldown and the daily cap) and nothing else is locked.
+    'W9_SHARE_VERIFY_IP': (20, 10 * 60),
+    # A file's download, `GET /w9s/<code>/files/<id>` and the zip's: per IP, before the lookup.
+    'W9_SHARE_DOWNLOAD_IP': (60, 60),
+    # Starting the "download all" zip and polling its status, per IP (a poll every 2 s).
+    'W9_SHARE_ZIP_IP': (120, 60),
     # -- file_transfer: anonymous sending (issue #55 phase 2) --
     'FT_ANON_UPLOAD_IP': (90, 60),
     'FT_ANON_CONFIRM_START_IP': (10, 60 * 60),

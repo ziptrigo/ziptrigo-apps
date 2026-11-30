@@ -232,6 +232,8 @@ class TestJobs:
         assert jobs['w9.meter_storage'].interval == timedelta(hours=24)
         assert jobs['w9.purge_trash'].interval == timedelta(hours=24)
         assert jobs['w9.cleanup_uploads'].interval == timedelta(hours=1)
+        assert jobs['w9.purge_shares'].interval == timedelta(hours=24)
+        assert jobs['w9.purge_share_ips'].interval == timedelta(hours=24)
         assert all(jobs[name].description for name in jobs if name.startswith('w9.'))
 
 
@@ -243,7 +245,8 @@ class TestCosts:
             'Read a W-9 with AI',
             'Read a W-9 again',
             'Store W-9s',
-            'Fill in the details, track what accounting has, 1099 decisions and vendors',
+            'Fill in the details, track what accounting has, send W-9s to accounting by a link, '
+            '1099 decisions and vendors',
         ]
         assert [line.storage for line in section.lines] == [False, False, True, False]
         assert [line.free for line in section.lines] == [False, False, False, True]

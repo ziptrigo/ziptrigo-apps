@@ -15,6 +15,22 @@ urlpatterns = [
     path('upload/start/', views.upload_start, name='upload-start'),
     path('upload/<uuid:form_id>/complete/', views.upload_complete, name='upload-complete'),
     path('trash/', views.trash_page, name='trash'),
+    # Accounting contacts, and sending W-9s to them (issue #360, phase 4).
+    path('settings/', views.settings_page, name='settings'),
+    path('settings/contacts/reorder/', views.contact_reorder, name='contact-reorder'),
+    path('settings/contacts/<uuid:contact_id>/edit/', views.contact_edit, name='contact-edit'),
+    path(
+        'settings/contacts/<uuid:contact_id>/delete/', views.contact_delete, name='contact-delete'
+    ),
+    path('shares/', views.shares_page, name='shares'),
+    path('shares/new/', views.share_new, name='share-new'),
+    path('shares/<uuid:share_id>/', views.share_detail, name='share'),
+    path(
+        'shares/<uuid:share_id>/recipients/<uuid:recipient_id>/resend/',
+        views.share_resend,
+        name='share-resend',
+    ),
+    path('shares/<uuid:share_id>/revoke/', views.share_revoke, name='share-revoke'),
     # One W-9: the page (GET) and its form (POST), then the actions on it.
     path('<uuid:form_id>/', views.detail, name='detail'),
     path('<uuid:form_id>/download/', views.download, name='download'),

@@ -122,8 +122,8 @@ class W9Settings(models.Model):
             default=14,
             db_default=14,
             validators=[MinValueValidator(1)],
-            help_text='Days the link that sends W-9s to accounting keeps working (used by a '
-            'later release).',
+            help_text='Days the link that sends W-9s to accounting keeps working. Changing it '
+            'affects links made from now on.',
         ),
     )
 

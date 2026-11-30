@@ -1,0 +1,99 @@
+{% extends 'core/base.html' %}
+{% load datetime_format %}
+
+{% block title %}W-9 forms - ZipTrigo{% endblock %}
+
+{% block extra_css %}<meta name="robots" content="noindex">{% endblock %}
+
+{% block content %}
+{% comment %} The public page of a share (issue #360, phase 4). Needs `share`, `owner_name` and `stage`: `email` (ask for the
+   reader's address; `count`, `error`, `typed`, `has_pending`), `code` (the code box; `error`, `email`, `sent_message`) or `files`
+   (the verified reader's W-9s: `email`, `forms`, `count`, `blocked`, `blocked_message` and the zip's state). Shows nothing about the
+   owner but the account name (never an email) and nothing about the W-9s before the reader is verified. {% endcomment %}
+<div class="container mx-auto px-4 py-8 max-w-3xl">
+    {% if stage == 'email' %}
+    <h1 class="mb-2 text-3xl font-semibold tracking-tight text-gray-900 dark:text-gray-100">{{ owner_name }} shared {{ count }} W-9 form{{ count|pluralize }} with you</h1>
+    <p class="mb-6 text-sm text-gray-600 dark:text-gray-400">W-9s hold taxpayer IDs, so the files are not in the email and not on this page yet. Enter the email address they were sent to and we will email it a code.</p>
+    <form method="post" action="{% url 'w9s:code' share.code %}" class="max-w-md space-y-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-5">
+        {% csrf_token %}
+        {% if error %}<p role="alert" id="w9s-error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>{% endif %}
+        <div>
+            <label for="w9s-email" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Your email address</label>
+            <input id="w9s-email" name="email" type="email" required maxlength="254" autocomplete="email" value="{{ typed }}" autofocus
+                   {% if error %}aria-invalid="true" aria-describedby="w9s-error"{% endif %}
+                   class="mt-1 w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm">
+        </div>
+        <button type="submit" class="btn inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg text-gray-900 bg-brand-primary hover:bg-sage-400">
+            <i class="fas fa-envelope mr-2" aria-hidden="true"></i>Email me a code</button>
+        {% if has_pending %}<p class="text-sm"><a href="{% url 'w9s:verify' share.code %}" class="underline text-sage-600 dark:text-sage-300">I already have a code</a></p>{% endif %}
+    </form>
+    <p class="mt-4 text-xs text-gray-500 dark:text-gray-400">The link works until {{ share.expires_at|fdate }}.</p>
+
+    {% elif stage == 'code' %}
+    <h1 class="mb-2 text-3xl font-semibold tracking-tight text-gray-900 dark:text-gray-100">Enter your code</h1>
+    <p class="mb-6 text-sm text-gray-600 dark:text-gray-400" id="w9s-sent">{{ sent_message }}</p>
+    <form method="post" action="{% url 'w9s:verify' share.code %}" class="max-w-md space-y-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-5">
+        {% csrf_token %}
+        {% if error %}<p role="alert" id="w9s-error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>{% endif %}
+        <div>
+            <label for="w9s-email" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Your email address</label>
+            <input id="w9s-email" name="email" type="email" required maxlength="254" autocomplete="email" value="{{ email }}"
+                   class="mt-1 w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm">
+        </div>
+        <div>
+            <label for="w9s-code" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Code</label>
+            <input id="w9s-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required maxlength="24" autofocus
+                   {% if error %}aria-invalid="true" aria-describedby="w9s-error"{% endif %}
+                   class="mt-1 w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 font-mono tracking-widest text-sm">
+        </div>
+        <button type="submit" class="btn inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg text-gray-900 bg-brand-primary hover:bg-sage-400">
+            <i class="fas fa-lock-open mr-2" aria-hidden="true"></i>Open the W-9s</button>
+        <p class="text-sm"><a href="{% url 'w9s:page' share.code %}" class="underline text-sage-600 dark:text-sage-300">Request a new code</a></p>
+    </form>
+
+    {% else %}
+    <div class="mb-2 flex flex-wrap items-start justify-between gap-3">
+        <h1 class="text-3xl font-semibold tracking-tight text-gray-900 dark:text-gray-100">{{ count }} W-9 form{{ count|pluralize }} from {{ owner_name }}</h1>
+        <form method="post" action="{% url 'w9s:leave' share.code %}">
+            {% csrf_token %}
+            <button type="submit" class="btn inline-flex items-center px-3 py-1.5 text-sm rounded-lg border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700">Done</button>
+        </form>
+    </div>
+    <p class="mb-6 text-sm text-gray-600 dark:text-gray-400">Opened as {{ email }}. The link works until {{ share.expires_at|fdate }}. These files carry taxpayer IDs: keep them safe.</p>
+
+    {% if share.message %}
+    <div class="mb-6 rounded-xl border-l-4 border-sage-300 bg-gray-50 dark:bg-gray-800 px-4 py-3 text-sm whitespace-pre-line break-words text-gray-800 dark:text-gray-200" data-share-message>{{ share.message }}</div>
+    {% endif %}
+
+    {% if blocked %}<p role="alert" class="mb-4 rounded-xl bg-amber-50 dark:bg-amber-400/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-200" data-blocked>{{ blocked_message }}</p>{% endif %}
+
+    {% if forms %}
+    {% if not blocked %}
+    <div class="mb-4">{% include 'w9/partials/share_zip.html' %}</div>
+    {% endif %}
+    <ul class="divide-y divide-gray-200 dark:divide-gray-700 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-sm" id="w9s-files">
+        {% for form in forms %}
+        <li class="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3" data-share-form="{{ form.pk }}">
+            <div class="min-w-0 flex-1">
+                <p class="truncate text-sm font-medium text-gray-900 dark:text-gray-100">{{ form.vendor.name|default:form.display_name }}</p>
+                <p class="truncate text-xs text-gray-600 dark:text-gray-400">{{ form.legal_name }}{% if form.business_name %} &middot; {{ form.business_name }}{% endif %}</p>
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                    {% if form.classification_text %}{{ form.classification_text }}{% endif %}
+                    {% if form.tin_text %}&middot; {{ form.tin_text }}{% endif %}
+                    {% if form.signed_on %}&middot; signed {{ form.signed_on|fdate }}{% endif %}
+                </p>
+            </div>
+            {% if not blocked %}
+            <a href="{% url 'w9s:file' share.code form.pk %}" rel="nofollow"
+               class="btn inline-flex items-center px-3 py-1.5 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors">
+                <i class="fas fa-download mr-2" aria-hidden="true"></i>Download<span class="sr-only"> {{ form.legal_name|default:form.display_name }}</span></a>
+            {% endif %}
+        </li>
+        {% endfor %}
+    </ul>
+    {% else %}
+    <p class="rounded-xl border border-gray-200 dark:border-gray-700 px-4 py-8 text-center text-sm text-gray-500 dark:text-gray-400" data-no-forms>There are no W-9s left in this share.</p>
+    {% endif %}
+    {% endif %}
+</div>
+{% endblock %}

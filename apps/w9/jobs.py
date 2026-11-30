@@ -7,6 +7,8 @@ scheduler is at-least-once, so every job is idempotent, and each does its per-ro
   fast path).
 - `purge_trash` (daily): delete W-9s that have been in the Trash for `trash_days`.
 - `cleanup_uploads` (hourly): remove uploads never completed within 24 hours.
+- `purge_shares` (daily): delete the zips of shares that are over, and shares expired for 90 days.
+- `purge_share_ips` (daily): forget the IP of share downloads after 90 days.
 - `retry_due` (every 5 minutes): queue W-9s waiting for a retry, recover W-9s stuck in `processing`
   and queue ones that were never picked up (see `services.processing`).
 """
@@ -17,9 +19,11 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.billing.services import get_storage_price_per_gb_per_day
+from apps.core.services.ip_retention import clear_old_ips
 
-from .models import W9Account, W9Form, W9Status
-from .services import ai, lifecycle
+from .limits import SHARE_RETENTION_AFTER_EXPIRY
+from .models import W9Account, W9Form, W9Share, W9ShareDownload, W9Status, ZipStatus
+from .services import ai, lifecycle, share_zip
 from .services.metering import meter_account, queue_waiting, resume
 from .services.processing import (
     REQUEUE_AFTER,
@@ -29,7 +33,7 @@ from .services.processing import (
     give_up_reading,
     requeue_stuck,
 )
-from .services.storage import is_configured
+from .services.storage import get_storage, is_configured
 from .services.uploads import ABANDONED_AFTER, abandon_upload
 
 logger = logging.getLogger(__name__)
@@ -151,3 +155,41 @@ def _give_up_reading(base, now) -> None:
                 logger.info('Reading is off: W-9 %s was left for its owner to fill in', form_id)
         except Exception:
             logger.exception('Failed to give up reading W-9 %s', form_id)
+
+
+def purge_shares() -> None:
+    """Daily: delete the "download all" zip of every share that is over (expired or revoked) and
+    still has one, and the shares that expired more than `SHARE_RETENTION_AFTER_EXPIRY` ago (their
+    download log and recipients go with them, the zip object first). Per-share `try`/`except`, so
+    one bad row doesn't stop the rest."""
+    now = timezone.now()
+    over = Q(revoked_at__isnull=False) | Q(expires_at__lte=now)
+    if is_configured():
+        leftover = W9Share.objects.filter(over).exclude(zip_status=ZipStatus.NONE, zip_key='')
+        for share in list(leftover.select_related('user')[:500]):
+            try:
+                share_zip.discard_zip(share)
+            except Exception:
+                logger.exception('Could not delete the zip of share %s', share.pk)
+            else:
+                # A build in flight when the share ended is left to finish (and delete itself);
+                # a stuck one has lost its lease: forget it so the row can go.
+                W9Share.objects.filter(
+                    pk=share.pk,
+                    zip_status=ZipStatus.BUILDING,
+                    zip_build_started_at__lte=now - share_zip.BUILD_LEASE,
+                ).update(zip_status=ZipStatus.NONE, zip_key='', zip_size_bytes=0)
+    cutoff = now - SHARE_RETENTION_AFTER_EXPIRY
+    for share in list(W9Share.objects.filter(expires_at__lte=cutoff)[:500]):
+        try:
+            if share.zip_key and is_configured():
+                get_storage().delete_object(share.zip_key)
+            share.delete()
+        except Exception:
+            logger.exception('Could not delete the expired share %s', share.pk)
+
+
+def purge_share_ips() -> None:
+    """Daily: set `ip` to `NULL` on download log rows older than 90 days (the row stays).
+    Errors propagate to `ScheduledJob.last_error`."""
+    clear_old_ips(W9ShareDownload.objects.all(), field='ip')

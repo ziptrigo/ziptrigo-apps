@@ -79,6 +79,30 @@ class W9Config(AppConfig):
         )
         register_job(
             JobSpec(
+                name='w9.purge_shares',
+                func=jobs.purge_shares,
+                description=(
+                    'Deletes the "download all" zips of W-9 shares that were revoked or expired, '
+                    'and the shares that expired more than 90 days ago with their download log.'
+                ),
+                interval=timedelta(hours=24),
+                lease=timedelta(hours=1),
+            )
+        )
+        register_job(
+            JobSpec(
+                name='w9.purge_share_ips',
+                func=jobs.purge_share_ips,
+                description=(
+                    'Forgets the IP address kept with each download of shared W-9s after 90 days '
+                    '(the download itself stays in the log).'
+                ),
+                interval=timedelta(hours=24),
+                lease=timedelta(hours=1),
+            )
+        )
+        register_job(
+            JobSpec(
                 name='w9.cleanup_uploads',
                 func=jobs.cleanup_uploads,
                 description=(

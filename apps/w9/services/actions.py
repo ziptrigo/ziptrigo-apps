@@ -16,6 +16,7 @@ business names become names the vendor is known by (aliases from `W9`), so recei
 first (`FOR NO KEY UPDATE`), then the W-9's.
 """
 
+import logging
 import re
 import uuid
 from collections.abc import Mapping
@@ -61,6 +62,8 @@ from .accounts import is_frozen
 from .errors import AccountFrozenError, StorageNotConfiguredError
 from .storage import is_configured as storage_is_configured
 from .tin import contains_full_tin  # noqa: F401 (the one definition, re-exported)
+
+logger = logging.getLogger(__name__)
 
 #: The fields `update_w9` can change (the vendor aside, which has its own rules).
 FIELDS = (
@@ -431,7 +434,21 @@ def trash(form: W9Form) -> bool:
     )
     if won:
         form.deleted_at = now
+        _drop_stale_share_zips(form)
     return bool(won)
+
+
+def _drop_stale_share_zips(form: W9Form) -> None:
+    """A W-9 left or came back to the places that list it: a zip of a share that holds it, built
+    before, no longer has what the share's page lists. Never raises (a storage error is logged by
+    `share_zip`; the purge job also cleans)."""
+    # Imported here: the sharing modules need not load for every edit.
+    from .share_zip import invalidate_for_form
+
+    try:
+        invalidate_for_form(form.pk)
+    except Exception:
+        logger.exception('Could not drop the stale share zips of W-9 %s', form.pk)
 
 
 def restore(form: W9Form) -> bool:
@@ -441,6 +458,7 @@ def restore(form: W9Form) -> bool:
     )
     if won:
         form.deleted_at = None
+        _drop_stale_share_zips(form)
         # A W-9 trashed before its reading started (it waits while trashed) is read now.
         if form.status == W9Status.RECEIVED and form.uploaded and ai.reading_enabled():
             from .processing import enqueue_processing  # processing imports this module

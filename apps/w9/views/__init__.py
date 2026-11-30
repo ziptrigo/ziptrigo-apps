@@ -1,3 +1,4 @@
+from .contacts import contact_delete, contact_edit, contact_reorder, settings_page
 from .dashboard import bulk_mark_sent, dashboard, w9_list
 from .decisions import decision_set
 from .detail import (
@@ -9,10 +10,20 @@ from .detail import (
     send_unmark,
     trash_form,
 )
+from .shares import share_detail, share_new, share_resend, share_revoke, shares_page
 from .trash import delete_form_forever, restore_form, trash_page
 from .uploads import upload_complete, upload_page, upload_start
 
 __all__ = [
+    'contact_delete',
+    'contact_edit',
+    'contact_reorder',
+    'settings_page',
+    'share_detail',
+    'share_new',
+    'share_resend',
+    'share_revoke',
+    'shares_page',
     'bulk_mark_sent',
     'dashboard',
     'decision_set',

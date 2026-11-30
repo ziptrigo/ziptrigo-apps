@@ -622,6 +622,20 @@ owner's session in another context; the bell empty of `Shared note` notices.
 | 5 | As `qa.admin`, add 1 credit to `<NOTIF_B>` (NOTIF-13 step 8). | Success message. |
 | 6 | As `<NOTIF_B>` reload `/w9/` and `/notifications/`. | The banner is gone; the notice is gone from the page and the bell. |
 
+### NOTIF-38 W-9 Tracker: the first download of a shared W-9 tells the owner
+
+**Purpose:** when a recipient downloads shared W-9s for the first time the owner gets one in-app notice (no email), replaced by the next recipient's (issue #360, phase 4).
+**Preconditions:** `w9.md` W9-27 and W9-35: a share to `ACCT_A` and `Zed@example.com`; `qa.user` signed in.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | `ACCT_A` verifies on the public page (a private window) and downloads one W-9. | The bell shows 1 new notice: `books@example.com downloaded W-9s you shared` (the address as stored: `Books@example.com`), source `w9`, body "Open the share to see who downloaded what."; a click opens `/w9/shares/<id>/`. |
+| 2 | The same reader downloads two more files and the zip. | No new notice. |
+| 3 | `Zed@example.com` verifies in another window and downloads. | Still **one** notice for this share, now naming Zed's address (the earlier one is replaced). |
+| 4 | Another share's first download. | A second notice (the key is per share). |
+| 5 | **(shell step)** deactivate the owner (`is_active=False`) and download with a verified session. | The page is the neutral "This link isn't available" (the share doesn't work), so no download and no notice. Reactivate. |
+| 6 | `/__e2e__/mail/?to=qa.user@example.com`. | No email about downloads. |
+
 ## Out of scope
 
 - Real inbound email to `todo+` addresses through SES (NOTIF-18 runs the same ingest on a local

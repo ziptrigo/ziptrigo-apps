@@ -25,7 +25,10 @@ def cost_section(user: User) -> CostSection:
             'The W-9 files you upload, W-9s in the Trash included.',
             unit='per day',
         ),
-        free('Fill in the details, track what accounting has, 1099 decisions and vendors'),
+        free(
+            'Fill in the details, track what accounting has, send W-9s to accounting by a link, '
+            '1099 decisions and vendors'
+        ),
     ]
 
     # Read only: opening the Costs page must not create a W-9 Tracker account.
