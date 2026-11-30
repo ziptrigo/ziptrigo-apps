@@ -20,8 +20,14 @@ from apps.accounts.http import AuthenticatedHttpRequest
 from apps.core import ratelimit
 from apps.core.htmx import is_htmx
 
-from ..forms import DATE_RANGES, PAGE_SIZE, TABS, ParsedFilters, parse_filters
-from ..forms.filters import DASHBOARD_DATE_RANGE
+from ..forms import (
+    DASHBOARD_DATE_RANGE,
+    DATE_RANGES,
+    PAGE_SIZE,
+    TABS,
+    ParsedFilters,
+    parse_filters,
+)
 from ..models import IN_PROGRESS_STATUSES, ReceiptCategory, ReceiptStatus, Vendor
 from ..services import (
     dashboard_counts,
@@ -91,7 +97,7 @@ def _list_context(request: AuthenticatedHttpRequest, parsed: ParsedFilters) -> d
     page_obj = Paginator(queryset, PAGE_SIZE).get_page(request.GET.get('page'))
     receipts = list(page_obj.object_list)
 
-    counts = dashboard_counts(request.user)
+    counts = dashboard_counts(request.user, parsed.filters)
     tabs = []
     for key, label in TABS:
         count_key = _TAB_COUNT_KEYS[key]
@@ -155,6 +161,11 @@ def dashboard(request: AuthenticatedHttpRequest) -> HttpResponse:
             'inbox_address': inbox_address_for(request.user),
             'categories': ReceiptCategory.objects.filter(user=request.user),
             'date_ranges': DATE_RANGES,
+            'default_date_range': DASHBOARD_DATE_RANGE,
+            # The select's value for the current range: the default is sent as "nothing chosen".
+            'date_range_value': ''
+            if parsed.date_range == DASHBOARD_DATE_RANGE
+            else parsed.date_range,
             # The custom range's two fields are disabled (not sent) until "Custom" is picked.
             'dates_disabled': parsed.date_range != 'custom',
             'form_values': parsed.params,

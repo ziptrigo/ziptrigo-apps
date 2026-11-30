@@ -90,8 +90,8 @@ class ParsedFilters:
     @property
     def is_filtered(self) -> bool:
         """Whether anything but the default view is selected (for the empty-state wording)."""
-        if self.filters.date_from or self.filters.date_to:
-            return True  # a date range narrows the list, the dashboard's default one included
+        if (self.filters.date_from or self.filters.date_to) and not self.filters.include_undated:
+            return True  # a range someone chose narrows the list; the implicit default doesn't
         return any(key in self.params for key in ('status', 'q', 'category', 'vendor'))
 
 
@@ -119,6 +119,7 @@ def parse_filters(
     date_range = data.get('date_range') or ''
     date_from = data.get('date_from')
     date_to = data.get('date_to')
+    implicit = not (date_range or date_from or date_to)
     if not date_range:
         # Dates without a range: a link from before the dropdown existed.
         date_range = DATE_RANGE_CUSTOM if date_from or date_to else default_range
@@ -143,7 +144,9 @@ def parse_filters(
             params['date_from'] = date_from.isoformat()
         if date_to:
             params['date_to'] = date_to.isoformat()
-    elif date_range != default_range:
+    elif date_range != default_range or (not implicit and default_range != DATE_RANGE_ANY):
+        # Spelled out when it differs from the default, or when it was chosen explicitly: only the
+        # implicit default also lists the receipts that have no date yet.
         params['date_range'] = date_range
     if (
         date_range == DATE_RANGE_CUSTOM
@@ -164,5 +167,6 @@ def parse_filters(
         date_to=date_to,
         duplicates=tab == 'duplicates',
         sort=sort,
+        include_undated=implicit and default_range != DATE_RANGE_ANY,
     )
     return ParsedFilters(tab=tab, date_range=date_range, filters=filters, params=params)

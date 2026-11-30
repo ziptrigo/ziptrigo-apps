@@ -68,14 +68,14 @@
         {% comment %} A preset, or "Custom" to show the two dates. Hidden, the dates are disabled so they
            aren't sent (the server ignores them for a preset anyway): `disabled` until Alpine starts,
            then `disabled_expr`. {% endcomment %}
-        <fieldset data-range="{{ parsed.date_range }}" x-data="{ range: $el.dataset.range }">
+        <fieldset data-range="{{ date_range_value }}" x-data="{ range: $el.dataset.range }">
             <legend class="mb-1 text-sm font-medium">Receipt date</legend>
             <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
                 <label for="date_range" class="sr-only">Receipt date range</label>
                 <select name="date_range" id="date_range" x-model="range"
                         class="w-full sm:w-auto lg:w-40 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm">
                     {% for value, label in date_ranges %}
-                    <option value="{{ value }}" {% if parsed.date_range == value %}selected{% endif %}>{{ label }}</option>
+                    <option value="{% if value != default_date_range %}{{ value }}{% endif %}" {% if parsed.date_range == value %}selected{% endif %}>{{ label }}</option>
                     {% endfor %}
                 </select>
                 <div x-show="range === 'custom'" {% if parsed.date_range != 'custom' %}style="display: none"{% endif %}

@@ -1,5 +1,6 @@
 from .export import ExportForm
 from .filters import (
+    DASHBOARD_DATE_RANGE,
     DATE_RANGES,
     DEFAULT_TAB,
     PAGE_SIZE,
@@ -13,6 +14,7 @@ from .reports import ParsedReport, ReportFilterForm, parse_report
 from .settings import CategoryNameForm, InboxSettingsForm
 
 __all__ = [
+    'DASHBOARD_DATE_RANGE',
     'DATE_RANGES',
     'DEFAULT_TAB',
     'PAGE_SIZE',

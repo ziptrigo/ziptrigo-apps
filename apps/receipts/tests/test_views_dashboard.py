@@ -175,12 +175,10 @@ class TestList:
     def test_the_active_sort_link_flips_direction(self, web, make):
         make()
 
-        default = web.get(
-            reverse('receipts:dashboard'), {'date_range': 'last_30_days'}
-        ).content.decode()
+        default = web.get(reverse('receipts:dashboard'), {'date_range': ''}).content.decode()
         assert 'hx-get="/receipts/list/?sort=receipt_date"' in default
         flipped = web.get(
-            reverse('receipts:dashboard'), {'sort': 'receipt_date', 'date_range': 'last_30_days'}
+            reverse('receipts:dashboard'), {'sort': 'receipt_date', 'date_range': ''}
         ).content.decode()
         assert 'hx-get="/receipts/list/"' in flipped  # back to the default (newest first)
 
@@ -311,7 +309,7 @@ class TestFilters:
 
         assert old not in titles(default)
         assert old in titles(everything)
-        assert '<option value="last_30_days" selected' in default.content.decode()
+        assert '<option value="" selected' in default.content.decode()
         assert '<option value="any" selected' in everything.content.decode()
 
     def test_links_that_mean_every_receipt_say_so(self, web, make):
@@ -334,7 +332,8 @@ class TestFilters:
             ),
             # A custom range with no dates is every date, which a bare URL no longer means.
             ({'date_range': 'custom'}, '/receipts/?date_range=any'),
-            ({'date_range': 'last_30_days'}, '/receipts/'),
+            # Spelled out only when it was chosen explicitly: that one excludes undated receipts.
+            ({'date_range': 'last_30_days'}, '/receipts/?date_range=last_30_days'),
             ({'date_range': ''}, '/receipts/'),
             ({'date_range': '', 'date_from': '2026-10-05'}, '/receipts/?date_from=2026-10-05'),
             # "All" picked after a custom range: the dates still arrive with it (E2E #152).
@@ -354,11 +353,9 @@ class TestFilters:
     def test_a_preset_shows_the_dropdown_with_the_dates_hidden(self, web, make):
         make()
 
-        content = web.get(
-            reverse('receipts:dashboard'), {'date_range': 'last_30_days'}
-        ).content.decode()
+        content = web.get(reverse('receipts:dashboard'), {'date_range': ''}).content.decode()
 
-        assert '<option value="last_30_days" selected>Last 30 days</option>' in content
+        assert '<option value="" selected>Last 30 days</option>' in content
         date_from = input_tag(content, 'date_from')
         assert ' disabled' in date_from
 
@@ -426,7 +423,7 @@ class TestListPartial:
 
         response = web.get(
             reverse('receipts:list'),
-            {'status': 'failed', 'q': 'a b', 'date_range': 'last_30_days'},
+            {'status': 'failed', 'q': 'a b', 'date_range': ''},
             **HX,
         )
 
@@ -437,7 +434,7 @@ class TestListPartial:
         make()
 
         assert (
-            web.get(reverse('receipts:list'), {'date_range': 'last_30_days'}, **HX)['HX-Push-Url']
+            web.get(reverse('receipts:list'), {'date_range': ''}, **HX)['HX-Push-Url']
             == '/receipts/'
         )
 
@@ -461,7 +458,7 @@ class TestListPartial:
 
     def test_opened_directly_it_redirects_to_the_full_page(self, web):
         response = web.get(
-            reverse('receipts:list'), {'status': 'failed', 'page': 2, 'date_range': 'last_30_days'}
+            reverse('receipts:list'), {'status': 'failed', 'page': 2, 'date_range': ''}
         )
 
         assert response.status_code == 302

@@ -169,22 +169,20 @@ class TestDashboardFilter:
 
     def test_the_chip_removes_only_the_vendor(self, web, acme):
         content = web.get(
-            url('dashboard'), {'vendor': acme.pk, 'q': 'x', 'date_range': 'last_30_days'}
+            url('dashboard'), {'vendor': acme.pk, 'q': 'x', 'date_range': ''}
         ).content.decode()
 
         assert f'hx-get="{url("list")}?q=x"' in content
 
     def test_it_travels_with_the_tabs_and_the_pager(self, web, acme):
-        content = web.get(
-            url('dashboard'), {'vendor': acme.pk, 'date_range': 'last_30_days'}
-        ).content.decode()
+        content = web.get(url('dashboard'), {'vendor': acme.pk, 'date_range': ''}).content.decode()
 
         assert f'status=needs_review&amp;vendor={acme.pk}' in content or (
             f'vendor={acme.pk}&amp;status=needs_review' in content
         )
 
     def test_the_list_partial_keeps_it(self, web, acme):
-        response = web.get(url('list'), {'vendor': acme.pk, 'date_range': 'last_30_days'}, **HX)
+        response = web.get(url('list'), {'vendor': acme.pk, 'date_range': ''}, **HX)
 
         assert response.status_code == 200
         assert response['HX-Push-Url'] == f'{url("dashboard")}?vendor={acme.pk}'

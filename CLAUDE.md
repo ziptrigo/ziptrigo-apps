@@ -4936,16 +4936,8 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     every request, so a "This month" link stays relative, and ignores the date inputs; dates without
     a `date_range` -- older links, and the canonical URL of a custom range -- mean Custom, while
     "All" sends an explicit `date_range=any` that wins over them: picking it fires the list
-    request before Alpine disables the date inputs, so the old dates still arrive. **The dashboard
-    opens on Last 30 days** (issue #363): the page, `receipt_list` and the page-level views call
-    `parse_filters(request, default_range=DASHBOARD_DATE_RANGE)`, so with no `date_range`, `date_from`
-    or `date_to` the range is `last_30_days`; the canonical `params` leave that default out of the
-    URL and spell **`date_range=any`** out for All (and for a Custom range with no dates, which is
-    every date). Links that mean "every receipt" therefore carry it: the Vendors page's receipt count
-    link (`vendor_cell.html`, `vendor_pages`' card link) and Reports' `dashboard_query`. `parse_filters`'
-    default is still every date for the other callers -- the CSV export (`/receipts/export.csv`), the
-    Download files dialog and the account page's block, which always post their own `date_range` --, and
-    the JWT API and CLI are unchanged), sortable
+    request before Alpine disables the date inputs, so the old dates still arrive),
+    sortable
     Receipt date (default newest first, undated on top) and Added columns, 25 per page, a
     "Vendors" link (with the number to vet) next to Trash and the vendor filter chip (see "Vendors").
     `forms.parse_filters` reads the query string *leniently* (a bad value is dropped) into
@@ -4959,6 +4951,25 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     3 s (`polls=` in the URL counts, capped at 40; `waiting_for_credits` is not polled, nor is a
     `received` receipt with a retry scheduled -- `Receipt.retry_scheduled`, shown as "trying again in
     ..." on the row and the detail page).
+  - **The dashboard opens on Last 30 days** (issue #363): the page, `receipt_list` and the
+    page-level views call `parse_filters(request, default_range=DASHBOARD_DATE_RANGE)`, so with no
+    `date_range`, `date_from` or `date_to` the range is `last_30_days` **or no receipt date yet**
+    (`ReceiptFilters.include_undated`, set only for this implicit default and honoured by
+    `services.filters.date_condition`): a receipt still being read, waiting for credits, failed or
+    with an unreadable date is never hidden, and the self-poll of in-progress rows works on the bare
+    dashboard. A range someone chose, an explicit `?date_range=last_30_days` included, excludes
+    undated receipts as every range does. The tab counts (`dashboard_counts(user, filters)`) apply
+    the same date condition, so a tab's number is what its list shows; the Trash count doesn't.
+    The select's "Last 30 days" option posts an empty value (the implicit default), so using the
+    filters never turns it into the strict range; the canonical `params` leave the default out of the
+    URL, write `date_range=any` for All (and for a Custom range with no dates) and write a
+    preset that equals the default only when it was explicit. The implicit default is not
+    "filtered" (`ParsedFilters.is_filtered`), so a new account sees "No receipts yet". Links that
+    mean every receipt carry `date_range=any`: the Vendors page's receipt count link
+    (`vendor_cell.html`, `vendor_pages`' card link) and Reports' `dashboard_query`. Other callers of
+    `parse_filters` keep every date as the default -- the CSV export, the Download files dialog
+    and the account page's block, which post their own `date_range` -- and the JWT API and CLI are
+    unchanged.
   - **Detail**: preview left, form right (stacked on phones); the vendor field is described under
     "Vendors". Required fields (vendor, receipt date,
     amount) are marked `*`, and while one is missing on a settled receipt it gets an amber border and

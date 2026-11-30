@@ -64,6 +64,9 @@ class ReceiptFilters:
     date_to: date | None = None
     duplicates: bool = False
     sort: str = DEFAULT_SORT
+    #: Keep receipts with no date yet next to the ones inside `date_from`/`date_to`: set only for
+    #: the dashboard's implicit default range (nothing chosen), never for a range someone picked.
+    include_undated: bool = False
 
 
 def _statuses(value: str | Iterable[str] | None) -> list[str]:
@@ -119,14 +122,29 @@ def filter_receipts(
             queryset = queryset.annotate(amount_text=_amount_text())
             matches |= Q(amount_text__contains=amount_term)
         queryset = queryset.filter(matches)
-    if filters.date_from:
-        queryset = queryset.filter(receipt_date__gte=filters.date_from)
-    if filters.date_to:
-        queryset = queryset.filter(receipt_date__lte=filters.date_to)
+    dated = date_condition(filters)
+    if dated is not None:
+        queryset = queryset.filter(dated)
     if filters.duplicates:
         queryset = queryset.filter(possible_duplicate_of__isnull=False, duplicate_dismissed=False)
 
     return queryset.order_by(*_ordering(filters.sort, trashed=trashed))
+
+
+def date_condition(filters: ReceiptFilters) -> Q | None:
+    """The receipt-date part of `filters` as one condition, or `None` for every date. With
+    `include_undated`, a receipt that has no date yet (still being read, or the date unreadable)
+    passes too, so what needs attention is never hidden by the dashboard's default range."""
+    condition = Q()
+    if filters.date_from:
+        condition &= Q(receipt_date__gte=filters.date_from)
+    if filters.date_to:
+        condition &= Q(receipt_date__lte=filters.date_to)
+    if not condition:
+        return None
+    if filters.include_undated:
+        condition |= Q(receipt_date__isnull=True)
+    return condition
 
 
 def _amount_term(term: str) -> str:
@@ -156,11 +174,15 @@ def _amount_text() -> Concat:
     )
 
 
-def dashboard_counts(user: User) -> dict[str, int]:
+def dashboard_counts(user: User, filters: ReceiptFilters | None = None) -> dict[str, int]:
     """The numbers on the dashboard's tabs and Trash link, in one query: how many live receipts
     `needs_review`, are `in_progress` (received, processing or waiting for credits), `failed` or
-    flagged as `duplicates`, plus the `total` and what is in the `trash`."""
+    flagged as `duplicates`, plus the `total` and what is in the `trash`. The receipt dates of
+    `filters` narrow the tab counts (so a tab's number is what its list shows); the Trash isn't."""
     live = Q(deleted_at__isnull=True)
+    dated = date_condition(filters) if filters else None
+    if dated is not None:
+        live &= dated
     return Receipt.objects.filter(user=user, uploaded=True).aggregate(
         total=Count('pk', filter=live),
         needs_review=Count('pk', filter=live & Q(status=ReceiptStatus.NEEDS_REVIEW)),

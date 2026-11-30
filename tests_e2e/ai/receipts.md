@@ -145,8 +145,10 @@ Example: `rcptPick([{ name: 'staples-1.png', type: 'image/png', base64: PNG_A }]
 ### The dashboard opens on the last 30 days
 
 `/receipts/` with no date parameter shows only receipts dated in the **last 30 days** (the **Receipt
-date** select reads **Last 30 days**; undated receipts and older ones are hidden). **Choosing "All"
-puts `date_range=any` in the URL.** Cases written before this default say "all rows" for `/receipts/`:
+date** select reads **Last 30 days**; older receipts are hidden, **receipts with no date yet (being
+read, failed, needing review) are still listed**, and the tab badges count the same set the tabs list).
+**Choosing "All" puts `date_range=any` in the URL.** A brand-new account with no receipts sees "No receipts
+yet", not "No receipts found". Cases written before this default say "all rows" for `/receipts/`:
 open it with `?date_range=any` (or choose **All**) unless the case says otherwise; where a case
 expects the bare URL `/receipts/` after choosing **All**, read `/receipts/?date_range=any`.
 
@@ -487,12 +489,12 @@ but is refused by `complete` and kept as a failed receipt, uncharged.
 
 | # | Action | Expected result |
 |---|---|---|
-| 1 | Choose **Last 30 days**. | URL `?date_range=last_30_days`. R1 and fake.pdf are hidden (no date never matches a range). R2-R4 are shown if 10/09/2026 is within the last 30 days of today (otherwise "No receipts found."; note today's date in the report). |
+| 1 | Open `/receipts/?date_range=last_30_days` (an explicit range). | R1 and fake.pdf are hidden (no date never matches an explicit range). R2-R4 are shown if 10/09/2026 is within the last 30 days of today (otherwise "No receipts found."; note today's date in the report). |
 | 2 | Choose **This year**. | R1 hidden (if today is in 2026 or later), R2-R4 shown if today is in 2026. |
 | 3 | Choose **Custom**. | Two date fields (text boxes with calendar buttons, aria-labels "Receipt date from" / "Receipt date to", placeholder `mm/dd/yyyy`) appear, enabled. |
 | 4 | Type `06/01/2025` in from and `07/31/2025` in to (Tab after each; ISO `2025-06-01` works too). | Only R1. The boxes read `06/01/2025` and `07/31/2025`. URL has `date_from=2025-06-01&date_to=2025-07-31` and **no** `date_range`. |
 | 5 | Reload. | **Custom** is selected, both dates kept, only R1. |
-| 6 | Choose **All**. | Date inputs hidden; all 5 rows; URL `/receipts/?date_range=any`. Choose **Last 30 days** again: the URL goes back to `/receipts/`. Open `/receipts/` fresh: **Last 30 days** is selected (the default). |
+| 6 | Choose **All**. | Date inputs hidden; all 5 rows; URL `/receipts/?date_range=any`. Choose **Last 30 days** again: the URL goes back to `/receipts/` and the undated fake.pdf is listed again. Open `/receipts/` fresh: **Last 30 days** is selected (the default). |
 
 ### RCPT-27 Sorting by receipt date and by added
 
