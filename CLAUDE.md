@@ -1730,6 +1730,14 @@ image labels), `limits.py` (the length guard), and the public `render.py`, `plai
   tokens; `xcode` needs none). `apps/core/tests/test_highlight_css.py` fails while the committed file
   differs (re-run the command after a Pygments upgrade too) and asserts every emitted colour is >= 4.5:1.
   `pygments` is a runtime dependency.
+- **Checklist look is shared** (issue #368). The checklist markup is the same for every app, so its CSS is too:
+  `core/css/markdown.css` (loaded by `core/base.html`) styles `li.task-list-item` / `input.task-list-item-checkbox`
+  (no bullet, the box pulled over the list indent, a gap, accent colour, dark `color-scheme`). **No app stylesheet or
+  template repeats those rules** (a test fails on `task-list-item` in any other `.css`); Notes' `.note-body`, file
+  transfer's `.ft-message` / `.ft-markdown`, and To-do's `.todo-description` / `.todo-markdown` carry only their own
+  typography. **A line that is only `[ ] text` / `[x] text` (no `- `) is a checklist item too**
+  (`tasklist.bare_checkboxes_to_items`, a core rule before `normalize` that inserts `- ` into the source: lines stay
+  lines, so `toggle_checklist_item` still edits the very line; fenced blocks, indented and quoted lines are left alone).
 - **Supported syntax, exactly:** paragraphs, `*italic*`/`_italic_`, `**bold**`/`__bold__`,
   `` `code` ``, fenced and indented code blocks, headings `#` to `######` (no `id`, no anchors),
   ordered and unordered (nested) lists, checklists, block quotes, horizontal rules, links, bare

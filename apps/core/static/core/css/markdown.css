@@ -1,0 +1,16 @@
+/* Rendered Markdown, the rules every app shares (issue #368). `apps.core.markdown` produces the same
+   checklist markup everywhere (`li.task-list-item` holding `input.task-list-item-checkbox`), so how
+   it looks is decided once, here, and not in each app's own stylesheet (Notes' `.note-body`, file
+   transfer's `.ft-message`, To-do's descriptions and comments). Colours come from the scheme
+   variables, never a hex. */
+
+/* The list marker goes away and the box takes its place: the item is pulled back over the list's
+   own indent so the box lines up with where a bullet would be. */
+li.task-list-item { list-style: none; margin-left: -1.5rem; }
+input.task-list-item-checkbox {
+    margin-right: 0.5rem;
+    vertical-align: -0.1em;
+    accent-color: rgb(var(--c-brand-600));
+}
+/* The native box stayed white on the dark card without this. */
+.dark input.task-list-item-checkbox { color-scheme: dark; accent-color: rgb(var(--c-brand-300)); }

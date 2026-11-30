@@ -350,9 +350,12 @@ class TestSmallerFixes:
         assert '[data-scroll-hint][data-more-right="true"]' in page
 
     def test_checklist_boxes_get_the_dark_native_look(self, web):
-        assert '.dark input.task-list-item-checkbox { color-scheme: dark; }' in text(
-            web.get(reverse('todo:today'))
-        )
+        # Issue #368: the rule moved to core's shared markdown.css, which every page loads.
+        assert 'core/css/markdown.css' in text(web.get(reverse('todo:today')))
+        from django.contrib.staticfiles import finders
+
+        css = open(finders.find('core/css/markdown.css')).read()
+        assert '.dark input.task-list-item-checkbox { color-scheme: dark;' in css
 
 
 class TestAdminCopy:

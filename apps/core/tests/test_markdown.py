@@ -641,6 +641,39 @@ def test_checkbox_text_is_kept():
     assert '> buy <strong>milk</strong></li>' in html
 
 
+def test_every_page_loads_the_shared_markdown_stylesheet():
+    """Issue #368: the checklist look lives in core/css/markdown.css, not in each app's CSS."""
+    from django.contrib.staticfiles import finders
+
+    css = open(finders.find('core/css/markdown.css')).read()
+    assert 'li.task-list-item' in css and 'input.task-list-item-checkbox' in css
+    base = open(finders.find('core/css/site.css')).read()  # located next to it
+    assert base
+    template = Template("{% extends 'core/base.html' %}").render(Context({}))
+    assert 'core/css/markdown.css' in template
+    from pathlib import Path
+
+    for path in Path(__file__).resolve().parents[2].glob('*/static/**/*.css'):
+        if path.name != 'markdown.css':
+            assert 'task-list-item' not in path.read_text(), path
+
+
+def test_bare_checkbox_lines_are_checklist_items():
+    """Issue #368: `[x] Power` without a `- ` renders as a box, like `- [x] Power`."""
+    doc = 'Check:\n\n[x] Power\n[ ] Car'
+    html = render(doc)
+    assert re.findall(r'data-index="(\d+)"', html) == ['0', '1']
+    assert html.count('<li class="task-list-item">') == 2
+    assert count_checklist_items(doc) == 2
+    assert toggle_checklist_item(doc, 1, True).split('\n')[3] == '[x] Car'
+    assert to_plain_text(doc).count('[') == 0
+
+
+def test_bare_checkbox_lines_in_code_or_without_text_stay_text():
+    html = render('```\n[ ] code\n```\n\n    [ ] indented code\n\n[ ]\n\n[x]: https://example.com')
+    assert '<input' not in html
+
+
 # --- Sanitising ---------------------------------------------------------------------------------
 
 

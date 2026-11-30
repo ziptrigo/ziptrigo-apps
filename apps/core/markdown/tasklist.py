@@ -7,6 +7,7 @@ box, `toggle_checklist_item`, `count_checklist_items`) goes through `checklist_i
 count the same items in the same order.
 """
 
+import re
 from collections.abc import Sequence
 
 from markdown_it import MarkdownIt
@@ -51,3 +52,39 @@ def number_checkboxes(state: StateCore) -> None:
 
 def install_checkbox_numbering(md: MarkdownIt) -> None:
     md.core.ruler.after(_PLUGIN_RULE, 'task_checkbox_index', number_checkboxes)
+
+
+#: A line that is only a checkbox and its text, with no list marker (`[x] Power`).
+_BARE_ITEM = re.compile(r'^( {0,3})(\[[ xX]\][ \t]+\S)')
+_FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
+
+
+def bare_checkboxes_to_items(state: StateCore) -> None:
+    """Core rule (before `normalize`): `[ ] text` on a line of its own is a checklist item.
+
+    People type `[x] Power` and `[ ] Car` without the `- ` CommonMark needs, so they got the raw
+    brackets. The source is rewritten to `- [x] Power`: only a `- ` is inserted, lines stay lines
+    (so token maps and `toggle_checklist_item`, which finds the first `[ ]` on a source line, keep
+    working). Lines inside a fenced block are left alone, as are indented (code) and quoted lines.
+    """
+    src = state.src
+    if '[' not in src:
+        return
+    out: list[str] = []
+    fence: str | None = None
+    for line in src.splitlines(keepends=True):
+        m = _FENCE.match(line)
+        if m:
+            marker = m.group(1)
+            if fence is None:
+                fence = marker[0]
+            elif marker[0] == fence:
+                fence = None
+        elif fence is None:
+            line = _BARE_ITEM.sub(r'\1- \2', line, count=1)
+        out.append(line)
+    state.src = ''.join(out)
+
+
+def install_bare_checkboxes(md: MarkdownIt) -> None:
+    md.core.ruler.before('normalize', 'bare_checkboxes', bare_checkboxes_to_items)
