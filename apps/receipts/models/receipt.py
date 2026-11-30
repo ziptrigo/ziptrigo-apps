@@ -11,10 +11,10 @@ from django.db import models
 from django.db.models import Q
 
 from apps.accounts.models import User
+from apps.vendors.models import Vendor
 
 from .category import ReceiptCategory
 from .inbound import InboundEmail
-from .vendor import Vendor
 
 if TYPE_CHECKING:
     from django.db.models import Manager

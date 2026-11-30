@@ -14,6 +14,7 @@ class ReceiptsConfig(AppConfig):
         from . import checks  # noqa: F401
         from .services.account_actions import account_actions
         from .services.costs import cost_section
+        from .services.vendors import VENDOR_USE
 
         register(
             ProductApp(
@@ -26,6 +27,11 @@ class ReceiptsConfig(AppConfig):
                 actions=account_actions,
             )
         )
+
+        # The apps that use vendors tell `apps.vendors` how (it can't import a product).
+        from apps.vendors import registry as vendor_registry
+
+        vendor_registry.register(VENDOR_USE)
 
         self._register_jobs()
         self._connect_signals()

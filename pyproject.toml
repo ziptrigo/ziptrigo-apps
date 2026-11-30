@@ -203,7 +203,7 @@ name = 'Products -> billing | feedback -> accounts -> core'
 type = 'layers'
 layers = [
     'apps.qr_code | apps.file_transfer | apps.receipts | apps.short_url | apps.todo | apps.notes | apps.world_time',
-    'apps.billing | apps.feedback',
+    'apps.billing | apps.feedback | apps.vendors',
     'apps.accounts',
     'apps.core',
 ]

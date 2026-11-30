@@ -189,7 +189,7 @@ class TestVendors:
     def test_the_list_shows_vetted_state_and_receipt_counts(self, client, admin_user, vendors):
         client.force_login(admin_user)
 
-        response = client.get(url('receipts_vendor_changelist'))
+        response = client.get(url('vendors_vendor_changelist'))
 
         content = response.content.decode()
         assert response.status_code == 200
@@ -198,8 +198,8 @@ class TestVendors:
     def test_it_filters_by_vetted_and_searches_alias_names(self, client, admin_user, vendors):
         client.force_login(admin_user)
 
-        unvetted = client.get(url('receipts_vendor_changelist'), {'vetted_at__isempty': '1'})
-        by_alias = client.get(url('receipts_vendor_changelist'), {'q': 'Industries, LLC'})
+        unvetted = client.get(url('vendors_vendor_changelist'), {'vetted_at__isempty': '1'})
+        by_alias = client.get(url('vendors_vendor_changelist'), {'q': 'Industries, LLC'})
 
         assert (
             b'Blue Bottle' in unvetted.content
@@ -213,7 +213,7 @@ class TestVendors:
     def test_the_page_lists_the_aliases_and_is_read_only(self, client, admin_user, vendors):
         client.force_login(admin_user)
 
-        response = client.get(url('receipts_vendor_change', vendors.pk))
+        response = client.get(url('vendors_vendor_change', vendors.pk))
 
         content = response.content.decode()
         assert response.status_code == 200
@@ -223,12 +223,12 @@ class TestVendors:
     def test_it_cannot_be_added_changed_or_deleted(self, client, admin_user, vendors):
         client.force_login(admin_user)
 
-        assert client.get(url('receipts_vendor_add')).status_code == 403
+        assert client.get(url('vendors_vendor_add')).status_code == 403
         assert (
-            client.post(url('receipts_vendor_change', vendors.pk), {'name': 'x'}).status_code == 403
+            client.post(url('vendors_vendor_change', vendors.pk), {'name': 'x'}).status_code == 403
         )
         assert (
-            client.post(url('receipts_vendor_delete', vendors.pk), {'post': 'yes'}).status_code
+            client.post(url('vendors_vendor_delete', vendors.pk), {'post': 'yes'}).status_code
             == 403
         )
 

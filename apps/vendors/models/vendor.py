@@ -16,12 +16,13 @@ MAX_VENDOR_NAME_LENGTH = 255
 
 
 class Vendor(models.Model):
-    """One of a user's vendors. Its `name` is what every receipt linked to it shows (the text is
-    kept in `Receipt.vendor`, which a rename or a merge rewrites in one `UPDATE`).
+    """One of a user's vendors. Its `name` is what every row of an app that uses vendors shows (for
+    Receipts, the text kept in `Receipt.vendor`, which a rename or a merge rewrites in one
+    `UPDATE`: see `apps.vendors.registry`).
 
     A vendor the pipeline creates starts unvetted (`vetted_at` is null). It becomes vetted when
     the user confirms it: renames it, types or picks it on a receipt, merges others into it, or
-    marks it vetted. Matching (`services.vendors.match_vendor`) prefers a vetted vendor over an
+    marks it vetted. Matching (`apps.vendors.services.match_vendor`) prefers a vetted vendor over an
     unvetted one. Vendors are per user, like categories; nothing is shared.
     """
 
@@ -52,6 +53,10 @@ class Vendor(models.Model):
     updated_at = cast(datetime, models.DateTimeField(auto_now=True))
 
     class Meta:
+        # The tables (and constraint names) keep the `receipts_` prefix they had when Receipts owned
+        # these models: they moved with `SeparateDatabaseAndState`, so no SQL ran (see
+        # `vendors.0001_initial`). Renaming them is a later cleanup.
+        db_table = 'receipts_vendor'
         ordering = ['name']
         constraints = [
             models.UniqueConstraint(Lower('name'), 'user', name='receipts_vendor_user_name_ci'),
@@ -73,7 +78,7 @@ class VendorAliasSource(models.TextChoices):
 
 
 class VendorAlias(models.Model):
-    """A name `vendor` is known by, under its normalized `key` (`services.vendors.normalize_key`).
+    """A name `vendor` is known by, under its normalized `key` (`apps.vendors.services.normalize_key`).
     A key belongs to at most one vendor per user, which is what makes matching deterministic.
 
     `user` repeats `vendor.user` only so that rule can be a database constraint."""
@@ -102,6 +107,7 @@ class VendorAlias(models.Model):
     created_at = cast(datetime, models.DateTimeField(auto_now_add=True))
 
     class Meta:
+        db_table = 'receipts_vendoralias'
         verbose_name_plural = 'vendor aliases'
         constraints = [
             models.UniqueConstraint(fields=['user', 'key'], name='receipts_vendor_alias_user_key'),

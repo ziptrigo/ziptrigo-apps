@@ -30,8 +30,20 @@ def make(funded_user, fake_storage):
     return _make
 
 
+class _AppsAtMigration:
+    """The app registry as migration 0004 saw it: `Vendor` and `VendorAlias` were Receipts' models
+    then; they live in `apps.vendors` now (same tables), so the lookup is redirected."""
+
+    MOVED = {'vendor', 'vendoralias'}
+
+    def get_model(self, app_label: str, model_name: str):
+        if app_label == 'receipts' and model_name.lower() in self.MOVED:
+            app_label = 'vendors'
+        return apps.get_model(app_label, model_name)
+
+
 def backfill() -> None:
-    migration.backfill_vendors(apps, None)
+    migration.backfill_vendors(_AppsAtMigration(), None)
 
 
 def vendor_of(receipt) -> Vendor:
@@ -231,7 +243,7 @@ def test_reversing_clears_the_links_and_the_vendors(make):
     backfill()
     assert vendor_of(receipt) is not None
 
-    migration.clear_vendors(apps, None)
+    migration.clear_vendors(_AppsAtMigration(), None)
 
     receipt.refresh_from_db()
     assert receipt.vendor_ref is None and receipt.vendor_extracted == ''
