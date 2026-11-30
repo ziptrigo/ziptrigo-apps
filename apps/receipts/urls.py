@@ -31,14 +31,6 @@ urlpatterns = [
     path('upload/start/', views.upload_start, name='upload-start'),
     path('upload/<uuid:receipt_id>/complete/', views.upload_complete, name='upload-complete'),
     path('trash/', views.trash_page, name='trash'),
-    # Vendors: the page and its list, the vendor field's suggestions, and the actions on vendors.
-    path('vendors/', views.vendors_page, name='vendors'),
-    path('vendors/list/', views.vendor_list, name='vendor-list'),
-    path('vendors/suggest/', views.vendor_suggest, name='vendor-suggest'),
-    path('vendors/vet/', views.vendor_vet, name='vendor-vet'),
-    path('vendors/merge/', views.vendor_merge, name='vendor-merge'),
-    path('vendors/<int:vendor_id>/rename/', views.vendor_rename, name='vendor-rename'),
-    path('vendors/<int:vendor_id>/delete/', views.vendor_delete, name='vendor-delete'),
     # Settings: the address, accepted senders and currency, and the category editor.
     path('settings/', views.settings_page, name='settings'),
     path('settings/regenerate/', views.regenerate_address, name='regenerate'),
@@ -61,6 +53,8 @@ urlpatterns = [
     path('<uuid:receipt_id>/download/', views.download, name='download'),
     path('<uuid:receipt_id>/reprocess/', views.reprocess_receipt, name='reprocess'),
     path('<uuid:receipt_id>/rename/', views.rename_receipt_file, name='rename-file'),
+    # The receipt page's vendor field (the Vendors pages are `apps.vendors`').
+    path('<uuid:receipt_id>/vendor/vet/', views.vet_vendor, name='vet-vendor'),
     path('<uuid:receipt_id>/trash/', views.trash_receipt, name='trash-receipt'),
     path('<uuid:receipt_id>/restore/', views.restore_receipt, name='restore'),
     path('<uuid:receipt_id>/delete/', views.delete_receipt_forever, name='delete'),

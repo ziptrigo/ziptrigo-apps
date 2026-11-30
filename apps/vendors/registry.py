@@ -34,21 +34,51 @@ The hooks:
     returned (Receipts re-checks those receipts for duplicates).
 
 Rename, merge and delete hooks are **not** caught: an exception rolls the whole change back, so the
-vendor list and the app's rows can't disagree. Later hooks (activity, a column and a section on the
-vendor pages) are added to this dataclass with defaults, so apps registered before them keep working.
+vendor list and the app's rows can't disagree.
+
+What an app shows on the vendor pages (`/vendors/` and `/vendors/<id>/`) is its own, through three
+optional hooks that are **read-only and caught**: a provider that raises is logged
+(`logger.exception`) and its column or section says "Not available right now", its tabs are left
+out, and the page stays up (like the account page's App actions). The apps are shown in the user's
+app order (`apps.core.products.products_for`), a switched-off app included: its data is still there.
+
+``column(user, vendors) -> VendorColumn | None``
+    One column on the list, for the page's `vendors` (at most 50) in **one or two queries in all**,
+    never one per row. `VendorColumn` is a heading, an icon, a template rendered once per vendor
+    with `cell` (that vendor's entry of `cells`, `{}` when it has none) and `vendor` in its context,
+    and whether the column is right-aligned (`numeric`) and how wide it is.
+``section(user, vendor) -> VendorSection | None``
+    One section on the vendor's page: a template and its context (the shape of
+    `apps.core.app_actions.AppActions`), laid out in a card headed with the app's icon and name.
+``tabs(user) -> [VendorTab]``
+    Extra tabs on the list after All / To vet / Vetted (W-9 Tracker's "No W-9"). A `VendorTab` is a
+    `key` (what `?status=` carries), a label and `narrow`, a function from the user's vendors
+    queryset to the ones the tab lists; its count is that queryset's length.
+
+The vendor field's suggestions are ordered vetted first, then by how many rows the apps have under
+each vendor (the sum of every app's `annotate` count), then by name: an app gets its vendors
+suggested first by providing `annotate`.
 
 Lock order, which every hook must respect: vendor rows first, then the app's own rows.
 """
 
-from collections.abc import Callable, Generator, Sequence
+import logging
+import operator
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import reduce
 from typing import Any
 from uuid import UUID
 
-from django.db.models import QuerySet
+from django.db.models import F, QuerySet
+
+from apps.accounts.models import User
+from apps.core.products import products_for
 
 from .models import Vendor
+
+logger = logging.getLogger(__name__)
 
 
 def _no_rows(user_id: UUID, vendor_ids: Sequence[int]) -> dict[int, int]:
@@ -67,6 +97,44 @@ def _ignore_merge(keep: Vendor, moved: list[Any]) -> None:
     return None
 
 
+@dataclass(frozen=True, slots=True)
+class VendorColumn:
+    """An app's column on the vendors list (see `VendorUse.column`)."""
+
+    heading: str
+    template: str
+    """Rendered once per vendor, with `cell` and `vendor` (and the page's context) available."""
+    cells: Mapping[int, Mapping[str, Any]] = field(default_factory=dict)
+    """`{vendor id: what its cell shows}`; a vendor without an entry gets an empty `cell`."""
+    icon: str = ''
+    """Font Awesome classes shown before the heading."""
+    numeric: bool = False
+    """Right-aligned, for numbers."""
+    width: str = '9rem'
+    """The column's width on a wide screen (a CSS length)."""
+
+
+@dataclass(frozen=True, slots=True)
+class VendorSection:
+    """An app's section on a vendor's page (see `VendorUse.section`)."""
+
+    template: str
+    context: dict[str, Any] = field(default_factory=dict)
+    scripts: tuple[str, ...] = ()
+    """Static paths of scripts the section needs, written once each as classic scripts."""
+
+
+@dataclass(frozen=True, slots=True)
+class VendorTab:
+    """An app's extra tab on the vendors list (see `VendorUse.tabs`)."""
+
+    key: str
+    """What `?status=` carries; not one of `all`, `to_vet` or `vetted`."""
+    label: str
+    narrow: Callable[[QuerySet], QuerySet]
+    """Takes the user's vendors, returns the ones the tab lists."""
+
+
 @dataclass(frozen=True)
 class VendorUse:
     """One app's use of vendors (see the module docstring for the hooks)."""
@@ -83,6 +151,9 @@ class VendorUse:
     reassign: Callable[[Vendor, Sequence[Vendor]], list[Any]] = _nothing_to_move
     renamed: Callable[[Vendor, str], None] = _ignore_rename
     merged: Callable[[Vendor, list[Any]], None] = _ignore_merge
+    column: Callable[[User, Sequence[Vendor]], VendorColumn | None] | None = None
+    section: Callable[[User, Vendor], VendorSection | None] | None = None
+    tabs: Callable[[User], Sequence[VendorTab]] | None = None
 
     @property
     def count_field(self) -> str:
@@ -139,3 +210,84 @@ def in_use(user_id: UUID, vendor_ids: Sequence[int]) -> dict[int, list[VendorUse
 def is_in_use(user_id: UUID, vendor_id: int) -> bool:
     """Whether any app uses the vendor; stops at the first that does."""
     return any(use.has_rows(user_id, vendor_id) for use in uses())
+
+
+# -- What the vendor pages ask of the apps ---------------------------------------------------------
+
+
+def annotate_usage(queryset: QuerySet) -> QuerySet:
+    """Annotate vendors with every app's count (`annotate`) and `usage_total`, their sum: what the
+    vendor field's suggestions are ordered by after "vetted first". Without any app's `annotate`
+    the queryset is returned as it is (and has no `usage_total`)."""
+    fields = []
+    for use in uses():
+        if use.annotate is not None:
+            queryset = use.annotate(queryset)
+            fields.append(F(use.count_field))
+    if fields:
+        queryset = queryset.annotate(usage_total=reduce(operator.add, fields))
+    return queryset
+
+
+def usage_by_vendor(
+    user_id: UUID, vendor_ids: Sequence[int]
+) -> dict[int, list[tuple[VendorUse, int]]]:
+    """For each of `vendor_ids` that some app uses, `(app, rows)` for each app that does (one
+    `count` call per app); the rows are whatever state they are in, trashed ones included."""
+    found: dict[int, list[tuple[VendorUse, int]]] = {}
+    for use in uses():
+        for vendor_id, rows in use.count(user_id, vendor_ids).items():
+            if rows:
+                found.setdefault(vendor_id, []).append((use, rows))
+    return found
+
+
+def usage_text(pairs: Sequence[tuple[VendorUse, int]]) -> str:
+    """`[(receipts, 3)]` as "3 receipts", `[(receipts, 3), (forms, 1)]` as "3 receipts and 1
+    form"; empty when nothing uses the vendor."""
+    parts = [f'{rows} {use.singular if rows == 1 else use.noun}' for use, rows in pairs]
+    if len(parts) > 1:
+        return f'{", ".join(parts[:-1])} and {parts[-1]}'
+    return parts[0] if parts else ''
+
+
+def merge_usage(
+    per_vendor: Sequence[Sequence[tuple[VendorUse, int]]],
+) -> list[tuple[VendorUse, int]]:
+    """The `usage_by_vendor` entries of several vendors added up per app (the first app first)."""
+    totals: dict[str, tuple[VendorUse, int]] = {}
+    for pairs in per_vendor:
+        for use, rows in pairs:
+            previous = totals.get(use.label, (use, 0))[1]
+            totals[use.label] = (use, previous + rows)
+    return list(totals.values())
+
+
+def extra_tabs(user: User) -> list[tuple[VendorUse, VendorTab]]:
+    """The apps' extra tabs, in the order the apps are shown. A provider that raises is logged and
+    contributes none."""
+    found: list[tuple[VendorUse, VendorTab]] = []
+    for use in ordered_uses(user):
+        if use.tabs is None:
+            continue
+        try:
+            found.extend((use, tab) for tab in use.tabs(user))
+        except Exception:
+            logger.exception('Vendor tabs of %s failed', use.label)
+    return found
+
+
+def ordered_uses(user: User) -> list[VendorUse]:
+    """The registered apps in the user's app order (`products_for`: a switched-off app included),
+    then any app that isn't a product."""
+    by_label = {use.label: use for use in uses()}
+    ordered = [by_label.pop(p.label) for p, _visible in products_for(user) if p.label in by_label]
+    return [*ordered, *by_label.values()]
+
+
+def visible_uses(user: User) -> list[VendorUse]:
+    """The registered apps whose product is shown to the user (not switched off)."""
+    by_label = {use.label: use for use in uses()}
+    return [
+        by_label[p.label] for p, visible in products_for(user) if visible and p.label in by_label
+    ]

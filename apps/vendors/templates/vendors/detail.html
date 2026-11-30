@@ -1,0 +1,85 @@
+{% extends 'core/base.html' %}
+{% load static %}
+{% load vendors_ui %}
+
+{% comment %} One vendor: the actions on it, the names it is known by, and a card from each app that uses vendors
+   (`sections`: what each app's `section` hook gave). {% endcomment %}
+{% block title %}{{ vendor.name }} - Vendors - ZipTrigo{% endblock %}
+
+{% block content %}
+<div class="container mx-auto px-4 py-8 max-w-5xl">
+<div x-data="confirmModal">
+    <a href="{{ list_url }}" class="text-sm text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-arrow-left mr-1" aria-hidden="true"></i>Vendors</a>
+
+    <div class="mt-2 mb-1 flex flex-wrap items-center gap-3">
+        <h1 class="min-w-0 break-words text-3xl font-semibold tracking-tight text-gray-900 dark:text-gray-100">{{ vendor.name }}</h1>
+        {% vendor_chip vendor.vetted %}
+        <div class="ml-auto flex flex-wrap gap-2">
+            <button type="button" hx-get="{% url 'vendors:rename' vendor.pk %}?next={{ self_url|urlencode:'' }}&amp;then=detail"
+                    hx-target="#vendor-modal" hx-swap="innerHTML" hx-disabled-elt="this"
+                    class="btn inline-flex items-center rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-sm hover:bg-gray-50 dark:hover:bg-gray-700">
+                <i class="fas fa-pen mr-1.5" aria-hidden="true"></i>Rename&hellip;
+            </button>
+            <button type="button" hx-get="{% url 'vendors:merge' %}?from={{ vendor.pk }}&amp;next={{ self_url|urlencode:'' }}&amp;then=detail"
+                    hx-target="#vendor-modal" hx-swap="innerHTML" hx-disabled-elt="this"
+                    class="btn inline-flex items-center rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-sm hover:bg-gray-50 dark:hover:bg-gray-700">
+                <i class="fas fa-code-merge mr-1.5" aria-hidden="true"></i>Merge into&hellip;
+            </button>
+            <form method="post" action="{% url 'vendors:vet' %}">
+                {% csrf_token %}
+                <input type="hidden" name="ids" value="{{ vendor.pk }}">
+                <input type="hidden" name="vetted" value="{% if vendor.vetted %}0{% else %}1{% endif %}">
+                <input type="hidden" name="next" value="{{ self_url }}">
+                <button type="submit"
+                        class="btn inline-flex items-center rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-sm hover:bg-gray-50 dark:hover:bg-gray-700">
+                    {% if vendor.vetted %}<i class="fas fa-circle-xmark mr-1.5" aria-hidden="true"></i>Mark as not vetted{% else %}<i class="fas fa-circle-check mr-1.5" aria-hidden="true"></i>Mark as vetted{% endif %}
+                </button>
+            </form>
+            {% if in_use %}
+            <span aria-disabled="true" title="Only a vendor with no {{ in_use_nouns }} can be deleted. Merge it into another vendor instead."
+                  class="inline-flex cursor-not-allowed items-center rounded-lg border border-gray-200 dark:border-gray-700 px-3 py-1.5 text-sm text-gray-400 dark:text-gray-500"><i class="fas fa-trash mr-1.5" aria-hidden="true"></i>Delete</span>
+            {% else %}
+            <button type="button" @click="show($el)"
+                    data-url="{% url 'vendors:delete' vendor.pk %}?next={{ list_url|urlencode:'' }}"
+                    data-title="Delete vendor"
+                    data-body="Are you sure you want to delete {{ vendor.name }}? No {{ in_use_nouns }} are filed under it."
+                    data-label="Delete"
+                    class="btn inline-flex items-center rounded-lg border border-red-600/40 dark:border-red-400/40 px-3 py-1.5 text-sm text-red-600 dark:text-red-400 hover:bg-gray-50 dark:hover:bg-gray-700">
+                <i class="fas fa-trash mr-1.5" aria-hidden="true"></i>Delete
+            </button>
+            {% endif %}
+        </div>
+    </div>
+
+    <p class="mb-6 text-sm text-gray-600 dark:text-gray-400" id="vendor-aliases">
+        {% if aliases %}Also known as {% for alias in aliases %}&ldquo;{{ alias.name }}&rdquo; ({{ alias.source }}){% if not forloop.last %}, {% endif %}{% endfor %}.{% else %}No other names yet. A name this vendor is read as, merged in or renamed from is listed here.{% endif %}
+    </p>
+
+    {% if sections %}
+    <div class="grid gap-4 md:grid-cols-2">
+        {% for section in sections %}
+        <section data-vendor-section="{{ section.label }}" aria-labelledby="vendor-section-{{ section.label }}"
+                 class="rounded-xl border border-gray-200 dark:border-gray-700 p-5">
+            <h2 id="vendor-section-{{ section.label }}" class="mb-3 font-semibold text-gray-900 dark:text-gray-100"><i class="{{ section.icon }} mr-1.5 text-gray-500 dark:text-gray-400" aria-hidden="true"></i>{{ section.name }}</h2>
+            {% if section.html %}{{ section.html }}{% else %}<p class="text-sm text-gray-500 dark:text-gray-400">Not available right now.</p>{% endif %}
+        </section>
+        {% endfor %}
+    </div>
+    {% else %}
+    <p class="text-sm text-gray-500 dark:text-gray-400">None of your apps has anything to show about this vendor.</p>
+    {% endif %}
+
+    {# Where the rename and merge dialogs are loaded. #}
+    <div id="vendor-modal"></div>
+
+    {% include 'core/partials/confirm_modal.html' %}
+</div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+{% comment %} Classic (not deferred) scripts, so their `alpine:init` listeners exist before Alpine starts. {% endcomment %}
+<script src="{% static 'core/js/fragment_modal.js' %}"></script>
+{% for path in scripts %}<script src="{% static path %}"></script>
+{% endfor %}
+{% endblock %}

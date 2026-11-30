@@ -1,0 +1,5 @@
+{% comment %} The account menu's Vendors item (`{% vendors_menu_item %}`, shown in core/base.html after Settings). {% endcomment %}
+<a href="{% url 'vendors:list' %}" {% if current %}aria-current="page"{% endif %}
+   class="block rounded-lg px-3 py-2 text-sm hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors {% if current %}bg-sage-50 dark:bg-gray-700{% endif %}">
+    <i class="fas fa-store mr-2 w-4 text-center" aria-hidden="true"></i>Vendors
+</a>

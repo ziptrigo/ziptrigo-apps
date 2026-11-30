@@ -175,7 +175,7 @@ def test_underline_tabs_do_not_press_like_buttons():
     root = Path(__file__).resolve().parents[2]
     for name in (
         'receipts/templates/receipts/partials/tabs.html',
-        'receipts/templates/receipts/partials/vendor_tabs.html',
+        'vendors/templates/vendors/partials/tabs.html',
         'short_url/templates/short_url/partials/tabs.html',
     ):
         assert 'btn inline-flex items-center border-b-2' not in (root / name).read_text(), name
@@ -193,7 +193,7 @@ def test_every_underline_tab_bar_is_marked_for_the_sliding_indicator():
     root = Path(__file__).resolve().parents[2]
     for name in (
         'receipts/templates/receipts/partials/tabs.html',
-        'receipts/templates/receipts/partials/vendor_tabs.html',
+        'vendors/templates/vendors/partials/tabs.html',
         'short_url/templates/short_url/partials/tabs.html',
     ):
         assert '<nav data-tabs ' in (root / name).read_text(), name

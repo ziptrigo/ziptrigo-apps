@@ -6,8 +6,7 @@ The Receipts web UI under `/receipts/`: first visit, the upload page (direct-to-
 and server refusals, credit charge per file), the dashboard (tabs, search, category and date
 filters, sorting, pagination, URL state, CSV export), a receipt's page (preview, editing,
 validation, status changes, the vendor combobox, vetting, renaming, re-running, download, trash),
-the Trash, the Vendors page (tabs, search, bulk vetting, merging, deleting, the dashboard's vendor
-filter), the settings page (address, accepted senders, default currency, categories), waiting for
+the Trash, the dashboard's vendor filter (the Vendors page itself is the shared `/vendors/`, in [`vendors.md`](vendors.md); RCPT-30 to RCPT-35 and RCPT-37 moved there as VEND-01 to VEND-07), the settings page (address, accepted senders, default currency, categories), waiting for
 credits and a paused (frozen) account, and access control. From RCPT-46 on, with a fresh account:
 JPEG, WebP and HEIC previews, the **Take photo** input, folders dropped on the zone, cancelling
 uploads, the server's own refusals (including S3 refusing a PUT whose bytes don't match the signed
@@ -165,7 +164,7 @@ Example: `rcptPick([{ name: 'staples-1.png', type: 'image/png', base64: PNG_A }]
 | # | Action | Expected result |
 |---|---|---|
 | 1 | Go to `/receipts/`. | Redirected to `/account/login/?next=/receipts/`. The login form shows **Email**, **Password** and **Sign in**. |
-| 2 | Go to `/receipts/upload/`, then `/receipts/settings/`, then `/receipts/vendors/`. | Each redirects to `/account/login/?next=<that path>`. No Receipts content is shown. |
+| 2 | Go to `/receipts/upload/`, then `/receipts/settings/`, then `/vendors/` (the shared Vendors page, VEND-12). | Each redirects to `/account/login/?next=<that path>`. No Receipts content is shown. |
 | 3 | Go to `/receipts/upload/` again; sign in as `qa.user@example.com`. | After sign-in you land on `/receipts/upload/` (the `next` is honoured). |
 
 ### RCPT-02 First visit creates the Receipts account (dashboard empty state)
@@ -528,79 +527,29 @@ the receipts in the chosen receipt-date range with the documented columns.
 | 4 | Click **Next**. | 2 rows; "Page 2 of 2"; **< Previous** link; URL `?page=2`. Reload: still page 2. |
 | 5 | On page 2, search `client`. | Only R1, no pager, URL without `page`. |
 
-### RCPT-30 Vendors page overview
+### RCPT-30 (moved to VEND-01)
 
-**Purpose:** the Vendors page lists vendors with counts, chips, the names they were read as.
-**Preconditions:** RCPT-29. Vendors now: Staples (vetted), ODP (vetted).
+This case moved to [`vendors.md`](vendors.md), where the Vendors page lives now (issue #360). **Run VEND-01 here**, at this point of the chain: the cases after it build on the data it leaves. The ID is not reused.
 
-| # | Action | Expected result |
-|---|---|---|
-| 1 | From `/receipts/` click **Vendors**. | `/receipts/vendors/`, heading **Vendors**, intro text beginning "Who your receipts are from." Tabs **All** (badge 2), **To vet** (no badge), **Vetted** (badge 2). Search box placeholder "Search vendors, including the names they were read as". |
-| 2 | Read the list (desktop width). | Column headers Vendor / Receipts / Last receipt. Rows sorted by name: **ODP** with a green "Vetted" chip, "Also read as “Office Depot”", receipts **1**, last receipt 10/09/2026; **Staples** with "Vetted", receipts **25**, last receipt 10/09/2026. |
-| 3 | Inspect ODP's receipt-count link. | aria-label "1 receipt from ODP", `href` `/receipts/?vendor=<id>`. **Record** ODP's id as `ODP_ID` and Staples' as `STAPLES_ID`. |
-| 4 | Open ODP's row menu (aria-label "Actions for ODP"). | Items: View receipts, Rename…, Mark as not vetted, Merge into…, and a grayed **Delete** that cannot be clicked, with tooltip "Only a vendor with no receipts can be deleted. Merge it into another vendor instead." Escape closes the menu. |
+### RCPT-31 (moved to VEND-02)
 
-### RCPT-31 Mark a vendor as not vetted (row menu) and the To vet tab
+This case moved to [`vendors.md`](vendors.md), where the Vendors page lives now (issue #360). **Run VEND-02 here**, at this point of the chain: the cases after it build on the data it leaves. The ID is not reused.
 
-**Purpose:** un-vetting from the menu refreshes the list and the counts.
-**Preconditions:** RCPT-30.
+### RCPT-32 (moved to VEND-03)
 
-| # | Action | Expected result |
-|---|---|---|
-| 1 | ODP's menu > **Mark as not vetted**. | The list refreshes in place with the notice "Marked 1 vendor as not vetted."; ODP's chip is now gray "New". Tabs: All 2, **To vet 1** (amber), Vetted 1. |
-| 2 | Click **To vet**. | Only ODP. URL `?status=to_vet`. Click **Vetted**: only Staples. Click **All**. |
-| 3 | Go to `/receipts/`. | The **Vendors** link shows "1 to vet". Open R4: chip "New vendor" and the box "First receipt from this vendor. …" with **Mark as vetted**. Don't click it. |
+This case moved to [`vendors.md`](vendors.md), where the Vendors page lives now (issue #360). **Run VEND-03 here**, at this point of the chain: the cases after it build on the data it leaves. The ID is not reused.
 
-### RCPT-32 Vendor search, including names they were read as
+### RCPT-33 (moved to VEND-04)
 
-**Purpose:** search matches vendor names and alias names, and combines with the tab.
-**Preconditions:** `/receipts/vendors/`.
+This case moved to [`vendors.md`](vendors.md), where the Vendors page lives now (issue #360). **Run VEND-04 here**, at this point of the chain: the cases after it build on the data it leaves. The ID is not reused.
 
-| # | Action | Expected result |
-|---|---|---|
-| 1 | Type `office`. | Only ODP (matches its alias "Office Depot"). URL `?q=office`. |
-| 2 | Click **To vet** with the search still typed. | ODP still listed; URL has `status=to_vet` and `q=office`. |
-| 3 | Search `zzz`. | "No vendors found." |
-| 4 | Clear the search (x) and click **All**. | Both vendors; URL `/receipts/vendors/`. |
+### RCPT-34 (moved to VEND-05)
 
-### RCPT-33 Bulk "Mark as vetted"
+This case moved to [`vendors.md`](vendors.md), where the Vendors page lives now (issue #360). **Run VEND-05 here**, at this point of the chain: the cases after it build on the data it leaves. The ID is not reused.
 
-**Purpose:** the bulk bar appears with a selection and vets only those not yet vetted.
-**Preconditions:** `/receipts/vendors/`, ODP not vetted.
+### RCPT-35 (moved to VEND-06)
 
-| # | Action | Expected result |
-|---|---|---|
-| 1 | Check the bar is absent; tick "Select ODP". | A bar (region "Actions for the selected vendors") appears: "1 selected", **Mark as vetted**, **Merge…** (disabled: fewer than two), **Clear**. The ticked row is tinted. |
-| 2 | Tick "Select Staples". | "2 selected"; **Merge…** enabled. |
-| 3 | Click **Clear**. | Both unticked; the bar hides. |
-| 4 | Tick both again, click **Mark as vetted**. | The list refreshes: "Marked 1 vendor as vetted." (Staples already was); ODP chip "Vetted"; To vet tab without badge. |
-
-### RCPT-34 Merge two vendors
-
-**Purpose:** the merge dialog lets you choose the name to keep and moves the receipts.
-**Preconditions:** RCPT-33.
-
-| # | Action | Expected result |
-|---|---|---|
-| 1 | Open `/receipts/<R3_ID>/`, set **Vendor** to `Corner Cafe`, **Save**. | "Saved."; heading "Corner Cafe · 10/09/2026", chip Vetted. |
-| 2 | On `/receipts/vendors/`, tick "Select Corner Cafe" and "Select ODP", click **Merge…**. | Dialog "Merge 2 vendors", "Which name should the 2 receipts show?", two radio cards: "Corner Cafe ✓ vetted · 1 receipt" (selected by default: equal counts, alphabetical) and "ODP ✓ vetted · 1 receipt". Note "This changes the vendor shown on receipts you already have. It can't be undone…". Buttons **Cancel** and **Merge into Corner Cafe**. |
-| 3 | Select **ODP**. | The button text changes to **Merge into ODP**. |
-| 4 | Press Escape. | Dialog closes; nothing merged. |
-| 5 | Click **Merge…** again (both still ticked), choose **ODP**, click **Merge into ODP**. | Page reloads with "Merged 1 vendor into ODP. 2 receipts now show ODP." Corner Cafe is gone; ODP shows 2 receipts and "Also read as “Office Depot”, “Corner Cafe”". R3's page now shows vendor ODP. |
-
-### RCPT-35 Deleting a vendor: refused with receipts, allowed when empty
-
-**Purpose:** only a vendor without receipts can be deleted, after a confirmation.
-**Preconditions:** RCPT-34.
-
-| # | Action | Expected result |
-|---|---|---|
-| 1 | Open the menus of Staples and ODP. | **Delete** is grayed out (`aria-disabled="true"`) in both, with the "Only a vendor with no receipts…" tooltip. |
-| 2 | Open `/receipts/<R3_ID>/`, set **Vendor** `Temp Vendor`, **Save**; then set it back to `ODP` (pick it from the suggestions or type it), **Save**. | Both saves succeed; R3 ends under ODP. |
-| 3 | On `/receipts/vendors/`. | A row **Temp Vendor**, Vetted, 0 receipts, last receipt "—" (a vetted vendor is kept even when empty). |
-| 4 | Its menu > **Delete** (red). | Modal "Delete vendor": "Are you sure you want to delete Temp Vendor? No receipts are filed under it." **Cancel** / **Delete**. |
-| 5 | Click **Delete**. | "Deleted Temp Vendor."; the row is gone. |
-| 6 | (Optional, devtools) As a forged request, POST to ODP's delete URL: `fetch('/receipts/vendors/<ODP_ID>/delete/', {method: 'POST', redirect: 'manual', headers: {'X-CSRFToken': document.cookie.match(/csrftoken=([^;]+)/)[1]}}).then(r => location.reload())`. (`redirect: 'manual'` matters: without it `fetch` follows the redirect itself, and that hidden page load consumes the flash message.) | The reloaded page shows the red flash "ODP still has receipts. Merge it into another vendor instead of deleting it." and ODP is still listed. |
+This case moved to [`vendors.md`](vendors.md), where the Vendors page lives now (issue #360). **Run VEND-06 here**, at this point of the chain: the cases after it build on the data it leaves. The ID is not reused.
 
 ### RCPT-36 The dashboard's vendor filter chip
 
@@ -609,22 +558,15 @@ the receipts in the chosen receipt-date range with the documented columns.
 
 | # | Action | Expected result |
 |---|---|---|
-| 1 | On `/receipts/vendors/` click ODP's receipt count ("2 receipts from ODP"). | `/receipts/?vendor=<ODP_ID>`: a chip "Vendor: **ODP**" with an x (aria-label "Remove the vendor filter"); only R3 and R4 listed. |
+| 1 | On `/vendors/` click ODP's receipt count ("2 receipts from ODP"). | `/receipts/?vendor=<ODP_ID>`: a chip "Vendor: **ODP**" with an x (aria-label "Remove the vendor filter"); only R3 and R4 listed. |
 | 2 | Click the **Failed** tab. | "No receipts found."; the chip stays; URL has both `vendor` and `status=failed`. |
 | 3 | Click **All**, then the chip's x. | The chip disappears, all receipts are back (page 1 of 2), URL has no `vendor=`. |
 | 4 | Open `/receipts/?vendor=999999`. | No chip and the normal unfiltered list (an unknown vendor id is ignored). |
 | 5 | Open `/receipts/?vendor=<ODP_ID>&q=zzz`. | Chip shown, "No receipts found.". |
 
-### RCPT-37 A rename that clashes can be accepted as a merge
+### RCPT-37 (moved to VEND-07)
 
-**Purpose:** accepting the merge offer from the rename dialog on the Vendors page.
-**Preconditions:** RCPT-36.
-
-| # | Action | Expected result |
-|---|---|---|
-| 1 | On `/receipts/vendors/`, ODP's menu > **Rename…**, set **Name** `staples`, **Rename**. | The dialog shows "You already have a vendor called **Staples** (24 receipts)." and "Merge **ODP** into it? Its 2 receipts will show “Staples”." (Staples lost R3 in RCPT-34.) |
-| 2 | Click **Merge into Staples**. | Page reloads with "Merged 1 vendor into Staples. 26 receipts now show Staples." Only Staples remains (26 receipts); its "Also read as" lists the merged names (e.g. "Office Depot", "ODP", "Corner Cafe", possibly "and N more"). |
-| 3 | On `/receipts/`. | R3 and R4 now show "Staples". |
+This case moved to [`vendors.md`](vendors.md), where the Vendors page lives now (issue #360). **Run VEND-07 here**, at this point of the chain: the cases after it build on the data it leaves. The ID is not reused.
 
 ### RCPT-38 Settings: copy the address and regenerate it
 
@@ -727,7 +669,7 @@ It prints `frozen`. Without a shell mark the case **BLOCKED (needs-shell)**. Sta
 | # | Action | Expected result |
 |---|---|---|
 | 1 | Open `/receipts/`. | An amber banner at the top (role alert): "**Storage is paused.** Your balance couldn't cover storage. Your receipts are safe; previews, downloads and processing resume when you add credits." with a **Top up** button to `/billing/credits/`. The list still works. |
-| 2 | Open `/receipts/upload/`, `/receipts/settings/`, `/receipts/vendors/`, `/receipts/trash/`. | The same banner on each. On the upload page **Choose files** and **Take photo** are disabled, and "Uploads are paused until you add credits." is shown; the "not enough credits" notice is not. With the helper pasted, dropping a file on the zone (`rcptDrop`) adds no row. |
+| 2 | Open `/receipts/upload/`, `/receipts/settings/`, `/receipts/trash/`. | The same banner on each (the shared `/vendors/` page is not a Receipts page and has none). On the upload page **Choose files** and **Take photo** are disabled, and "Uploads are paused until you add credits." is shown; the "not enough credits" notice is not. With the helper pasted, dropping a file on the zone (`rcptDrop`) adds no row. |
 | 3 | Open `/receipts/<B1_ID>/`. | Preview: "Previews and downloads are paused until you add credits." with a **Top up** link; no **Download original** and no **Open full size**. |
 | 4 | Open `/receipts/<B1_ID>/download/` directly. | Back on the receipt page with the red flash "Your receipts are paused until you add credits." |
 | 5 | Click **Re-run extraction (1 credit)** and confirm. | Red flash "Your receipts are paused until you add credits."; balance unchanged (4). |
@@ -749,7 +691,7 @@ It prints `frozen`. Without a shell mark the case **BLOCKED (needs-shell)**. Sta
 | 2 | Open `/receipts/<R1_ID>/download/` and `/receipts/<R1_ID>/body/`. | 404 for both. |
 | 3 | Open `/receipts/00000000-0000-0000-0000-000000000000/` and `/receipts/not-a-uuid/`. | 404 for both. |
 | 4 | Open `/receipts/?vendor=<STAPLES_ID>`. | No vendor chip; only qa.broke's own receipts. |
-| 5 | In the console, `fetch('/receipts/vendors/<STAPLES_ID>/rename/', {headers: {'HX-Request': 'true'}}).then(r => r.status)`. | `404`. |
+| 5 | In the console, `fetch('/vendors/<STAPLES_ID>/rename/', {headers: {'HX-Request': 'true'}}).then(r => r.status)`, and the same for `/vendors/<STAPLES_ID>/` (open it). | `404` for both (not 403: another user's vendor). |
 | 6 | Log out (account menu > **Logout**), then open `/receipts/trash/`. | Redirected to `/account/login/?next=/receipts/trash/`. |
 | 7 | Press Back to a Receipts page and reload it. | Redirected to the login page again. |
 
@@ -855,11 +797,11 @@ Restore button on a trashed receipt's page brings it back to that page, editable
 | 1 | Open `H1`, set **Vendor** to `Heic Shop`. | No blue "On save, future receipts read as …" hint (Staples is vetted, so nothing would be taught). |
 | 2 | **Save**. | "Saved."; heading "Heic Shop · 10/09/2026", chip **Vetted**, "Read on the receipt as “Staples”. Filed under your vendor Heic Shop (1 receipt)." |
 | 3 | Click **Move to trash**. | `/receipts/` with "Moved to the trash. You can restore it from there for 30 days."; link **Trash (1)**. |
-| 4 | Open `/receipts/vendors/`. | **Heic Shop** shows receipts **0** with "+1 in Trash" under the number, last receipt "—". Its menu's **Delete** is grayed out (`aria-disabled="true"`) with the tooltip "Only a vendor with no receipts can be deleted. Merge it into another vendor instead." |
-| 5 | (Devtools) Forge the delete as in RCPT-35 step 6, with Heic Shop's id. | The reloaded page shows the red flash "Heic Shop still has receipts. Merge it into another vendor instead of deleting it." and Heic Shop is still listed. |
+| 4 | Open `/vendors/`. | **Heic Shop** shows receipts **0** with "+1 in Trash" under the number, last receipt "—". Its menu's **Delete** is grayed out (`aria-disabled="true"`) with the tooltip "Only a vendor with no receipts can be deleted. Merge it into another vendor instead." |
+| 5 | (Devtools) Forge the delete as in VEND-06 step 6, with Heic Shop's id. | The reloaded page shows the red flash "Heic Shop still has receipts. Merge it into another vendor instead of deleting it." and Heic Shop is still listed. |
 | 6 | Open `/receipts/<H1>/`. | The gray "This receipt is in the Trash. Restore it to edit it." banner with **Restore**; the form is disabled. |
 | 7 | Click **Restore**. | You stay on `H1`'s page (not the Trash), with "Restored Heic Shop."; no banner; the form is editable again with **Save**. The Trash link has no number. |
-| 8 | On `/receipts/vendors/`. | Heic Shop: receipts **1**, no "+ in Trash", last receipt 10/09/2026. |
+| 8 | On `/vendors/`. | Heic Shop: receipts **1**, no "+ in Trash", last receipt 10/09/2026. |
 
 ### RCPT-52 Receipt-date presets against today
 
@@ -1129,11 +1071,11 @@ from the keyboard.
 | 1 | Set the window to 375x812 and open `/receipts/`. | No horizontal scroll. The heading and **Upload** wrap; the address strip breaks inside the address rather than overflowing; tabs and the Vendors/Trash links wrap. The list's header shows only the **Receipt date** and **Added** sort links (no Vendor/Category/Amount/Status columns). Each row: the vendor (or file name) and the pill on the first line, then "<date or No date> · <category> · <currency amount>", then the source line. |
 | 2 | Open `J1`, then `E1`. | The preview is above the form (one column); the form's fields and buttons fit the width; the email frame fits too. |
 | 3 | Open `/receipts/upload/`, `/receipts/trash/`, `/receipts/settings/`. | Nothing overflows: the drop zone's two buttons fit (or wrap), the category editor's buttons stay on screen, the Recent emails rows stack (date, sender and subject, outcome). |
-| 4 | Open `/receipts/vendors/`. | Each row shows the name, its chip and, under it, "N receipts · last YYYY-MM-DD" (the count and date columns are hidden); a row menu opens fully on screen. Tick a vendor: the bulk bar fits. |
+| 4 | Open `/vendors/`. | Each row shows the name, its chip and, under it, the Receipts cell as "N receipts" and "last 10/09/2026" (the column headers are hidden); a row menu opens fully on screen. Tick a vendor: the bulk bar fits. |
 | 5 | Back to desktop width. On `/account/` under **Appearance** choose **Dark**; open the dashboard, a receipt, upload, Trash, Vendors (open a row menu and the rename dialog) and settings (open the Regenerate dialog, then Cancel). | Every surface has a dark twin: no white boxes except the email body frame (white on purpose: it is the sender's page), readable pills, chips, the amber duplicate banner, red errors and dialogs. |
 | 6 | Set **Appearance** back to **System**. | Light again (or the OS setting). |
 | 7 | On `/receipts/`, press Tab from the top. | The first stop is "Skip to content"; then the header, the strip's **Copy** and **Settings ->**, the tabs, **Vendors**, **Trash**, the search box, the two selects, the sort links and each row (one link per row), all with a visible focus ring. Enter on a tab switches it; Enter on a row opens the receipt. |
-| 8 | On `/receipts/vendors/`, Tab to "Actions for Staples" and press Enter. | The menu opens; Tab moves through its items; Escape closes it. |
+| 8 | On `/vendors/`, Tab to "Actions for Staples" and press Enter. | The menu opens; Tab moves through its items; Escape closes it. |
 | 9 | On `J1`, Tab to **Re-run extraction (1 credit)** and press Enter. | The modal opens with focus on **Cancel**; Escape closes it and nothing is charged. |
 
 ### RCPT-60 Picking a vendor with the keyboard, and "Merge into…" from a row
@@ -1147,7 +1089,7 @@ another from its row menu.
 | 1 | Open `A1`, select the **Vendor** text and type `heic`. | The listbox opens with a "Vetted" group holding **Heic** Shop (the typed part in bold) and its receipt count, then "Use “heic” as a new vendor". |
 | 2 | Press ArrowDown, then Enter. | The field now reads "Heic Shop", the list closes, and the form is **not** submitted (no "Saved."). |
 | 3 | Click **Save**. | "Saved."; heading "Heic Shop · <year>-01-01". |
-| 4 | On `/receipts/vendors/`, open Heic Shop's menu > **Merge into…**. | A dialog "Merge Heic Shop into another vendor": "Its 2 receipts will show the name of the vendor you choose, and its name becomes a name that vendor is also known by." A **Merge into** select (focused) with "Choose a vendor…" and "Staples (vetted) · N receipts"; the note "This changes the vendor shown on receipts you already have…"; **Cancel** and **Merge**. |
+| 4 | On `/vendors/`, open Heic Shop's menu > **Merge into…**. | A dialog "Merge Heic Shop into another vendor": "Its 2 receipts will show the name of the vendor you choose, and its name becomes a name that vendor is also known by." A **Merge into** select (focused) with "Choose a vendor…" and "Staples (vetted) · N receipts"; the note "This changes the vendor shown on receipts you already have…"; **Cancel** and **Merge**. |
 | 5 | Click **Merge** with "Choose a vendor…" still selected. | The browser's required-field check stops it; nothing is merged. |
 | 6 | Choose Staples, click **Merge**. | The page reloads with "Merged 1 vendor into Staples. <N+2> receipts now show Staples."; Heic Shop is gone and Staples' row says "Also read as “Heic Shop”". `H1` and `A1` now show Staples. |
 
@@ -1162,7 +1104,7 @@ Receipt date column and filters, the receipt page, the trash and the vendors pag
 |---|---|---|
 | 1 | Open `/receipts/`. | R1's date column reads `10/09/2026`; the second line ends "added <MM/DD>" (e.g. `added 11/05`; with the year, `11/05/2025`, when it was added in another year). |
 | 2 | Open R1. | Heading "Staples · 10/09/2026"; "Added <MM/DD/YYYY or MM/DD, h:mm AM/PM> (receipt dated 10/09)"; the **Receipt date** field is a text box with a calendar button showing `10/09/2026` (not a browser date input). Type `10/10/2026` and **Save**: the heading follows. |
-| 3 | Type `25/10/2026`... no: with `mm/dd/yyyy` type the ISO `2026-10-25` into the Receipt date box, Tab, **Save**; then on the account page choose `dd/mm/yyyy` + `24-hour` and reload R1, `/receipts/`, `/receipts/trash/` (move R1 to the Trash, look, then restore it) and `/receipts/vendors/`. | The heading, the list, the trash row and the vendor's last receipt all read `25/10/2026` (day first; 25 cannot be a month, so the order is unmistakable); "Added" times read 24-hour (`21:05`); the Receipt date box reads `25/10/2026` with the placeholder `dd/mm/yyyy`. |
+| 3 | Type `25/10/2026`... no: with `mm/dd/yyyy` type the ISO `2026-10-25` into the Receipt date box, Tab, **Save**; then on the account page choose `dd/mm/yyyy` + `24-hour` and reload R1, `/receipts/`, `/receipts/trash/` (move R1 to the Trash, look, then restore it) and `/vendors/`. | The heading, the list, the trash row and the vendor's last receipt all read `25/10/2026` (day first; 25 cannot be a month, so the order is unmistakable); "Added" times read 24-hour (`21:05`); the Receipt date box reads `25/10/2026` with the placeholder `dd/mm/yyyy`. |
 | 4 | Export CSV from `/account/` (App actions). | The `receipt_date` column is `2026-10-25` and `added` an ISO timestamp: exports do not follow the display format. |
 | 5 | Check the Receipts attention email (RCPT-55) with the account on `dd/mm/yyyy` + `24-hour`. | The email's "received ..." line is `Nov 5, 2026, 9:05 PM UTC` style (public wording and UTC). |
 | 6 | Restore `mm/dd/yyyy` + `12-hour`. | - |
@@ -1476,7 +1418,7 @@ Sold by LainesLondon. Order total: 24.00 USD, paid 2026-11-29.
 | 1 | (Shell step) `python tests_e2e/ai/manage.py receipts_ingest_eml <folder>/rcpt-etsy.eml --to <ADDR_F>`. | `: accepted, 1 receipt(s)`. |
 | 2 | Open the new receipt. | Heading "Etsy · ..."; the Vendor field reads **Etsy** (a "New vendor" chip if `F` had no Etsy vendor), and "Read on the receipt as" is not another name. The fake model read "Staples": the sender decided. |
 | 3 | (Shell step) the same with `rcpt-etsy-fwd.eml`. | `: accepted, 1 receipt(s)`; the receipt's vendor is **Etsy** too, though the email came from frank@example.com. |
-| 4 | `/receipts/vendors/`. | One **Etsy** vendor with 2 receipts. |
+| 4 | `/vendors/`. | One **Etsy** vendor with 2 receipts. |
 
 ## Out of scope
 

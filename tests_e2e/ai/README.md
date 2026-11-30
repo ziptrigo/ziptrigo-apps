@@ -19,7 +19,8 @@ One file per area, plus the preflight that runs before any of them:
 | [`feedback.md`](feedback.md) | The footer's Feedback page |
 | [`qr_code.md`](qr_code.md) | QR code dashboard, editor, preview, duplicate, delete, `/go/<code>` short links, sharing a QR code with a link (`/q/<code>`), emailing it, reports and takedown, the share links over the JWT API and `inv qrcode` |
 | [`file_transfer.md`](file_transfer.md) | Sending files, dashboard actions, public download page, anonymous sending, file requests (ask others to upload to you) |
-| [`receipts.md`](receipts.md) | Upload, extraction, receipt page, vendors, trash, settings, CSV export |
+| [`receipts.md`](receipts.md) | Upload, extraction, receipt page, the vendor field, trash, settings, CSV export, exports, reports |
+| [`vendors.md`](vendors.md) | The shared Vendors pages (`/vendors/`, a vendor's page), the account menu's Vendors item, the `from` back link; run VEND-01 to VEND-07 inside `receipts.md`'s chain |
 | [`short_url.md`](short_url.md) | Short links: dashboard, editor and costs, `/s/<code>` redirect and neutral page, password, preview and reports, stats, blocked domains, takedown |
 | [`todo.md`](todo.md) | To-do: views, tasks, subtasks, labels, repeats, comments, attachments, reminders, search and filters, settings, credits |
 | [`notes.md`](notes.md) | Notes: the lists, the editor with its live preview and conflict panel, history, tags, free slots and the cost of a note, archive, Trash, renewals, share links and the public pages, search and saved filters, the JWT API and the `inv notes` CLI |

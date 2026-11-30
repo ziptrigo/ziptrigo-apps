@@ -2,7 +2,7 @@
  * The vendor field of a receipt's page (`receipts/partials/vendor_field.html`): an ARIA combobox over
  * the user's own vendors.
  *
- * The input's own htmx attributes fetch the options (`GET /receipts/vendors/suggest/`) into the
+ * The input's own htmx attributes fetch the options (`GET /vendors/suggest/`) into the
  * listbox; this component only handles the state around them: the text, the id of a picked vendor
  * (sent as `vendor_id`, and cleared as soon as the text is edited, so the form never submits an id
  * for a name that was typed over), keyboard navigation, and what depends on the change (the hint

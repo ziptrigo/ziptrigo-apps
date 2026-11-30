@@ -141,7 +141,8 @@ class TestPage:
         content = web.get(reverse('receipts:dashboard')).content.decode()
 
         assert 'href="/receipts/reports/"' in content
-        assert content.index('Reports') < content.index('Vendors')
+        # (the account menu has a Vendors item too, so compare the two links in the page itself)
+        assert content.index('href="/receipts/reports/"') < content.index('/vendors/?from=receipts')
 
     def test_the_page_is_not_rate_limited(self, web, settings, seeded):
         settings.RATELIMIT_ENABLE = True

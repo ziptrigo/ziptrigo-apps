@@ -6,6 +6,7 @@ Load with `{% load receipts_ui %}`.
 from django import template
 
 from apps.core.templatetags.core_ui import export_status_pill, pill_html
+from apps.vendors.templatetags.vendors_ui import vendor_chip
 
 from ..models import FailureReason, ReceiptStatus
 
@@ -33,13 +34,9 @@ def status_pill(status: str) -> str:
 register.simple_tag(export_status_pill)
 
 
-@register.simple_tag
-def vendor_chip(vetted: bool, short: bool = False) -> str:
-    """The "Vetted" / "New vendor" chip of a vendor (`short`: just "New", for the Vendors page).
-    Neutral gray for a vendor nobody confirmed yet, so it doesn't read as a problem."""
-    if vetted:
-        return pill_html('green', 'Vetted', icon='fas fa-circle-check')
-    return pill_html('gray', 'New' if short else 'New vendor', icon='fas fa-seedling')
+# The vendor chip is shared with the Vendors pages (`apps.vendors.templatetags.vendors_ui`);
+# registered here too so the Receipts templates keep loading it from `receipts_ui`.
+register.simple_tag(vendor_chip)
 
 
 #: What to tell the user about a failed receipt, and the next step. `refundable` reasons mean no AI

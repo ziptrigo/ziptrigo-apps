@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>W-9 Tracker and shared Vendors - ZipTrigo (mock)</title>
+    <link rel="icon" type="image/png" href="../../../apps/core/static/core/images/logo_32x32.png">
+    <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+    <script src="../reference/assets/reference.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <link rel="stylesheet" href="../../../apps/core/static/core/css/site.css">
+</head>
+<!--
+  MOCK for review (issue #360, W-9 Tracker + vendors shared with Receipts), not wired to anything.
+  Screens, switched with the amber bar:
+    1. Header: W-9 Tracker is a product in the top menu; Vendors is NOT. It sits in the account
+       menu (and is linked from inside Receipts and W-9 Tracker).
+    2. /w9/                 W-9 Tracker dashboard (tabs: To send, Sent, Missing W-9, All).
+    3. /w9/<id>/            one W-9: the file on the left, what was read from it on the right.
+    4. Send to accounting   the dialog (one or several W-9s, an expiring link, no attachment).
+    5. /vendors/            the shared vendors list: one row per vendor, one column per app.
+    6. /vendors/<id>/       one vendor: names it is known by, then a section per app.
+  The per-app columns and sections on 5 and 6 are contributed by each product through a registry
+  (apps.vendors), like the Costs page and App actions: the vendors app never imports Receipts or
+  W-9 Tracker.
+-->
+<body class="min-h-screen flex flex-col bg-white text-gray-900 dark:bg-gray-900 dark:text-gray-100 font-sans">
+
+    <div class="bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-100 text-sm">
+        <div class="container mx-auto px-4 py-2 flex flex-wrap items-center gap-3">
+            <span class="font-semibold"><i class="fas fa-flask mr-1"></i>Mock</span>
+            <button type="button" data-screen="header" class="underline">1. Header + menu</button>
+            <button type="button" data-screen="w9list" class="underline">2. W-9 Tracker</button>
+            <button type="button" data-screen="w9detail" class="underline">3. One W-9</button>
+            <button type="button" data-screen="send" class="underline">4. Send to accounting</button>
+            <button type="button" data-screen="vendors" class="underline">5. Vendors</button>
+            <button type="button" data-screen="vendor" class="underline">6. One vendor</button>
+            <button type="button" id="mock-theme" class="ml-auto underline">Toggle dark</button>
+        </div>
+    </div>
+
+    <header class="relative bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800">
+        <nav class="container mx-auto px-4 py-3 flex justify-between items-center gap-4">
+            <div class="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                <a href="#" class="text-base font-semibold mr-3"><img src="../../../apps/core/static/core/images/logo_32x32.png" alt="" class="inline h-6 w-6 mr-1 align-text-bottom">ZipTrigo</a>
+                <a href="#" class="rounded-lg px-2.5 py-1.5 text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800"><i class="fas fa-paper-plane mr-1.5"></i>File Transfer</a>
+                <a href="#" data-screen="vendors" class="rounded-lg px-2.5 py-1.5 text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800"><i class="fas fa-receipt mr-1.5"></i>Receipts</a>
+                <a href="#" data-screen="w9list" id="nav-w9" class="rounded-lg px-2.5 py-1.5 text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800"><i class="fas fa-file-signature mr-1.5"></i>W-9 Tracker</a>
+                <a href="#" class="rounded-lg px-2.5 py-1.5 text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800"><i class="fas fa-list-check mr-1.5"></i>To-do</a>
+            </div>
+            <div class="relative flex items-center gap-1">
+                <button type="button" class="p-2 rounded-full text-xl text-gray-600 dark:text-gray-300"><i class="far fa-bell"></i></button>
+                <button type="button" id="acct-btn" class="p-2 rounded-full text-xl text-gray-600 dark:text-gray-300"><i class="far fa-user-circle"></i></button>
+                <div id="acct-menu" class="hidden absolute right-0 top-full mt-2 w-56 rounded-xl shadow-lg bg-white dark:bg-gray-800 ring-1 ring-gray-900/10 dark:ring-white/10 p-1 z-50">
+                    <p class="px-3 py-2 text-xs text-gray-500 dark:text-gray-400 border-b border-gray-100 dark:border-gray-700 mb-1">Joao Coelho</p>
+                    <a href="#" class="block rounded-lg px-3 py-2 text-sm hover:bg-gray-100 dark:hover:bg-gray-700"><i class="fas fa-cog mr-2 w-4 text-center"></i>Settings</a>
+                    <a href="#" data-screen="vendors" class="block rounded-lg px-3 py-2 text-sm bg-sage-50 dark:bg-gray-700 ring-2 ring-amber-400"><i class="fas fa-store mr-2 w-4 text-center"></i>Vendors</a>
+                    <a href="#" class="block rounded-lg px-3 py-2 text-sm hover:bg-gray-100 dark:hover:bg-gray-700"><i class="fas fa-sign-out-alt mr-2 w-4 text-center"></i>Logout</a>
+                </div>
+            </div>
+        </nav>
+    </header>
+
+    <main class="flex-grow">
+    <div class="container mx-auto px-4 py-8 max-w-5xl">
+
+    <!-- ============================ 1. HEADER ============================ -->
+    <section data-section="header" class="screen">
+        <h1 class="text-3xl font-semibold tracking-tight mb-2">Where things live</h1>
+        <p class="text-sm text-gray-600 dark:text-gray-400 mb-6 max-w-3xl">The account menu is open above (highlighted). <strong>W-9 Tracker</strong> is a product like the others: it is in the top menu and on the home page, and can be switched off under Settings &gt; Apps. <strong>Vendors</strong> is not a product: it is shared data, reached from the account menu and from a <em>Vendors</em> link inside each app that uses it. The account menu shows it only while Receipts or W-9 Tracker is switched on.</p>
+        <div class="grid md:grid-cols-2 gap-4">
+            <div class="rounded-xl border border-gray-200 dark:border-gray-700 p-4">
+                <p class="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-2">Inside Receipts (dashboard header row)</p>
+                <div class="flex flex-wrap gap-3 text-sm">
+                    <a href="#" class="text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-chart-column mr-1"></i>Reports</a>
+                    <a href="#" data-screen="vendors" class="text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-store mr-1"></i>Vendors <span class="ml-1 rounded-full px-2 py-0.5 text-xs bg-amber-50 text-amber-700 dark:bg-amber-400/10 dark:text-amber-300">3 to vet</span></a>
+                    <a href="#" class="text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-trash mr-1"></i>Trash</a>
+                </div>
+                <p class="mt-3 text-xs text-gray-500">Same link as today; it now opens the shared page with <code>?from=receipts</code> (the back link says "Receipts").</p>
+            </div>
+            <div class="rounded-xl border border-gray-200 dark:border-gray-700 p-4">
+                <p class="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-2">Inside W-9 Tracker</p>
+                <div class="flex flex-wrap gap-3 text-sm">
+                    <a href="#" class="text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-gear mr-1"></i>Settings</a>
+                    <a href="#" data-screen="vendors" class="text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-store mr-1"></i>Vendors</a>
+                </div>
+                <p class="mt-3 text-xs text-gray-500">Opens the same page with <code>?from=w9</code>.</p>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============================ 2. W-9 LIST ============================ -->
+    <section data-section="w9list" class="screen hidden">
+        <div class="mb-6 flex flex-wrap items-start justify-between gap-4">
+            <div>
+                <h1 class="text-3xl font-semibold tracking-tight">W-9 Tracker</h1>
+                <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">The W-9s your vendors sent you, and which ones accounting has.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-3">
+                <a href="#" data-screen="vendors" class="text-sm text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-store mr-1"></i>Vendors</a>
+                <a href="#" class="text-sm text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-gear mr-1"></i>Settings</a>
+                <button type="button" class="btn rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-on hover:bg-primary-hover"><i class="fas fa-upload mr-1.5"></i>Upload W-9</button>
+            </div>
+        </div>
+
+        <nav class="mb-4 flex gap-6 border-b border-gray-200 dark:border-gray-700 text-sm" id="w9-tabs">
+            <a href="#" data-tab="tosend" class="tab -mb-px border-b-2 border-sage-500 pb-2 font-medium">To send <span class="ml-1 text-gray-500">3</span></a>
+            <a href="#" data-tab="sent" class="tab -mb-px border-b-2 border-transparent pb-2 text-gray-600 dark:text-gray-400">Sent <span class="ml-1 text-gray-500">5</span></a>
+            <a href="#" data-tab="missing" class="tab -mb-px border-b-2 border-transparent pb-2 text-gray-600 dark:text-gray-400">Missing W-9 <span class="ml-1 rounded-full px-2 py-0.5 text-xs bg-amber-50 text-amber-700 dark:bg-amber-400/10 dark:text-amber-300">4</span></a>
+            <a href="#" data-tab="all" class="tab -mb-px border-b-2 border-transparent pb-2 text-gray-600 dark:text-gray-400">All <span class="ml-1 text-gray-500">8</span></a>
+        </nav>
+
+        <!-- To send -->
+        <div data-pane="tosend" class="pane">
+            <div class="mb-3 flex items-center justify-between gap-3 rounded-lg bg-sage-50 dark:bg-gray-800 px-4 py-2 text-sm">
+                <span>2 selected</span>
+                <button type="button" data-screen="send" class="btn rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-primary-on hover:bg-primary-hover"><i class="fas fa-paper-plane mr-1.5"></i>Send to accounting</button>
+            </div>
+            <ul class="divide-y divide-gray-200 dark:divide-gray-700 rounded-xl border border-gray-200 dark:border-gray-700" id="tosend-rows"></ul>
+        </div>
+
+        <!-- Sent -->
+        <div data-pane="sent" class="pane hidden">
+            <ul class="divide-y divide-gray-200 dark:divide-gray-700 rounded-xl border border-gray-200 dark:border-gray-700" id="sent-rows"></ul>
+        </div>
+
+        <!-- Missing -->
+        <div data-pane="missing" class="pane hidden">
+            <p class="mb-3 text-sm text-gray-600 dark:text-gray-400">Vendors you have receipts from this year with no W-9 on file. The amounts come from Receipts (processed receipts, by receipt date).</p>
+            <div class="mb-3 flex flex-wrap items-center gap-3 text-sm">
+                <label for="miss-year" class="text-gray-600 dark:text-gray-400">Receipts in</label>
+                <select id="miss-year" class="rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-2 py-1"><option>2026</option><option>2025</option></select>
+                <label class="ml-auto inline-flex items-center gap-2"><input type="checkbox" checked class="h-4 w-4 accent-sage-500">Vetted vendors only</label>
+            </div>
+            <div class="overflow-x-auto rounded-xl border border-gray-200 dark:border-gray-700">
+                <table class="min-w-full text-sm">
+                    <thead class="bg-gray-50 dark:bg-gray-800 text-xs uppercase tracking-wide text-gray-500">
+                        <tr><th class="px-4 py-2 text-left">Vendor</th><th class="px-4 py-2 text-right">Receipts</th><th class="px-4 py-2 text-right">Total</th><th class="px-4 py-2 text-left hidden sm:table-cell">Last receipt</th><th class="px-4 py-2"></th></tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-200 dark:divide-gray-700" id="missing-rows"></tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- All -->
+        <div data-pane="all" class="pane hidden">
+            <p class="text-sm text-gray-500">Every W-9, newest first, with the same rows as the other tabs.</p>
+        </div>
+    </section>
+
+    <!-- ============================ 3. ONE W-9 ============================ -->
+    <section data-section="w9detail" class="screen hidden">
+        <a href="#" data-screen="w9list" class="text-sm text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-arrow-left mr-1"></i>W-9 Tracker</a>
+        <div class="mt-2 mb-6 flex flex-wrap items-center gap-3">
+            <h1 class="text-3xl font-semibold tracking-tight">Northwind Design LLC</h1>
+            <span class="rounded-full px-2.5 py-0.5 text-xs font-medium bg-sky-50 text-sky-700 dark:bg-sky-400/10 dark:text-sky-300">To send</span>
+        </div>
+
+        <div class="grid lg:grid-cols-2 gap-6">
+            <div class="rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 p-4">
+                <div class="aspect-[8.5/11] rounded-lg bg-white dark:bg-gray-700 shadow-inner p-6 text-[10px] leading-relaxed text-gray-500 dark:text-gray-300">
+                    <p class="font-bold text-gray-800 dark:text-gray-100 text-sm">Form W-9 <span class="font-normal text-[10px]">(Rev. March 2024)</span></p>
+                    <p class="mb-3">Request for Taxpayer Identification Number and Certification</p>
+                    <p class="border-b border-gray-300 pb-1 mb-2">1 Name: <span class="text-gray-800 dark:text-gray-100">Northwind Design LLC</span></p>
+                    <p class="border-b border-gray-300 pb-1 mb-2">2 Business name: <span class="text-gray-800 dark:text-gray-100">Northwind Studio</span></p>
+                    <p class="border-b border-gray-300 pb-1 mb-2">3a ☑ LLC &nbsp; Tax classification: <span class="text-gray-800 dark:text-gray-100">S</span></p>
+                    <p class="border-b border-gray-300 pb-1 mb-2">5 Address: <span class="text-gray-800 dark:text-gray-100">410 Harbor St, Suite 2</span></p>
+                    <p class="border-b border-gray-300 pb-1 mb-2">6 City: <span class="text-gray-800 dark:text-gray-100">Portland, OR 97204</span></p>
+                    <p class="border-b border-gray-300 pb-1 mb-2">EIN: <span class="text-gray-800 dark:text-gray-100">██-███4417</span></p>
+                    <p class="mt-6">Signature ________ &nbsp; Date: <span class="text-gray-800 dark:text-gray-100">11/18/2026</span></p>
+                </div>
+                <div class="mt-3 flex gap-3 text-sm">
+                    <a href="#" class="text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-up-right-from-square mr-1"></i>Open</a>
+                    <a href="#" class="text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-download mr-1"></i>Download</a>
+                    <span class="text-gray-500">File: w9-northwind.pdf</span>
+                </div>
+            </div>
+
+            <form class="space-y-4" onsubmit="return false">
+                <div>
+                    <label class="block text-sm font-medium mb-1">Vendor <span class="text-red-600">*</span></label>
+                    <div class="relative">
+                        <input type="text" value="Northwind Design" class="block w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2 text-sm">
+                        <span class="absolute right-2 top-1/2 -translate-y-1/2 rounded-full px-2 py-0.5 text-xs bg-sage-100 text-sage-700 dark:bg-sage-700/40 dark:text-sage-200">Vetted</span>
+                    </div>
+                    <p class="mt-1 text-xs text-gray-500">Matched the vendor you already have in Receipts (<a href="#" data-screen="vendor" class="text-sage-600 dark:text-sage-300 underline">14 receipts</a>). The legal and business names are added as names it is known by, so receipts read as "Northwind Studio" are filed under it too.</p>
+                </div>
+                <div class="grid sm:grid-cols-2 gap-4">
+                    <div><label class="block text-sm font-medium mb-1">Legal name (line 1)</label><input value="Northwind Design LLC" class="block w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2 text-sm"></div>
+                    <div><label class="block text-sm font-medium mb-1">Business name (line 2)</label><input value="Northwind Studio" class="block w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2 text-sm"></div>
+                    <div><label class="block text-sm font-medium mb-1">Tax classification</label>
+                        <select class="block w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2 text-sm"><option>Individual / sole proprietor</option><option>C corporation</option><option>S corporation</option><option>Partnership</option><option>Trust / estate</option><option selected>LLC, taxed as S corporation</option><option>Other</option></select></div>
+                    <div><label class="block text-sm font-medium mb-1">Taxpayer ID</label>
+                        <div class="flex gap-2"><span class="inline-flex items-center rounded-lg border border-gray-300 dark:border-gray-600 px-3 text-sm">EIN</span><input value="•• ••• 4417" readonly class="block w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-800 px-3 py-2 text-sm font-mono"></div>
+                        <p class="mt-1 text-xs text-gray-500">Only the last 4 digits are kept outside the file.</p></div>
+                    <div><label class="block text-sm font-medium mb-1">Exempt payee code</label><input placeholder="None" class="block w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2 text-sm"></div>
+                    <div><label class="block text-sm font-medium mb-1">Signed on</label><input value="11/18/2026" class="block w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2 text-sm"></div>
+                    <div class="sm:col-span-2"><label class="block text-sm font-medium mb-1">Address</label><input value="410 Harbor St, Suite 2, Portland, OR 97204" class="block w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2 text-sm"></div>
+                    <div class="sm:col-span-2"><label class="block text-sm font-medium mb-1">Notes</label><textarea rows="2" class="block w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2 text-sm" placeholder="Only you see this."></textarea></div>
+                </div>
+
+                <div class="rounded-xl border border-gray-200 dark:border-gray-700 p-4">
+                    <h2 class="text-sm font-semibold mb-2">Accounting</h2>
+                    <p class="text-sm text-gray-600 dark:text-gray-400 mb-3">Not sent yet.</p>
+                    <div class="flex flex-wrap gap-2">
+                        <button type="button" data-screen="send" class="btn rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-primary-on hover:bg-primary-hover"><i class="fas fa-paper-plane mr-1.5"></i>Send to accounting</button>
+                        <button type="button" class="btn rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-sm">Mark as sent</button>
+                    </div>
+                    <div class="mt-4 border-t border-gray-100 dark:border-gray-700 pt-3">
+                        <label class="block text-sm font-medium mb-1">1099 for 2026 (accounting's decision)</label>
+                        <div class="flex flex-wrap gap-2 text-sm" role="radiogroup">
+                            <label class="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1.5"><input type="radio" name="d" checked class="accent-sage-500">Not decided</label>
+                            <label class="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1.5"><input type="radio" name="d" class="accent-sage-500">1099 needed</label>
+                            <label class="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1.5"><input type="radio" name="d" class="accent-sage-500">No 1099</label>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex items-center gap-3">
+                    <button type="button" class="btn rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-on hover:bg-primary-hover">Save</button>
+                    <button type="button" class="text-sm text-red-600 dark:text-red-400 hover:underline"><i class="fas fa-trash mr-1"></i>Move to trash</button>
+                </div>
+
+                <div class="rounded-xl bg-gray-50 dark:bg-gray-800 p-4 text-sm">
+                    <p class="font-medium mb-1">Earlier W-9s from this vendor</p>
+                    <p class="text-gray-600 dark:text-gray-400">Rev. Oct 2018, signed 02/03/2023 &middot; sent to accounting 02/10/2023 &middot; <a href="#" class="text-sage-600 dark:text-sage-300 underline">open</a></p>
+                </div>
+            </form>
+        </div>
+    </section>
+
+    <!-- ============================ 4. SEND DIALOG ============================ -->
+    <section data-section="send" class="screen hidden">
+        <div class="relative min-h-[34rem] rounded-xl bg-gray-900/40 p-4 flex items-center justify-center">
+            <div role="dialog" aria-labelledby="send-title" class="w-full max-w-lg rounded-2xl bg-white dark:bg-gray-800 shadow-xl p-6">
+                <h2 id="send-title" class="text-lg font-semibold">Send 2 W-9s to accounting</h2>
+                <ul class="mt-3 mb-4 text-sm text-gray-700 dark:text-gray-300 list-disc pl-5">
+                    <li>Northwind Design LLC <span class="text-gray-500">(EIN ••4417)</span></li>
+                    <li>Rosa Alvarez <span class="text-gray-500">(SSN ••0921)</span></li>
+                </ul>
+                <label class="block text-sm font-medium mb-1">To</label>
+                <div class="flex flex-wrap gap-2 rounded-lg border border-gray-300 dark:border-gray-600 px-2 py-1.5 text-sm">
+                    <span class="rounded-full bg-sage-100 dark:bg-sage-700/40 px-2 py-0.5">books@harbor-cpa.com <i class="fas fa-xmark ml-1 text-xs"></i></span>
+                    <input class="flex-1 min-w-[8rem] bg-transparent outline-none" placeholder="Add an address">
+                </div>
+                <p class="mt-1 text-xs text-gray-500">Your accounting contacts are set in W-9 Tracker &gt; Settings.</p>
+                <label class="block text-sm font-medium mt-4 mb-1">Message (optional)</label>
+                <textarea rows="3" class="block w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2 text-sm">New vendors for Q4. Let me know which ones need a 1099.</textarea>
+                <div class="mt-4 rounded-lg bg-sky-50 dark:bg-sky-400/10 px-3 py-2 text-sm text-sky-800 dark:text-sky-200">
+                    <i class="fas fa-lock mr-1"></i>The email has a link to the files, not the files themselves: W-9s carry tax IDs. The link works for 14 days and can be revoked.
+                </div>
+                <div class="mt-6 flex justify-end gap-2">
+                    <button type="button" data-screen="w9list" class="btn rounded-lg px-4 py-2 text-sm border border-gray-300 dark:border-gray-600">Cancel</button>
+                    <button type="button" data-screen="w9list" class="btn rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-on hover:bg-primary-hover">Send</button>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============================ 5. VENDORS (shared) ============================ -->
+    <section data-section="vendors" class="screen hidden">
+        <a href="#" data-screen="w9list" class="text-sm text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-arrow-left mr-1"></i>W-9 Tracker</a>
+        <h1 class="mt-2 mb-2 text-3xl font-semibold tracking-tight">Vendors</h1>
+        <p class="mb-6 text-sm text-gray-600 dark:text-gray-400 max-w-3xl">Everyone you buy from, shared by Receipts and W-9 Tracker. Renaming or merging a vendor here changes it in both.</p>
+
+        <nav class="mb-4 flex gap-6 border-b border-gray-200 dark:border-gray-700 text-sm">
+            <a href="#" class="-mb-px border-b-2 border-sage-500 pb-2 font-medium">All <span class="ml-1 text-gray-500">23</span></a>
+            <a href="#" class="-mb-px border-b-2 border-transparent pb-2 text-gray-600 dark:text-gray-400">To vet <span class="ml-1 text-gray-500">3</span></a>
+            <a href="#" class="-mb-px border-b-2 border-transparent pb-2 text-gray-600 dark:text-gray-400">Vetted <span class="ml-1 text-gray-500">20</span></a>
+            <a href="#" class="-mb-px border-b-2 border-transparent pb-2 text-gray-600 dark:text-gray-400">No W-9 <span class="ml-1 text-gray-500">15</span></a>
+        </nav>
+
+        <div class="relative mb-4">
+            <i class="fas fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"></i>
+            <input type="text" placeholder="Search vendors, including the names they were read as" class="block w-full pl-10 pr-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-sm">
+        </div>
+
+        <div class="rounded-xl border border-gray-200 dark:border-gray-700">
+            <div class="hidden md:grid grid-cols-[1.5rem_minmax(0,1fr)_9rem_10rem_2.5rem] gap-x-4 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-gray-500 bg-gray-50 dark:bg-gray-800 rounded-t-xl">
+                <span></span><span>Vendor</span><span class="text-right"><i class="fas fa-receipt mr-1"></i>Receipts</span><span><i class="fas fa-file-signature mr-1"></i>W-9</span><span></span>
+            </div>
+            <ul class="divide-y divide-gray-200 dark:divide-gray-700" id="vendor-rows"></ul>
+        </div>
+        <p class="mt-3 text-xs text-gray-500">The Receipts and W-9 columns come from each app. An app you switched off still shows its column (its data is still there).</p>
+    </section>
+
+    <!-- ============================ 6. ONE VENDOR ============================ -->
+    <section data-section="vendor" class="screen hidden">
+        <a href="#" data-screen="vendors" class="text-sm text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-arrow-left mr-1"></i>Vendors</a>
+        <div class="mt-2 mb-1 flex flex-wrap items-center gap-3">
+            <h1 class="text-3xl font-semibold tracking-tight">Northwind Design</h1>
+            <span class="rounded-full px-2 py-0.5 text-xs bg-sage-100 text-sage-700 dark:bg-sage-700/40 dark:text-sage-200">Vetted</span>
+            <div class="ml-auto flex gap-2">
+                <button type="button" class="btn rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-sm"><i class="fas fa-pen mr-1.5"></i>Rename</button>
+                <button type="button" class="btn rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-sm"><i class="fas fa-code-merge mr-1.5"></i>Merge into&hellip;</button>
+            </div>
+        </div>
+        <p class="mb-6 text-sm text-gray-600 dark:text-gray-400">Also known as &ldquo;Northwind Design LLC&rdquo; (W-9), &ldquo;Northwind Studio&rdquo; (W-9), &ldquo;NORTHWIND DSGN&rdquo; (read on a receipt).</p>
+
+        <div class="grid md:grid-cols-2 gap-4">
+            <div class="rounded-xl border border-gray-200 dark:border-gray-700 p-5">
+                <div class="flex items-center justify-between mb-3">
+                    <h2 class="font-semibold"><i class="fas fa-receipt mr-1.5 text-gray-500"></i>Receipts</h2>
+                    <a href="#" class="text-sm text-sage-600 dark:text-sage-300 hover:underline">View receipts</a>
+                </div>
+                <table class="w-full text-sm">
+                    <thead class="text-xs text-gray-500"><tr><th class="text-left font-medium pb-1">Year</th><th class="text-right font-medium pb-1">Receipts</th><th class="text-right font-medium pb-1">Total</th></tr></thead>
+                    <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                        <tr><td class="py-1.5">2026</td><td class="text-right tabular-nums">9</td><td class="text-right tabular-nums">$7,450.00 <span class="text-xs text-gray-500">USD</span></td></tr>
+                        <tr><td class="py-1.5">2025</td><td class="text-right tabular-nums">5</td><td class="text-right tabular-nums">$2,180.00 <span class="text-xs text-gray-500">USD</span></td></tr>
+                    </tbody>
+                </table>
+                <p class="mt-3 text-xs text-gray-500">Last receipt 11/21/2026. Processed receipts only.</p>
+            </div>
+
+            <div class="rounded-xl border border-gray-200 dark:border-gray-700 p-5">
+                <div class="flex items-center justify-between mb-3">
+                    <h2 class="font-semibold"><i class="fas fa-file-signature mr-1.5 text-gray-500"></i>W-9</h2>
+                    <a href="#" class="text-sm text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-upload mr-1"></i>Upload a new one</a>
+                </div>
+                <p class="text-sm"><a href="#" data-screen="w9detail" class="font-medium text-sage-600 dark:text-sage-300 hover:underline">Northwind Design LLC</a> &middot; LLC (S corp) &middot; EIN ••4417</p>
+                <p class="text-sm text-gray-600 dark:text-gray-400">Signed 11/18/2026 &middot; <span class="rounded-full px-2 py-0.5 text-xs bg-sky-50 text-sky-700 dark:bg-sky-400/10 dark:text-sky-300">To send</span></p>
+                <p class="mt-3 text-sm text-gray-600 dark:text-gray-400">1099 for 2026: <strong>Not decided</strong>. 2025: <strong>1099 needed</strong>.</p>
+                <p class="mt-3 text-xs text-gray-500">1 earlier W-9 (2023).</p>
+            </div>
+        </div>
+    </section>
+
+    </div>
+    </main>
+
+    <script>
+    (function () {
+        var pill = {
+            tosend: '<span class="rounded-full px-2.5 py-0.5 text-xs font-medium bg-sky-50 text-sky-700 dark:bg-sky-400/10 dark:text-sky-300">To send</span>',
+            sent: function (d) { return '<span class="rounded-full px-2.5 py-0.5 text-xs font-medium bg-sage-100 text-sage-700 dark:bg-sage-700/40 dark:text-sage-200">Sent ' + d + '</span>'; },
+            yes: '<span class="rounded-full px-2.5 py-0.5 text-xs font-medium bg-violet-50 text-violet-700 dark:bg-violet-400/10 dark:text-violet-300">1099 needed</span>',
+            no: '<span class="rounded-full px-2.5 py-0.5 text-xs font-medium bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300">No 1099</span>'
+        };
+        function w9row(v, checked, status) {
+            return '<li class="grid grid-cols-[1.5rem_minmax(0,1fr)_auto] md:grid-cols-[1.5rem_minmax(0,1fr)_11rem_9rem_8rem] gap-x-4 gap-y-1 px-4 py-3 items-center">' +
+                '<input type="checkbox"' + (checked ? ' checked' : '') + ' class="h-4 w-4 accent-sage-500" aria-label="Select ' + v.legal + '">' +
+                '<div class="min-w-0"><a href="#" data-screen="w9detail" class="block truncate text-sm font-medium text-sage-600 dark:text-sage-300 hover:underline">' + v.legal + '</a>' +
+                '<p class="truncate text-xs text-gray-500">' + v.kind + ' &middot; ' + v.tin + ' &middot; vendor <a href="#" data-screen="vendor" class="underline">' + v.vendor + '</a></p></div>' +
+                '<span class="hidden md:block text-sm text-gray-700 dark:text-gray-300">' + v.signed + '</span>' +
+                '<span class="hidden md:block text-right text-sm tabular-nums text-gray-700 dark:text-gray-300">' + v.receipts + '</span>' +
+                '<span class="justify-self-end">' + status + '</span></li>';
+        }
+        var HDR = '<li class="hidden md:grid grid-cols-[1.5rem_minmax(0,1fr)_11rem_9rem_8rem] gap-x-4 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-gray-500 bg-gray-50 dark:bg-gray-800 rounded-t-xl"><span></span><span>W-9</span><span>Signed</span><span class="text-right"><i class="fas fa-receipt mr-1"></i>Receipts 2026</span><span class="text-right">Status</span></li>';
+        var tosend = [
+            { legal: 'Northwind Design LLC', kind: 'LLC (S corp)', tin: 'EIN ••4417', vendor: 'Northwind Design', signed: '11/18/2026', receipts: '$7,450.00' },
+            { legal: 'Rosa Alvarez', kind: 'Individual', tin: 'SSN ••0921', vendor: 'Rosa Alvarez Photography', signed: '11/12/2026', receipts: '$3,200.00' },
+            { legal: 'Peak Courier Inc.', kind: 'C corporation', tin: 'EIN ••1180', vendor: 'Peak Courier', signed: '10/30/2026', receipts: 'no receipts' }
+        ];
+        document.getElementById('tosend-rows').innerHTML = HDR + tosend.map(function (v, i) { return w9row(v, i < 2, pill.tosend); }).join('');
+        var sent = [
+            [{ legal: 'Blue Fern Consulting', kind: 'Partnership', tin: 'EIN ••7732', vendor: 'Blue Fern', signed: '09/02/2026', receipts: '$12,900.00' }, pill.sent('09/05') + ' ' + pill.yes],
+            [{ legal: 'Staples, Inc.', kind: 'C corporation', tin: 'EIN ••2286', vendor: 'Staples', signed: '04/14/2026', receipts: '$1,135.42' }, pill.sent('04/20') + ' ' + pill.no],
+            [{ legal: 'Dan Okafor', kind: 'Individual', tin: 'SSN ••5513', vendor: 'Okafor IT', signed: '03/01/2026', receipts: '$4,000.00' }, pill.sent('03/03')]
+        ];
+        document.getElementById('sent-rows').innerHTML = HDR + sent.map(function (s) { return w9row(s[0], false, '<span class="flex flex-wrap justify-end gap-1">' + s[1] + '</span>'); }).join('');
+        var missing = [
+            ['Greenline Landscaping', 6, '$5,600.00', '11/02/2026'],
+            ['Maya Chen (bookkeeping)', 11, '$2,750.00', '11/25/2026'],
+            ['Harbor Print Shop', 4, '$890.15', '08/19/2026'],
+            ['Tom Reyes Plumbing', 2, '$640.00', '06/07/2026']
+        ];
+        document.getElementById('missing-rows').innerHTML = missing.map(function (m) {
+            return '<tr><th scope="row" class="px-4 py-2 text-left font-medium"><a href="#" data-screen="vendor" class="text-sage-600 dark:text-sage-300 hover:underline">' + m[0] + '</a></th>' +
+                '<td class="px-4 py-2 text-right tabular-nums">' + m[1] + '</td><td class="px-4 py-2 text-right tabular-nums whitespace-nowrap">' + m[2] + ' <span class="text-xs text-gray-500">USD</span></td>' +
+                '<td class="px-4 py-2 hidden sm:table-cell text-gray-600 dark:text-gray-300">' + m[3] + '</td>' +
+                '<td class="px-4 py-2 text-right whitespace-nowrap"><button type="button" class="btn rounded-lg border border-gray-300 dark:border-gray-600 px-2.5 py-1 text-xs"><i class="fas fa-upload mr-1"></i>Upload W-9</button></td></tr>';
+        }).join('');
+
+        var vendors = [
+            ['Blue Fern', true, '23 &middot; $12,900', 'sent'],
+            ['Greenline Landscaping', true, '6 &middot; $5,600', 'missing'],
+            ['Harbor Print Shop', false, '4 &middot; $890', 'missing'],
+            ['Northwind Design', true, '14 &middot; $9,630', 'tosend'],
+            ['Peak Courier', true, '&mdash;', 'tosend'],
+            ['Staples', true, '41 &middot; $1,135', 'sent'],
+            ['STARBUCKS #2231', false, '7 &middot; $63', 'none']
+        ];
+        var w9cell = {
+            sent: '<span class="text-sm text-gray-700 dark:text-gray-300"><i class="fas fa-circle-check text-sage-500 mr-1"></i>On file, sent</span>',
+            tosend: '<span class="text-sm text-gray-700 dark:text-gray-300"><i class="fas fa-circle text-sky-500 mr-1 text-[0.5rem] align-middle"></i>On file, to send</span>',
+            missing: '<span class="rounded-full px-2 py-0.5 text-xs bg-amber-50 text-amber-700 dark:bg-amber-400/10 dark:text-amber-300">Missing</span>',
+            none: '<span class="text-sm text-gray-400">&mdash;</span>'
+        };
+        document.getElementById('vendor-rows').innerHTML = vendors.map(function (v) {
+            var chip = v[1] ? '<span class="rounded-full px-2 py-0.5 text-xs bg-sage-100 text-sage-700 dark:bg-sage-700/40 dark:text-sage-200">Vetted</span>'
+                            : '<span class="rounded-full px-2 py-0.5 text-xs bg-amber-50 text-amber-700 dark:bg-amber-400/10 dark:text-amber-300">New vendor</span>';
+            return '<li class="grid grid-cols-[1.5rem_minmax(0,1fr)_2.5rem] md:grid-cols-[1.5rem_minmax(0,1fr)_9rem_10rem_2.5rem] gap-x-4 gap-y-1 px-4 py-3 items-center">' +
+                '<input type="checkbox" class="h-4 w-4 accent-sage-500">' +
+                '<div class="min-w-0 flex flex-wrap items-center gap-2"><a href="#" data-screen="vendor" class="truncate text-sm font-medium text-sage-600 dark:text-sage-300 hover:underline">' + v[0] + '</a>' + chip + '</div>' +
+                '<span class="hidden md:block text-right text-sm tabular-nums text-gray-700 dark:text-gray-300">' + v[2] + '</span>' +
+                '<span class="hidden md:block">' + w9cell[v[3]] + '</span>' +
+                '<button type="button" class="justify-self-end p-2 rounded-full hover:bg-gray-200 dark:hover:bg-gray-600" aria-label="Actions"><i class="fas fa-ellipsis-vertical text-gray-500"></i></button></li>';
+        }).join('');
+
+        function show(name) {
+            document.querySelectorAll('.screen').forEach(function (s) { s.classList.toggle('hidden', s.dataset.section !== name); });
+            document.getElementById('acct-menu').classList.toggle('hidden', name !== 'header');
+            window.scrollTo(0, 0);
+        }
+        document.addEventListener('click', function (e) {
+            var t = e.target.closest('[data-screen]');
+            if (t) { e.preventDefault(); show(t.dataset.screen); return; }
+            var tab = e.target.closest('[data-tab]');
+            if (tab) {
+                e.preventDefault();
+                document.querySelectorAll('#w9-tabs .tab').forEach(function (a) {
+                    var on = a === tab;
+                    a.classList.toggle('border-sage-500', on); a.classList.toggle('font-medium', on);
+                    a.classList.toggle('border-transparent', !on); a.classList.toggle('text-gray-600', !on);
+                });
+                document.querySelectorAll('.pane').forEach(function (p) { p.classList.toggle('hidden', p.dataset.pane !== tab.dataset.tab); });
+            }
+            if (e.target.closest('#acct-btn')) document.getElementById('acct-menu').classList.toggle('hidden');
+        });
+        document.getElementById('mock-theme').addEventListener('click', function () { document.documentElement.classList.toggle('dark'); });
+        show('header');
+    })();
+    </script>
+</body>
+</html>

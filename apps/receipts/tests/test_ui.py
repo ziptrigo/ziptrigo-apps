@@ -114,7 +114,7 @@ class TestHelpers:
 class TestEveryPage:
     """Cross-cutting checks that need a rendered page."""
 
-    @pytest.mark.parametrize('name', ['dashboard', 'upload', 'trash', 'settings', 'vendors'])
+    @pytest.mark.parametrize('name', ['dashboard', 'upload', 'trash', 'settings'])
     def test_pages_follow_the_design_checklist(self, web, name):
         content = web.get(reverse(f'receipts:{name}')).content.decode()
 
@@ -122,7 +122,7 @@ class TestEveryPage:
         assert content.count('<h1') == 1
         assert 'alert(' not in content and 'window.confirm' not in content
 
-    @pytest.mark.parametrize('name', ['dashboard', 'upload', 'trash', 'settings', 'vendors'])
+    @pytest.mark.parametrize('name', ['dashboard', 'upload', 'trash', 'settings'])
     def test_pages_load_the_shared_script_as_a_classic_script(self, web, name):
         content = web.get(reverse(f'receipts:{name}')).content.decode()
 
@@ -130,5 +130,5 @@ class TestEveryPage:
         assert '<script src="/static/core/js/fragment_modal.js"></script>' in content
 
     def test_the_csrf_cookie_is_set_for_pages_that_post_with_script(self, web):
-        for name in ('dashboard', 'upload', 'trash', 'settings', 'vendors'):
+        for name in ('dashboard', 'upload', 'trash', 'settings'):
             assert 'csrftoken' in web.get(reverse(f'receipts:{name}')).cookies

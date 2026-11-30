@@ -1,23 +1,28 @@
-{% extends 'receipts/layout.html' %}
+{% extends 'core/base.html' %}
 {% load static %}
 
+{% comment %} The Vendors page, shared by every app that uses vendors (Receipts today): one row per vendor, one
+   column per app (`apps.vendors.registry`). Not a product's page, so it extends the site layout. {% endcomment %}
 {% block title %}Vendors - ZipTrigo{% endblock %}
 
-{% block receipts_content %}
+{% block content %}
+<div class="container mx-auto px-4 py-8 max-w-5xl">
 <div x-data="confirmModal">
-    <a href="{% url 'receipts:dashboard' %}"
-       class="text-sm text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-arrow-left mr-1" aria-hidden="true"></i>Receipts</a>
+    {% if back %}
+    <a href="{{ back.url }}"
+       class="text-sm text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-arrow-left mr-1" aria-hidden="true"></i>{{ back.name }}</a>
+    {% endif %}
     <h1 class="mt-2 mb-2 text-3xl font-semibold tracking-tight text-gray-900 dark:text-gray-100">Vendors</h1>
-    <p class="mb-6 text-sm text-gray-600 dark:text-gray-400">Who your receipts are from. A new receipt is filed under a vendor you have vetted first, then under one we created from an earlier receipt, otherwise under a new one named as it was read. Receipts you already have change only when you rename or merge a vendor.</p>
+    <p class="mb-6 max-w-3xl text-sm text-gray-600 dark:text-gray-400">Everyone you buy from, shared by the apps that use vendors. A new receipt is filed under a vendor you have vetted first, then under one we created from an earlier receipt, otherwise under a new one named as it was read. What you already have changes only when you rename or merge a vendor, and then it changes in every app.</p>
 
-    {% include 'receipts/partials/vendor_tabs.html' %}
+    {% include 'vendors/partials/tabs.html' %}
 
     {% comment %} Collects the ticked rows: their checkboxes name this form with their `form` attribute, so the
        filter form below (which sends the search) never sends them. {% endcomment %}
     <form id="vendor-bulk" onsubmit="return false"></form>
 
-    <form id="vendor-filters" method="get" action="{% url 'receipts:vendors' %}"
-          hx-get="{% url 'receipts:vendor-list' %}" hx-target="#vendor-list" hx-swap="innerHTML"
+    <form id="vendor-filters" method="get" action="{% url 'vendors:list' %}"
+          hx-get="{% url 'vendors:list-partial' %}" hx-target="#vendor-list" hx-swap="innerHTML"
           hx-sync="this:replace" hx-trigger="input changed delay:300ms from:#vendor-q, submit">
         <div class="relative mb-4" data-has-value="{{ parsed.params.q|yesno:'true,false' }}"
              x-data="{ hasValue: $el.dataset.hasValue === 'true' }">
@@ -38,7 +43,7 @@
         </div>
 
         <div id="vendor-list" data-list>
-            {% include 'receipts/partials/vendor_list.html' %}
+            {% include 'vendors/partials/list.html' %}
         </div>
     </form>
 
@@ -47,8 +52,11 @@
 
     {% include 'core/partials/confirm_modal.html' %}
 </div>
+</div>
 {% endblock %}
 
-{% block receipts_js %}
-<script src="{% static 'receipts/js/vendors.js' %}"></script>
+{% block extra_js %}
+{% comment %} Classic (not deferred) scripts, so their `alpine:init` listeners exist before Alpine starts. {% endcomment %}
+<script src="{% static 'core/js/fragment_modal.js' %}"></script>
+<script src="{% static 'vendors/js/vendors.js' %}"></script>
 {% endblock %}

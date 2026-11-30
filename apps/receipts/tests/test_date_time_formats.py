@@ -104,7 +104,7 @@ def test_the_trash_vendors_and_duplicate_banner_follow_the_format(
     )
 
     trash = body(web.get(reverse('receipts:trash')))
-    vendors = body(web.get(reverse('receipts:vendors')))
+    vendors = body(web.get(reverse('vendors:list')))
     banner = body(web.get(reverse('receipts:detail', args=[duplicate.pk])))
 
     assert dated in trash

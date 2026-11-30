@@ -47,10 +47,11 @@ apps/billing/         CreditAccount (balance) + CreditTransaction (ledger), cred
                       credits"), the Costs page listing every app's prices (see "Costs page").
 apps/feedback/        Footer "Feedback" page: saves a user's message, emails a receipt and a notice
                       to superusers; admin triage by status.
-apps/vendors/         Vendors shared by the apps that use them (issue #360, phase 1: Receipts; W-9 Tracker
+apps/vendors/         Vendors shared by the apps that use them (issue #360: Receipts; W-9 Tracker
                       later). **Not a product** (no `ProductApp`, nothing in the menu): the `Vendor` and
-                      `VendorAlias` models, matching, aliases, rename / vet / merge / delete, and the
-                      registry the using apps plug into (see "Vendors").
+                      `VendorAlias` models, matching, aliases, rename / vet / merge / delete, the shared
+                      Vendors pages (`/vendors/`, `/vendors/<id>/`, the account menu's Vendors item) and
+                      the registry the using apps plug into (see "Vendors").
 apps/qr_code/         QR codes: dashboard/editor pages, API, `/go/<code>` short links, share links with the
                       public `/q/<code>` pages, emailing a link, reports and takedown, and the share-link JWT endpoints
                       and `inv qrcode` commands (issue #5, see "QR code specifics" > "Sharing").
@@ -3686,7 +3687,8 @@ that Receipts built (issue #123, see "Receipts" > "Vendors") so that more than o
 is the next. Products may not import each other, so the models and rules left Receipts for a non-product app
 in the shared layer (`billing | feedback | vendors`). **It is not a product**: `VendorsConfig` registers no
 `ProductApp`, so it is not in the menu, on the home page or in Settings > Apps, and can't be switched off.
-Phase 1 is a refactor with no visible change; the shared `/vendors/` page is a later phase.
+Phase 1 moved the models and rules out of Receipts with no visible change; phase 2 (below, "The shared pages")
+moved the Vendors page out of Receipts into `/vendors/` and added the vendor page.
 
 - **Models** (`models/vendor.py`): `Vendor`, `VendorAlias`, `VendorAliasSource` and `MAX_VENDOR_NAME_LENGTH`,
   unchanged fields. **The tables and constraints keep their `receipts_` names** (`db_table = 'receipts_vendor'` /
@@ -3717,7 +3719,12 @@ Phase 1 is a refactor with no visible change; the shared `/vendors/` page is a l
   `ModelBackend` reads `app_label` from the database and now finds `vendors`; superusers are unaffected),
   and the old process may recreate a stale `receipts | vendor` / `receipts | vendoralias` content type (with
   no permissions) the first time it needs one. The new release behaves correctly either way and the stale
-  rows are harmless. **Phase 2 adds a migration that removes such stale rows** (not done in phase 1).
+  rows are harmless. **`vendors.0003_drop_stale_content_types` (phase 2) removes such stale rows**, but only a
+  `receipts | vendor` / `vendoralias` row that has **no permissions** (one with permissions is in use, so it is
+  left alone); the admin's history entries of a row it removes are re-pointed to the `vendors` row first (a row
+  with history and no `vendors` row to take it is kept); reversible as a no-op, idempotent, tested by calling the
+  function (`apps/vendors/tests/test_stale_content_types.py`). It removes what exists when it runs; a row the previous
+  release's container recreates during that same deploy is as harmless as before and goes the next time the function runs.
 - **Services** (`services/`: `names.py` (`clean_name`, `normalize_key`, `check_name`), `aliases.py`,
   `matching.py` (`find_vendor`, `create_with_alias`, `match_vendor`, `vet_vendor`), `editing.py`
   (`rename_vendor`, `set_vetted`, `merge_vendors`, `delete_vendor`, `drop_if_orphan`, `lock_vendor`, which Receipts' `lock_vendor_for_assignment` calls),
@@ -3747,15 +3754,87 @@ Phase 1 is a refactor with no visible change; the shared `/vendors/` page is a l
   Delete is refused while any app counts a row and `drop_if_orphan`
   only drops an unvetted vendor no app uses. **Lock order, for every hook**: vendor rows first
   (`FOR NO KEY UPDATE`, in id order), then the app's own rows; `drop_if_orphan` keeps its `SKIP LOCKED`
-  because it is called with an app's row lock held. The plan adds `activity`, `column` and `section` hooks
-  with the shared Vendors page; they go on the dataclass with defaults.
+  because it is called with an app's row lock held. **Three optional hooks for the shared pages** (phase 2, all
+  default `None`; **read-only and caught**: a provider that raises is logged with `logger.exception` and its
+  column or section says "Not available right now.", its tabs are left out, the page stays up, like the account
+  page's App actions): `column(user, vendors) -> VendorColumn | None` (one column on the list for the page's
+  vendors, **one or two queries in all, never one per row**; `VendorColumn(heading, template, cells, icon='',
+  numeric=False, width='9rem')`: the template is rendered once per vendor with `cell` (that vendor's entry of
+  `cells`, `{}` if none) and `vendor`), `section(user, vendor) -> VendorSection | None` (a card on the vendor's page:
+  `VendorSection(template, context, scripts=())`, the `AppActions` shape; the card is headed with the product's icon
+  and name) and `tabs(user) -> [VendorTab]` (extra tabs after All / To vet / Vetted: `VendorTab(key, label,
+  narrow)`, `narrow` takes the user's vendors queryset and returns the tab's; its count is that queryset's;
+  `key` is what `?status=` carries; W-9 Tracker's "No W-9" in phase 3). A `VendorUse.label` equals its product's
+  label, which is how the pages find the product's name and icon and **the user's app order** (`ordered_uses(user)`:
+  `products_for`, switched-off apps included, then any use that is no product); `visible_uses(user)` is the ones
+  not switched off. The vendor field's suggestions are ordered vetted first, then by `usage_total`
+  (`registry.annotate_usage`: the sum of every app's `annotate` count, **trashed rows included**, which is the
+  count Receipts' `annotate` has always given), then by name, so an app gets its vendors suggested first by
+  providing `annotate`; no new hook. Helpers the views use: `usage_by_vendor(user_id, ids)` (`{id: [(use, rows)]}`),
+  `usage_text(pairs)` ("3 receipts", "3 receipts and 1 form"), `merge_usage`, `extra_tabs(user)`.
 - **Admin** (`admin.py`): the read-only `VendorAdmin` (the "In use" column is built from each app's `annotate` hook in the
   queryset, so the changelist costs the same queries for any number of rows, and sorts by the total; an app
   without `annotate` is counted per row), registered on `custom_admin_site`; `vendors` is in `CASCADE_WITH_USER_APP_LABELS`, so deleting
   a user with vendors still works. The admin URLs are `vendors_vendor_*` now.
+- **The shared pages** (phase 2; `urls.py`, `views/`, `forms/vendor.py`, `templates/vendors/`, `static/vendors/js/`,
+  `templatetags/vendors_ui.py`; mounted at `/vendors/`, `app_name = 'vendors'`; **the old `/receipts/vendors/...`
+  URLs and their `receipts:vendor-*` names are gone, with no redirects**; the layout is `core/base.html`, not
+  Receipts'). Every view is `@login_required` and another user's vendor is a **404**, never a 403. No rate limits
+  (there were none). URLs: `vendors:list` (`/vendors/`), `list-partial` (`/vendors/list/`, htmx; a direct GET
+  redirects; `HX-Push-Url` is the page URL), `detail` (`/vendors/<id>/`), `suggest` (the vendor field's listbox),
+  `vet`, `merge`, `rename` (`<id>/rename/`) and `delete` (`<id>/delete/`).
+  - **The list** (`views/listing.py`): tabs All / To vet / Vetted plus the apps' (`VendorTab`), search over names and
+    aliases, 50 per page, the bulk bar and the row menu as before (Open vendor, Rename, Mark as (not) vetted, Merge
+    into, Delete -- disabled while any app uses the vendor, "Only a vendor with no receipts can be deleted"; the
+    nouns are the registered apps'). **One column per app that has a `column` hook, in the user's app order, a
+    switched-off app's included**; the grid's tracks (`md:grid-cols-[...]`, built by `providers.grid_template` from each
+    column's `width`) follow the columns; the cells are in the same `<li>` on a phone, under the name. A vendor's name
+    links to its page; the Receipts cell's count links to the dashboard filtered to the vendor. The list's query count
+    does not depend on the number of rows (a test pins it).
+  - **`?from=<label>`** is the app the user came from: it sets the back link ("<- Receipts", `ProductApp.url_name`) and
+    is carried by the tabs, the search (a hidden input), the pager, the row links and every `next` (so an action comes
+    back to the same page). It is **not a filter** (`ParsedVendorFilters.from_label`; `is_filtered` ignores it). An
+    absent or unknown value falls back to the first app that uses vendors and is not switched off; none when every
+    such app is off. The Receipts dashboard's Vendors link is `/vendors/?from=receipts`.
+  - **A vendor's page** (`views/detail.py`, `detail.html`): the name, the Vetted / New vendor chip, **Rename...**,
+    **Merge into...**, **Mark as (not) vetted** (a plain POST form, `next` = the page), **Delete** (confirmation modal;
+    disabled while any app uses it), "Also known as" (each alias except the one for the vendor's own name, with its
+    source: "read on a receipt", "set by you", "merged"; a source added later shows its choice label), then **one card per
+    app that has a `section` hook**, in the user's order. Rename and merge are the same dialogs as on the list, fetched into
+    `#vendor-modal`; `then=detail` rides along, so a **merge of this vendor into another continues to the kept vendor's
+    page** (the page it was on is gone), and a rename stays on the page; deleting goes to the list.
+  - **Receipts' column and card** (`apps/receipts/services/vendor_pages.py`, `partials/vendor_cell.html`,
+    `vendor_section.html`): the cell is the live receipt count (linking to `receipts:dashboard?vendor=<id>`), "+N in
+    Trash" and "last <date>", from **one query** for the page's vendors; the card is receipts **per year and currency**
+    with their totals (never added across currencies), the latest date and "View receipts", counting **what Receipts'
+    reports count: live, processed receipts only** (`reports.report_receipts`; the card says so, and how many are in
+    the Trash).
+  - **The dialogs** (`views/actions.py`) keep their behaviour and messages; what they say about rows is built from the
+    apps' `count`, so it is app-neutral ("All 2 receipts from ACME will show the new name", "Merged 2 vendors into ACME. 5
+    receipts now show ACME."; with several apps "3 receipts and 1 form"). Those numbers **include receipts in the Trash**
+    (a merge moves them too). A vendor used by nothing leaves the sentence out.
+  - **The vendor field on a receipt's page stays Receipts'** (`receipts/partials/vendor_field.html`), but its suggestions
+    (`vendors:suggest`), rename dialog (`vendors:rename`) and the combobox script (`vendors/js/vendor_combobox.js`) are
+    here. Its **"Mark as vetted"** is Receipts' own view, `receipts:vet-vendor` (`POST /receipts/<id>/vendor/vet/`,
+    `views/vendors.py`): `vendors:vet` knows nothing about receipts.
+  - **The account menu's Vendors item** (`{% vendors_menu_item %}`, `templatetags/vendors_ui.py`, included by
+    `core/base.html` after Settings, `fas fa-store`): rendered only when a registered app that uses vendors is **not
+    switched off** for the user, `aria-current="page"` on the vendors pages. **A template tag rather than a context
+    processor**: `core` can't import `vendors`, but loading another app's tag library in a template is no Python import
+    (the import-linter contract is untouched), it costs nothing on pages that don't render the menu, and it needs no
+    settings entry; a context processor would run on every request of every app. The tag guards a missing request or an
+    anonymous user, so a bare template render still works. `vendor_chip` moved to `vendors_ui` (Receipts' `receipts_ui`
+    registers it too, so its templates keep loading it from there).
 - **Unchanged**: the JWT API (`/api/receipts/vendors...` calls the same services; `docs/openapi.yml` is
-  untouched), the Receipts web pages and CLI.
-- **Tests**: `apps/vendors/tests/test_services_package.py` (no exported name is a submodule) and `test_registry.py` (a fake second app: merge re-points its rows and hears what
+  untouched) and the CLI.
+- **Tests**: `apps/vendors/tests/test_views.py` (the list, the partial, the actions: the old Receipts vendor tests, moved),
+  `test_pages.py` (columns in the user's order and a switched-off app's, a column or section or tabs hook that raises, the
+  query count of the list, `from`, a vendor's page and its Receipts card, the actions from that page, the menu item shown and
+  hidden, the design checklist), `test_stale_content_types.py` (`0003`), the Playwright `tests_e2e/test_vendors.py` (open from
+  the account menu, rename, merge, a vendor page), AI plan `tests_e2e/ai/vendors.md`; `apps/receipts/tests/test_vendor_pages.py`
+  (Receipts' column and card) and `test_views_vendor_field.py` (the receipt-side parts). The vendors tests import Receipts'
+  fixtures (`apps/vendors/tests/conftest.py`: tests are exempt from the import contract).
+  `apps/vendors/tests/test_services_package.py` (no exported name is a submodule) and `test_registry.py` (a fake second app: merge re-points its rows and hears what
   moved, delete is refused while it has rows, `renamed` gets the old name, a failing hook rolls the merge or
   rename back), `test_migration.py` (above, plus `lint-imports`); Receipts' vendor tests, whose patch targets
   for `find_vendor` and `ensure_alias` are `apps.vendors.services.matching` / `editing`, and whose backfill
@@ -4046,20 +4125,20 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     `receipts_unlinked_vendor`, `WHERE vendor_ref_id IS NULL AND vendor <> ''`) makes a run with
     nothing to do a single index probe -- and as `./manage.py receipts_link_vendors`, to run by hand
     right after the deploy.
-  - **Web.** The receipt page's vendor field is an ARIA combobox (`static/receipts/js/
-    vendor_combobox.js`, suggestions from `GET vendors/suggest/` into a listbox) with a Vetted / New
-    vendor chip, "Read on the receipt as ...", "Mark as vetted" and "Rename vendor...";
+  - **Web.** The receipt page's vendor field is an ARIA combobox (`apps/vendors/static/vendors/js/
+    vendor_combobox.js`, suggestions from `GET /vendors/suggest/` into a listbox) with a Vetted / New
+    vendor chip, "Read on the receipt as ...", "Mark as vetted" (Receipts' `receipts:vet-vendor`) and "Rename vendor..."
+    (the shared `vendors:rename` dialog, fetched into a `#vendor-modal` host on the receipt page);
     `forms.ReceiptForm` carries the picked `vendor_id` but keeps it only while the text still is that
-    vendor's name. The **Vendors page** (`/receipts/vendors/`, tabs All / To vet / Vetted, search over
-    names and aliases, 50 per page, row menu, bulk bar) follows the dashboard's pattern; its bulk
-    checkboxes belong to a hidden `#vendor-bulk` form through their `form` attribute, so the search
-    form around the list never sends them. The rename and merge dialogs are fragments fetched into a
-    `#vendor-modal` host (`fragmentModal` in `core/js/fragment_modal.js`); a refusal re-renders the form in place
+    vendor's name. **The Vendors page is not Receipts' any more** (issue #360, phase 2): it is the shared
+    `/vendors/` page of `apps.vendors` (see "Vendors" > "The shared pages"), which shows Receipts' column and card through
+    Receipts' `VendorUse` hooks; the old `/receipts/vendors/...` URLs are gone. Its dialogs keep the htmx rules:
+    a refusal re-renders the form in place
     (422), success is an `HX-Redirect` to `next` with a flash message, and bulk/row actions
     re-render the list from `HX-Current-URL`. htmx 2.0 can't resolve an inherited
     `hx-disabled-elt="find ..."` for a control with no such button inside it (it throws), so every
     htmx control inside the receipt form sets its own, or `unset`. The dashboard has a "Vendors" link
-    with "N to vet" and a `?vendor=<id>` filter chip (a hidden input in `#receipt-list`, so it
+    (to `/vendors/?from=receipts`) with "N to vet" and a `?vendor=<id>` filter chip (a hidden input in `#receipt-list`, so it
     travels with search, tabs, paging and the export link; an id that isn't the user's is dropped).
   - **API and CLI.** `/api/receipts/vendors` (list, get, rename/vet, merge, delete), the
     `vendor_id`/`vendor_vetted`/`vendor_extracted` receipt fields, the `vendor=` filter on the list
@@ -4610,8 +4689,8 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     on GET, the form on POST), `<id>/body/`, `<id>/download/`, `<id>/reprocess/`, `<id>/trash/`
     (move to the Trash), `<id>/restore/`, `<id>/delete/` (forever), `<id>/dismiss-duplicate/`,
     `/receipts/trash/`, `/receipts/settings/` (+ `settings/inbox/`, `settings/regenerate/`,
-    `settings/categories/...`), `/receipts/vendors/` (+ `vendors/list/`, `suggest/`, `vet/`,
-    `merge/`, `<id>/rename/`, `<id>/delete/`), `/receipts/reports/` (+ `reports/list/`,
+    `settings/categories/...`), `<id>/vendor/vet/` (the receipt page's "Mark as vetted"; the Vendors pages are
+    `/vendors/`), `/receipts/reports/` (+ `reports/list/`,
     `reports/export.xlsx|csv|pdf`). URL names are in `urls.py` (`receipts:detail`, ...).
   - **Dashboard**: status tabs with counts (All, Needs review, Processing = received + processing +
     waiting for credits, Failed, Duplicates), search (vendor, notes, amount; `autocomplete="off"` so

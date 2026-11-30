@@ -118,7 +118,7 @@ parameter, and signing in returns them to the product.
 | # | Action | Expected result |
 |---|---|---|
 | 1 | Look at the header's right side. | A bell button (accessible name "Notifications"; the bell itself is tested in `notifications.md`) and a person icon button (tooltip "Account"); no theme button and no **Login** link. |
-| 2 | Click the person icon. | A dropdown opens under it, right-aligned and fully inside the window: first line **QA User** (bold, not a link), then **Settings** (cog icon) and **Logout** (sign-out icon). |
+| 2 | Click the person icon. | A dropdown opens under it, right-aligned and fully inside the window: first line **QA User** (bold, not a link), then **Settings** (cog icon), **Vendors** (store icon; shown while an app that uses vendors, today Receipts, is switched on: VEND-11) and **Logout** (sign-out icon). |
 | 3 | Click anywhere outside the dropdown. | It closes. |
 | 4 | Open it again and press `Escape`. | It closes and keyboard focus returns to the person icon (a focus ring is visible on it). |
 | 5 | Open it and click **Settings**. | Goes to `/account/` (**Account Settings**). |
@@ -214,7 +214,7 @@ dark mode is readable. There is no toggle in the header.
 |---|---|---|
 | 1 | Press `Tab` repeatedly. | Focus moves in order: the **Skip to content** link (it appears while focused), **ZipTrigo**, **QR Codes**, **File Transfer**, **Receipts**, **Short URLs**, **To-do**, **Notes**, the notification bell, the account icon, then into the page (the product cards), then the footer links. Every focused element shows a visible focus indicator. |
 | 2 | With the account icon focused press `Enter`. | The menu opens; its `aria-expanded` becomes `true`. |
-| 3 | Press `Tab`. | Focus moves to **Settings**, then **Logout**. |
+| 3 | Press `Tab`. | Focus moves to **Settings**, then **Vendors**, then **Logout**. |
 | 4 | Press `Escape`. | The menu closes, `aria-expanded` is `false`, focus is back on the account icon. |
 | 5 | Press `Enter` to open it again, then `Tab` past **Logout**. | The menu closes by itself as focus leaves it (focus moves on into the page). |
 
@@ -243,7 +243,7 @@ dark mode is readable. There is no toggle in the header.
 | # | Action | Expected result |
 |---|---|---|
 | 1 | Look at the header. | Still one line: the six product icons, the notification bell and the person icon (no icon pushed onto a second line). It stays one line at 320 px too, where **ZipTrigo** next to the logo is hidden. |
-| 2 | On `/`, tap the person icon. | The dropdown opens fully inside the viewport (nothing cut off at the right or left edge); **QA User**, **Settings**, **Logout** are readable and tappable. |
+| 2 | On `/`, tap the person icon. | The dropdown opens fully inside the viewport (nothing cut off at the right or left edge); **QA User**, **Settings**, **Vendors**, **Logout** are readable and tappable. |
 | 3 | Tap outside it. | It closes. |
 | 4 | Open `/qr/`, `/transfer/`, `/receipts/`, `/account/`, `/links/`, `/todo/`, `/billing/credits/` and `/feedback/` in turn. | Each page has no horizontal page scroll (a wide table may scroll inside its own box, but the page itself must not; the credits history becomes cards with no scrolling box). Headings and primary buttons are visible without zooming. |
 | 5 | Reset the viewport to desktop. | - |

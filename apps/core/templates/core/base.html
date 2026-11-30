@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-{% load datetime_format color_schemes %}{% active_color_scheme as scheme %}<html lang="en" {% format_data_attrs %} data-theme="{{ user.theme|default:'system' }}" data-scheme="{{ scheme.id }}"{% if user.high_contrast %} data-contrast="high"{% endif %}{% if user.is_authenticated %} data-user-timezone="{{ user.timezone }}"{% endif %}{% if user.theme == 'dark' %} class="dark"{% endif %}>
+{% load datetime_format color_schemes vendors_ui %}{% active_color_scheme as scheme %}<html lang="en" {% format_data_attrs %} data-theme="{{ user.theme|default:'system' }}" data-scheme="{{ scheme.id }}"{% if user.high_contrast %} data-contrast="high"{% endif %}{% if user.is_authenticated %} data-user-timezone="{{ user.timezone }}"{% endif %}{% if user.theme == 'dark' %} class="dark"{% endif %}>
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -229,6 +229,8 @@
                                class="block rounded-lg px-3 py-2 text-sm hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors">
                                 <i class="fas fa-cog mr-2 w-4 text-center"></i>Settings
                             </a>
+                            {% comment %}Vendors, shared by the apps that use them: the tag (apps/vendors/templatetags/vendors_ui.py) renders nothing unless one of those apps is switched on. A template tag, not an import: core can't import vendors.{% endcomment %}
+                            {% vendors_menu_item %}
                             <form method="post" action="{% url 'accounts:logout' %}">
                                 {% csrf_token %}
                                 <button type="submit"
