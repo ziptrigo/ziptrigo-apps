@@ -6,7 +6,7 @@
     </h2>
     <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">{{ receipt.failure_reason|failure_next_step }}</p>
     {% if move_offers and receipt.failure_reason == 'not_a_receipt' %}
-    <p class="mt-2 text-sm text-gray-700 dark:text-gray-300" data-move-hint>This looks like it isn't a receipt. If it's a W-9, move it to {% for offer in move_offers %}{{ offer.name }}{% if not forloop.last %} or {% endif %}{% endfor %}.</p>
+    <p class="mt-2 text-sm text-gray-700 dark:text-gray-300" data-move-hint>This looks like it isn't a receipt.{% for offer in move_offers %} {% if offer.hint %}{{ offer.hint }}{% else %}You can move it to {{ offer.name }}.{% endif %}{% endfor %}</p>
     {% endif %}
     {% if refunded %}
     <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">Your credits for this attempt were returned.</p>

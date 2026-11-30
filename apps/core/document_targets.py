@@ -14,10 +14,17 @@ A target says what it takes and how:
   not frozen ...). Cheap: it is asked for every target on every page that offers a move.
 - `quote(user)`: the credits a `receive` will cost, so the caller can say it before the user
   confirms (0 = free).
+- `hint`: optional wording for the holder's panel (see the field).
 - `receive(user, *, data, filename, content_type, vendor_id, source_label)`: stores the document as
   a new item of the target's own and returns the **URL of the new item**. A refusal the user can
   understand (a daily limit, paused storage, a type or size it does not take) is a
   `DocumentTargetRefused` whose message is shown as it is; anything else propagates as a bug.
+**`receive` must be called outside any transaction**: it writes the object to storage first and
+then owns the one transaction that creates the row, deleting the object again if that fails. Run
+inside a caller's transaction, a rollback after `receive` returned would leave the object behind
+with no row. `apps.core.transactions.require_no_transaction` is the guard `receive`
+implementations and callers use; the caller makes its own change (a claim, a trash) in a short
+transaction *before*, and undoes it if `receive` raises.
 
 `targets_for(user, content_type, size)` returns the registered targets that are `available` and
 `accepts`, in the user's app order (`apps.core.products.products_for`), **leaving out an app the
@@ -73,7 +80,13 @@ class DocumentTarget:
     receive: Callable[..., str]
     """`(user, *, data: bytes, filename: str, content_type: str, vendor_id: UUID | None,
     source_label: str) -> str`: store the document, return the new item's URL. Raises
-    `DocumentTargetRefused`."""
+    `DocumentTargetRefused`. **Must be called outside any transaction** (it writes an object to
+    storage and owns its own transaction: see the module docstring)."""
+
+    hint: str = ''
+    """A sentence for the holder's "this isn't what you thought" panel, in the target's own words
+    ("If it's a W-9, move it to W-9 Tracker."): the holder shows it as it is and names no target
+    itself. Empty: the holder says "You can move it to <name>."""
 
 
 _targets: dict[str, DocumentTarget] = {}

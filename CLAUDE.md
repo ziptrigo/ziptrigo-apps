@@ -311,7 +311,13 @@ Each app may import only from layers below it. Enforced by the import-linter con
   `available` and `accepts`, **in the user's app order and without an app they switched off**, a hook that raises being logged and
   left out (never a 500); `quote(target, user)` is the same guarded read of the cost (`None` when the hook raised) and `get(label)`
   finds one. `receive` is not wrapped: a refusal the user can understand (a daily limit, paused storage, a type or size) is a
-  `DocumentTargetRefused` (a `ValidationError` with a `message`) that the caller shows as it is. `core` knows no product
+  `DocumentTargetRefused` (a `ValidationError` with a `message`) that the caller shows as it is. **`receive` must be called
+  outside any transaction** (it writes an object to storage, then owns the one transaction that records it and deletes the object
+  again if that fails; inside a caller's transaction a rollback after it returned would orphan the object):
+  `apps.core.transactions.require_no_transaction` raises `RuntimeError` otherwise (it ignores the test framework's own wrapper), and
+  the caller makes its own change in a short transaction *before* and undoes it if `receive` raises (Receipts: claim, copy, undo).
+  A target may also give a `hint`, the sentence the holder shows in its "this isn't what you thought" panel ("If it's a W-9, move it
+  to W-9 Tracker."), so a holder names no target itself; without one it says "You can move it to <name>." `core` knows no product
   (a test reads the module's source). Receipts is the one user so far (see "Receipts" > "Web UI" > "Moving a file to another
   product"). Tests: `apps/core/tests/test_document_targets.py`.
 - `accounts.User` has no `credits`; the balance lives in `billing.CreditAccount`. Change it only
@@ -5009,26 +5015,34 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     `processing`; Receipts' own storage is not frozen (the file can't be read); and a registered target is available to the user,
     takes the file's sniffed type and size and is not switched off by the user (`targets_for`). One "Move to <name>" button per
     target. For a receipt that failed `not_a_receipt` it is the primary button of the failure panel with the line "This looks
-    like it isn't a receipt. If it's a W-9, move it to W-9 Tracker." (`[data-move-hint]`); for anything else it sits among the
+    like it isn't a receipt." followed by each offered target's own `hint` ("If it's a W-9, move it to W-9 Tracker." for W-9
+    Tracker; a target with none gets "You can move it to <name>.": Receipts hard-codes no product) (`[data-move-hint]`); for anything else it sits among the
     page's other actions (the form's row, next to Move to trash). It opens the shared confirmation modal: "The file is copied
     into W-9 Tracker and read automatically for N credits (or: (free)), and this receipt is moved to the Trash: you can restore
     it from there for N days." The modal's `data-cost` is the target's `quote`, posted back as `confirm_cost`.
     **`POST /receipts/<id>/move/<target>/`** (`receipts:move`, a plain POST like the page's other actions: success is a flash
     and a redirect to the new item -- `HX-Redirect` for htmx --, a refusal a flash back on the receipt, a 422 into
-    `#receipt-form-msg` for htmx). **Order of work**: `check_move` (every refusal that needs no write: an unknown target is a
-    404, the receipt's state, Receipts' frozen storage (402-style message with a Top up link), the target still offered
-    ("W-9 Tracker can't take this file right now."), **the confirmed cost against the target's own quote -- a different or
-    missing one is `MoveCostChangedError`, "Moving this file now costs N credits. Confirm it from the Move button to
-    continue.", nothing charged or changed** --, and the balance against the cost) -> **`RECEIPTS_MOVE_USER`** (30/hour per user,
-    charged only after those checks, so a refused request spends none of it; a refusal of the target itself still spends one) -> read
-    the file from Receipts' storage (`get_object_bytes(max_bytes=size_bytes)`; unreadable is "The file could not be read. Try
-    again in a moment.") -> in one transaction with the receipt's row locked (two clicks make one copy: the second finds it in
-    the Trash) re-check the state, **call the target's `receive`** with the receipt's file name, type and `vendor_ref_id` and
-    `source_label='Receipts'`, **then** `actions.trash(receipt)`. **If `receive` raises, nothing is trashed** (its refusal is
-    shown as it is; the transaction rolls back). **If trashing fails after a successful `receive`** the copy stands: the
-    failure is logged and the user is redirected to the new item with the warning "Moved to W-9 Tracker, but this receipt
-    could not be moved to the Trash. You can move it there yourself." The receipt's reading charge is not refunded (the AI
-    answered) and its bytes stay stored (and billed) until the Trash is purged or the receipt deleted. Another user's receipt
+    `#receipt-form-msg` for htmx). **Order of work: claim, copy, undo the claim if the copy fails, and no S3 call inside a
+    transaction.** `check_move` first (every refusal that needs no write: an unknown target is a 404, the receipt's state --
+    in the Trash or already moved is "This receipt was already moved or is in the Trash." --, Receipts' frozen storage (402-style
+    message with a Top up link), the target still offered ("W-9 Tracker can't take this file right now."), **the confirmed cost
+    against the target's own quote: none posted is `MoveCostNotConfirmedError`, "Confirm the cost to move this receipt."; a different
+    one is `MoveCostChangedError`, "Moving this file now costs N credits. Confirm it from the Move button to continue." -- nothing
+    charged or changed either way** --, and the balance against the cost) -> **`RECEIPTS_MOVE_USER`** (30/hour per user,
+    charged only after those checks, so a refused request spends none of it; a refusal of the target itself, or a claim lost to a
+    click that was in flight at the same time, still spends one) -> **claim**: one conditional `UPDATE` in its own short
+    transaction that moves the receipt to the Trash (`deleted_at IS NULL`, uploaded, not `received`/`processing`; the flags of
+    receipts marked as duplicates of it are cleared only after the copy succeeded, so an undone claim loses none). Two clicks make
+    one claim: the loser is refused with the message above before it reads the file or calls the target -> read the file from
+    Receipts' storage (`get_object_bytes(max_bytes=size_bytes)`; unreadable is "The file could not be read. Try again in a
+    moment.") -> **call the target's `receive` outside any transaction** (`move_receipt` raises `RuntimeError` if wrapped in one)
+    with the receipt's file name, type and `vendor_ref_id` and `source_label='Receipts'`. **If reading or `receive` raises, the claim
+    is undone**: a conditional `UPDATE` that restores the receipt only if it is still trashed by this claim (`deleted_at` equals the
+    value the claim wrote; one the user restored and trashed again meanwhile is left alone), its own duplicate flag re-checked, and
+    the error reported as before (a target's refusal is shown as it is; anything else is a 500). **If the process dies between the
+    claim and the copy** the receipt simply sits in the Trash (restorable for `trash_days`) and nothing was copied. The receipt's
+    reading charge is not refunded (the AI answered) and its bytes stay stored (and billed) until the Trash is purged or the receipt
+    deleted. Another user's receipt
     is a 404. Not in the JWT API or the CLI (a follow-up; `docs/openapi.yml` is unchanged). Tests:
     `apps/receipts/tests/test_views_move.py` (a fake target), `apps/w9/tests/test_move_from_receipts.py` (the real one),
     the Playwright `tests_e2e/test_w9.py` (the e2e Receipts AI, `tests_e2e/receipts_fakes.E2EReceiptsAI`, calls any document
@@ -9619,11 +9633,13 @@ Receipts: `models/`, `services/`, `views/`, `forms/`, `templates/w9/`, `static/w
   SHA-256, a fresh `attempt_id`, status `received` when reading is on, else `needs_review`), counts the bytes and queues the
   reading on commit, **charged by `processing.claim` exactly as an upload's is** (the receipts' charge is not refunded). **If the
   transaction fails after the object was written the object is deleted again**, and a slot taken by a race is given back with
-  the rollback; called inside the caller's transaction (Receipts locks the receipt's row around it) its rows join that
-  transaction. The vendor goes along when it is one of the user's (`vendor_id`; anyone else's, or an unknown one, is simply not
+  the rollback; **`receive` must be called outside any transaction** (`require_no_transaction`: `RuntimeError`, before anything is
+  written): its transaction is the outermost one, so a commit is final and a caller's rollback can't orphan the object. Receipts claims
+  the receipt first and undoes the claim if `receive` raises. The vendor goes along when it is one of the user's (`vendor_id`; anyone else's, or an unknown one, is simply not
   preset) and nothing vets it until the user saves the form. A moved W-9 is otherwise an ordinary one; **the JWT API reports its
-  `source` as `upload`** (it was added through the website; the spec has no value of its own, so `docs/openapi.yml` is
-  unchanged). Tests: `apps/w9/tests/test_intake_target.py` (every hook and refusal, the cap slot, the cleanup, reading queued
+  `source` as `upload`** (it was added through the website; a new value in a response enum would break clients with strict enums,
+  such as the Android app's, so the mapping is documented on `W9FormSchema` instead -- OpenAPI patch bump -- and a `receipts` value
+  is a next-major item, see "Known gaps"). The target's `hint` is "If it's a W-9, move it to W-9 Tracker.". Tests: `apps/w9/tests/test_intake_target.py` (every hook and refusal, the cap slot, the cleanup, reading queued
   and charged), `test_move_from_receipts.py` (the real flow from Receipts' page).
 - **Exports** (phase 5c; `models/export.py`, `services/exports.py`, `export_plan.py`, `export_range.py`, `export_csv.py`,
   `views/exports.py`, `forms/export.py`, `services/account_actions.py`, migration `0010_exports`; templates `exports.html`,
@@ -10241,7 +10257,8 @@ admin-redirect-vs-403 expectation, an unconfirmed-email test fixture) got to gre
   bump of `TERMS_VERSION` to `2026-11-14` (#302).
 - The shared vendors (#360 phase 5e) have a JWT API (`/api/vendors/`) and the `inv vendors` CLI (see "Vendors" > "API and CLI"). `/api/receipts/vendors` and Receipts' vendor commands still exist, superseded, to be removed in a later major version of the API; the Android app does not use either yet.
 - W-9 Tracker (#360) is built up to phase 5f (see "W-9 Tracker"): uploads, reading with the AI (1 credit, refunded when it
-  can't be read) or typed-in details, vendors, mark as sent, 1099 decisions, Missing W-9, the Trash, storage billing, accounting contacts, sending W-9s to accounting by a link opened with a code and asking a vendor for a W-9 with a link (5b), downloading the W-9s as zip files or a CSV (5c) the JWT API and `inv w9` CLI (5d) and moving a W-9 here from Receipts (5f: the web only; no API endpoint or CLI command for it yet). **Its storage settings are optional and the infra side (IAM
+  can't be read) or typed-in details, vendors, mark as sent, 1099 decisions, Missing W-9, the Trash, storage billing, accounting contacts, sending W-9s to accounting by a link opened with a code and asking a vendor for a W-9 with a link (5b), downloading the W-9s as zip files or a CSV (5c), the JWT API and `inv w9` CLI (5d) and moving a W-9 here from Receipts (5f: the web only; no API endpoint or CLI command for it yet). **For the next major version of the API:** add `receipts` to `W9FormSchema.source`
+(a moved W-9 reports `upload` until then, documented on the schema). **Its storage settings are optional and the infra side (IAM
   scope for `w9/*`, the env files) is not in place:** until `W9_S3_BUCKET` and the two keys are set on each deployment W-9
   uploads are off and the pages say so. Reading needs `OPENAI_API_KEY` and a model (`OPENAI_W9_MODEL` or `OPENAI_RECEIPTS_MODEL`) in each environment's env file, and the
   `receipts` worker; without them W-9s are typed in. W-9s can be received by email (5a) once the infra side lands (the SES rule

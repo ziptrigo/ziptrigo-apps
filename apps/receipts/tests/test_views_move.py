@@ -3,13 +3,18 @@
 (`apps.core.document_targets`), so Receipts is tested without W-9 Tracker. The real target is
 tested end to end in `apps/w9/tests/test_move_from_receipts.py`."""
 
+import html as htmllib
+
 import pytest
 from django.contrib.messages import get_messages
+from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.urls import reverse
 
 from apps.billing.services import get_balance
 from apps.core import document_targets
 from apps.core.document_targets import DocumentTarget, DocumentTargetRefused
+from apps.core.transactions import in_caller_transaction
 
 from ..models import Receipt, ReceiptStatus
 from ..services import move
@@ -25,24 +30,34 @@ PDF = b'%PDF-1.4\n% a W-9\n%%EOF'
 class FakeTarget:
     """A product that takes in documents, recording what it receives."""
 
-    def __init__(self, label='fakeapp', *, cost=2):
+    def __init__(
+        self,
+        label='fakeapp',
+        *,
+        cost=2,
+        name='Fake App',
+        hint="If it's a W-9, move it to Fake App.",
+    ):
         self.cost = cost
         self.accept = True
         self.is_available = True
         self.refuse_with: str | None = None
         self.raise_with: Exception | None = None
         self.received: list[dict] = []
+        self.in_transaction_when_called: bool | None = None
         self.target = DocumentTarget(
             label=label,
-            name='Fake App',
+            name=name,
             icon='fas fa-box',
             accepts=lambda content_type, size: self.accept,
             available=lambda user: self.is_available,
             quote=lambda user: self.cost,
             receive=self._receive,
+            hint=hint,
         )
 
     def _receive(self, user, **kwargs):
+        self.in_transaction_when_called = in_caller_transaction()
         if self.refuse_with:
             raise DocumentTargetRefused(self.refuse_with)
         if self.raise_with:
@@ -95,9 +110,44 @@ class TestOffers:
         html = response.content.decode()
         assert response.context['move_offers'][0].label == 'fakeapp'
         assert 'Move to Fake App' in html
-        assert "This looks like it isn't a receipt. If it's a W-9, move it to Fake App." in html
+        assert (
+            "This looks like it isn't a receipt. If it's a W-9, move it to Fake App."
+            in htmllib.unescape(html)
+        )
         assert f'data-url="{move_url(pdf_receipt)}"' in html
         assert 'data-cost="2"' in html
+
+    def test_the_sentence_is_the_targets_own_wording(self, web, pdf_receipt, monkeypatch):
+        """Receipts says nothing about W-9s itself: the target describes what it takes."""
+        other = FakeTarget(hint="If it's a sketch, move it to Fake App.")
+        monkeypatch.setattr(document_targets, '_targets', {'fakeapp': other.target})
+
+        html = htmllib.unescape(detail(web, pdf_receipt).content.decode())
+
+        assert "This looks like it isn't a receipt. If it's a sketch, move it to Fake App." in html
+        assert 'W-9' not in html.split('data-move-hint')[1].split('</p>')[0]
+
+    def test_a_target_with_no_hint_gets_a_neutral_sentence(self, web, pdf_receipt, monkeypatch):
+        plain = FakeTarget(hint='')
+        monkeypatch.setattr(document_targets, '_targets', {'fakeapp': plain.target})
+
+        html = htmllib.unescape(detail(web, pdf_receipt).content.decode())
+
+        assert "This looks like it isn't a receipt. You can move it to Fake App." in html
+
+    def test_several_targets_each_say_their_own_part(self, web, pdf_receipt, monkeypatch):
+        one = FakeTarget('fakeapp', hint='If it is a form, move it to Fake App.')
+        two = FakeTarget('otherapp', hint='', name='Other App')
+        monkeypatch.setattr(
+            document_targets, '_targets', {'fakeapp': one.target, 'otherapp': two.target}
+        )
+
+        html = htmllib.unescape(detail(web, pdf_receipt).content.decode())
+
+        assert (
+            "This looks like it isn't a receipt. If it is a form, move it to Fake App. "
+            'You can move it to Other App.' in html
+        )
 
     def test_another_failure_offers_the_button_without_the_hint(self, web, make_receipt, fake):
         receipt = make_receipt(
@@ -217,6 +267,30 @@ class TestOffers:
         assert 'Move to Fake App' not in detail(web, pdf_receipt).content.decode()
 
 
+class TestQueryCost:
+    """Offering a move runs on every receipt page, so what a target's hooks cost is pinned."""
+
+    def count(self, web, receipt) -> int:
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        detail(web, receipt)  # warm caches (content types, the session)
+        with CaptureQueriesContext(connection) as queries:
+            assert detail(web, receipt).status_code == 200
+        return len(queries)
+
+    def test_a_target_whose_hooks_read_nothing_adds_no_query(
+        self, web, pdf_receipt, fake, monkeypatch
+    ):
+        with_target = self.count(web, pdf_receipt)
+        monkeypatch.setattr(document_targets, '_targets', {})
+
+        assert with_target == self.count(web, pdf_receipt)
+
+    def test_the_page_stays_within_a_budget_with_a_target(self, web, pdf_receipt, fake):
+        assert self.count(web, pdf_receipt) <= 14
+
+
 class TestMoving:
     def test_copies_then_trashes_and_lands_on_the_new_item(
         self, web, funded_user, pdf_receipt, fake
@@ -276,21 +350,35 @@ class TestMoving:
         assert pdf_receipt.file_key in fake_storage.objects
         assert get_account(funded_user).stored_bytes == len(PDF)
 
-    def test_the_target_receives_before_the_trash(self, web, pdf_receipt, fake, monkeypatch):
-        order = []
+    def test_the_receipt_is_claimed_before_the_target_is_called_and_outside_any_transaction(
+        self, web, pdf_receipt, fake
+    ):
+        seen = []
         original = fake.target.receive
 
         def receive(user, **kwargs):
-            order.append(('receive', Receipt.objects.get(pk=pdf_receipt.pk).deleted_at))
+            seen.append(Receipt.objects.get(pk=pdf_receipt.pk).deleted_at)
             return original(user, **kwargs)
 
         object.__setattr__(fake.target, 'receive', receive)
 
         post_move(web, pdf_receipt)
 
-        assert order == [('receive', None)]  # not trashed yet when the target was called
+        assert seen[0] is not None  # already in the Trash when the target was called
+        assert fake.in_transaction_when_called is False  # no transaction around the copy
         pdf_receipt.refresh_from_db()
-        assert pdf_receipt.deleted_at is not None
+        assert pdf_receipt.deleted_at == seen[0]
+
+    def test_a_caller_wrapping_the_move_in_a_transaction_is_refused(self, pdf_receipt, fake):
+        plan = move.check_move(Receipt.objects.get(pk=pdf_receipt.pk), 'fakeapp', 2)
+
+        with transaction.atomic():
+            with pytest.raises(RuntimeError, match='must not be called inside a database'):
+                move.move_receipt(pdf_receipt, plan)
+
+        assert fake.received == []
+        pdf_receipt.refresh_from_db()
+        assert pdf_receipt.deleted_at is None  # not even claimed
 
 
 class TestRefusedByTheTarget:
@@ -316,7 +404,7 @@ class TestRefusedByTheTarget:
         pdf_receipt.refresh_from_db()
         assert pdf_receipt.deleted_at is None
 
-    def test_a_target_that_crashes_trashes_nothing(self, web, pdf_receipt, fake):
+    def test_a_target_that_crashes_puts_the_receipt_back(self, web, pdf_receipt, fake):
         fake.raise_with = RuntimeError('boom')
         web.raise_request_exception = False
 
@@ -326,28 +414,65 @@ class TestRefusedByTheTarget:
         pdf_receipt.refresh_from_db()
         assert pdf_receipt.deleted_at is None
 
-
-class TestTrashFailsAfterTheCopy:
-    def test_the_copy_stands_and_the_user_is_told(
-        self, web, pdf_receipt, fake, monkeypatch, caplog
-    ):
-        def boom(receipt):
-            raise RuntimeError('database trouble')
-
-        monkeypatch.setattr(move, 'trash', boom)
+    def test_a_refusal_restores_the_receipt_so_it_can_be_moved_again(self, web, pdf_receipt, fake):
+        fake.refuse_with = 'Paused.'
+        post_move(web, pdf_receipt)
+        fake.refuse_with = None
 
         response = post_move(web, pdf_receipt)
 
-        assert response.status_code == 302
         assert response['Location'] == '/fakeapp/item-1/'
-        [message] = flashed(response)
-        assert message.startswith(
-            'Moved to Fake App, but this receipt could not be moved to the Trash'
-        )
         assert len(fake.received) == 1
+
+    def test_the_undo_leaves_a_receipt_alone_that_was_restored_and_trashed_again(
+        self, web, pdf_receipt, fake
+    ):
+        """The undo is conditional on `deleted_at` still being the claim's value."""
+        from django.utils import timezone
+
+        later = timezone.now()
+
+        def receive(user, **kwargs):
+            Receipt.objects.filter(pk=pdf_receipt.pk).update(deleted_at=later)
+            raise DocumentTargetRefused('No.')
+
+        object.__setattr__(fake.target, 'receive', receive)
+
+        post_move(web, pdf_receipt)
+
         pdf_receipt.refresh_from_db()
-        assert pdf_receipt.deleted_at is None
-        assert 'could not be trashed' in caplog.text
+        assert pdf_receipt.deleted_at == later
+
+    def test_duplicate_flags_pointing_at_the_receipt_survive_a_refused_move(
+        self, web, pdf_receipt, make_receipt, fake
+    ):
+        twin = make_receipt(
+            data=PDF,
+            original_filename='w9.pdf',
+            content_type='application/pdf',
+            status=ReceiptStatus.NEEDS_REVIEW,
+            possible_duplicate_of=pdf_receipt,
+        )
+        fake.refuse_with = 'No.'
+
+        post_move(web, pdf_receipt)
+
+        twin.refresh_from_db()
+        assert twin.possible_duplicate_of_id == pdf_receipt.pk
+
+    def test_and_are_cleared_by_a_move_that_succeeds(self, web, pdf_receipt, make_receipt, fake):
+        twin = make_receipt(
+            data=PDF,
+            original_filename='w9.pdf',
+            content_type='application/pdf',
+            status=ReceiptStatus.NEEDS_REVIEW,
+            possible_duplicate_of=pdf_receipt,
+        )
+
+        post_move(web, pdf_receipt)
+
+        twin.refresh_from_db()
+        assert twin.possible_duplicate_of_id is None
 
 
 class TestTheCostIsConfirmed:
@@ -381,11 +506,15 @@ class TestTheCostIsConfirmed:
         assert fake.received == []
 
     @pytest.mark.parametrize('sent', [None, '', 'abc', '-1', '2.5', '١'])
-    def test_no_confirmed_cost_is_asked_again(self, web, pdf_receipt, fake, sent):
+    def test_no_confirmed_cost_says_so_and_does_not_claim_the_cost_changed(
+        self, web, pdf_receipt, fake, sent
+    ):
         response = post_move(web, pdf_receipt, cost=sent)
 
-        assert 'Confirm it from the Move button' in flashed(response)[0]
+        assert flashed(response) == ['Confirm the cost to move this receipt.']
         assert fake.received == []
+        pdf_receipt.refresh_from_db()
+        assert pdf_receipt.deleted_at is None
 
     def test_a_free_move_is_confirmed_with_zero(self, web, pdf_receipt, fake):
         fake.cost = 0
@@ -487,15 +616,28 @@ class TestOtherRefusals:
 
         response = post_move(web, pdf_receipt)
 
-        assert 'in the Trash' in flashed(response)[0]
+        assert 'was already moved or is in the Trash' in flashed(response)[0]
         assert fake.received == []
 
-    def test_a_second_click_after_the_move_copies_nothing(self, web, pdf_receipt, fake):
+    def test_a_second_click_after_the_move_copies_nothing_and_says_so(self, web, pdf_receipt, fake):
         post_move(web, pdf_receipt)
         second = post_move(web, pdf_receipt)
 
         assert len(fake.received) == 1
-        assert 'in the Trash' in flashed(second)[-1]
+        assert flashed(second)[-1] == 'This receipt was already moved or is in the Trash.'
+
+    def test_a_claim_lost_after_the_checks_copies_nothing(self, pdf_receipt, fake):
+        """Two clicks that both passed `check_move`: the second loses the claim, reads no file
+        and calls no target."""
+        stale = Receipt.objects.get(pk=pdf_receipt.pk)
+        plan = move.check_move(stale, 'fakeapp', 2)
+        move.move_receipt(pdf_receipt, plan)  # the other click won
+        fake.received.clear()
+
+        with pytest.raises(ValidationError, match='already moved or is in the Trash'):
+            move.move_receipt(stale, plan)
+
+        assert fake.received == []
 
     def test_a_frozen_account_is_refused_with_a_top_up(self, web, pdf_receipt, fake, freeze):
         response = post_move(web, pdf_receipt, **HX)
@@ -557,6 +699,16 @@ class TestRateLimit:
 
         assert post_move(web, pdf_receipt, **HX).status_code == 200
         assert len(fake.received) == 1
+
+    def test_a_second_click_on_a_moved_receipt_is_refused_before_the_limit(
+        self, web, pdf_receipt, fake
+    ):
+        assert post_move(web, pdf_receipt, **HX).status_code == 200
+
+        second = post_move(web, pdf_receipt, **HX)
+
+        assert second.status_code == 422  # the refusal, not a 429
+        assert 'already moved' in second.content.decode()
 
     def test_a_refusal_of_the_target_spends_one(self, web, pdf_receipt, fake):
         fake.refuse_with = 'No.'

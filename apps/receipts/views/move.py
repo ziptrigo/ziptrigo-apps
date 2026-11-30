@@ -27,12 +27,6 @@ from .common import message_response, owned_receipt
 
 logger = logging.getLogger(__name__)
 
-#: `Moved to X.` and what the user can do when the receipt itself could not be trashed.
-_NOT_TRASHED = (
-    'Moved to {name}, but this receipt could not be moved to the Trash. '
-    'You can move it there yourself.'
-)
-
 
 def _fail(request, receipt, lines, *, top_up: bool = False) -> HttpResponse:
     if is_htmx(request):
@@ -80,9 +74,5 @@ def move_to_target(request: AuthenticatedHttpRequest, receipt_id: str, target: s
     except ValidationError as exc:
         return _fail(request, receipt, exc.messages)
 
-    name = plan.target.name
-    if result.trashed:
-        messages.success(request, f'Moved to {name}.')
-    else:
-        messages.warning(request, _NOT_TRASHED.format(name=name))
+    messages.success(request, f'Moved to {plan.target.name}.')
     return hx_redirect(request, result.url)

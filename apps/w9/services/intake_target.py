@@ -12,12 +12,17 @@ becomes a W-9 here in one step, with no upload of the file by the user.
   its page.
 
 `receive` is what `services.inbound` does for one emailed file, for bytes that are already in hand:
-the object is written first (outside any transaction), then one short transaction takes a slot of
+the object is written first, then one short transaction takes a slot of
 the account's **shared daily cap** (the web upload's: the same budget, no sub-cap -- the user is
 moving their own file), creates the row and counts the bytes, and queues the reading on commit
 (charged by `processing.claim` exactly as an upload's is). If that transaction fails the object is
-deleted again. The sniffed type must match the one claimed, the way `uploads.verify_upload` checks
-an upload, so the caller can't smuggle a type the page could not show.
+deleted again. **`receive` must be called outside any transaction** (`RuntimeError` otherwise,
+`apps.core.transactions.require_no_transaction`, checked before anything is written): its
+transaction is the outermost one, so a commit is final and the object is never left behind by a
+rollback of the caller's. The caller does its own bookkeeping around it (Receipts claims the
+receipt first and undoes the claim if this raises). The sniffed type must match the one
+claimed, the way `uploads.verify_upload` checks an upload, so the caller can't smuggle a type
+the page could not show.
 """
 
 import hashlib
@@ -30,6 +35,7 @@ from django.db import transaction
 from django.urls import reverse
 
 from apps.core.document_targets import DocumentTarget, DocumentTargetRefused
+from apps.core.transactions import require_no_transaction
 
 from ..models import FormSource, Vendor, W9Form, W9Settings, W9Status
 from . import ai, sniff
@@ -98,11 +104,15 @@ def receive(
 
     `source_label` is where it came from, for the log (the W-9's own `source` says `receipts`).
 
+    Must be called outside any transaction.
+
     Raises:
+        RuntimeError: called inside a database transaction (nothing was written).
         DocumentTargetRefused: nothing was stored -- storage is not set up, the account is frozen,
             the daily cap is used up, the file is empty, too large, of a type W-9 Tracker does not
             take or whose contents are not the type claimed.
     """
+    require_no_transaction('receive')
     if not is_configured():
         raise DocumentTargetRefused(StorageNotConfiguredError.MESSAGE)
     config = W9Settings.load()
@@ -180,4 +190,5 @@ TARGET = DocumentTarget(
     available=available,
     quote=quote,
     receive=receive,
+    hint="If it's a W-9, move it to W-9 Tracker.",
 )

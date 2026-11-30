@@ -47,6 +47,25 @@ def labels(user, content_type='application/pdf', size=10):
     return [t.label for t in document_targets.targets_for(user, content_type, size)]
 
 
+class TestHint:
+    def test_a_target_has_no_hint_unless_it_gives_one(self):
+        assert target('alpha').hint == ''
+
+    def test_a_target_carries_its_own_wording(self):
+        t = DocumentTarget(
+            'alpha',
+            'Alpha',
+            'x',
+            lambda c, s: True,
+            lambda u: True,
+            lambda u: 0,
+            lambda u: '/',
+            hint="If it's an alpha, move it to Alpha.",
+        )
+
+        assert t.hint == "If it's an alpha, move it to Alpha."
+
+
 class TestRegistry:
     def test_get_returns_the_target_or_none(self):
         document_targets.register(target('alpha'))

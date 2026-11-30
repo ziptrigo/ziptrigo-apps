@@ -2,6 +2,8 @@
 button on the receipt page, the confirmation, the new W-9 and the receipt in the Trash. Receipts'
 side with a fake target is `apps/receipts/tests/test_views_move.py`."""
 
+import html as htmllib
+
 import pytest
 from django.contrib.messages import get_messages
 from django.urls import reverse
@@ -60,10 +62,12 @@ def flashed(response) -> list[str]:
 
 class TestTheButton:
     def test_a_not_a_receipt_failure_offers_the_move_to_w9_tracker(self, web, not_a_receipt):
-        html = web.get(detail_url(not_a_receipt)).content.decode()
+        html = htmllib.unescape(web.get(detail_url(not_a_receipt)).content.decode())
 
         assert 'Move to W-9 Tracker' in html
-        assert "If it's a W-9, move it to W-9 Tracker." in html
+        assert (
+            "This looks like it isn't a receipt. If it's a W-9, move it to W-9 Tracker." in html
+        )  # the sentence is W-9 Tracker's own (its `hint`)
         assert 'data-cost="0"' in html  # reading is off in these tests
         assert 'fa-file-signature' in html
 
@@ -189,6 +193,36 @@ class TestTheMove:
         assert not_a_receipt.deleted_at is None
 
 
+class TestHeic:
+    def test_the_w9_gets_the_original_heic_not_the_jpeg_preview(
+        self, web, funded_user, receipts_store, fake_storage
+    ):
+        heic = samples.heic_bytes()
+        preview = samples.jpeg_bytes()
+        receipt = create_receipt(
+            funded_user,
+            receipts_store,
+            data=heic,
+            original_filename='scan.heic',
+            content_type='image/heic',
+            status=ReceiptStatus.NEEDS_REVIEW,
+            preview_key='receipts/users/u/previews/p.jpg',
+        )
+        receipts_store.seed(receipt.preview_key, preview)
+        assert receipt.content_type == 'image/heic'
+
+        response = move(web, receipt)
+
+        form = W9Form.objects.get(user=funded_user)
+        assert response['Location'] == reverse('w9:detail', args=[form.pk])
+        assert form.content_type == 'image/heic'
+        assert form.original_filename == 'scan.heic'
+        assert fake_storage.objects[form.file_key] == heic != preview
+        assert form.size_bytes == len(heic)
+        receipt.refresh_from_db()
+        assert receipt.deleted_at is not None
+
+
 class TestRefusals:
     def test_the_daily_cap_trashes_nothing(self, web, funded_user, not_a_receipt, fake_storage):
         W9Settings.objects.update_or_create(pk=1, defaults={'max_files_per_user_per_day': 1})
@@ -245,6 +279,81 @@ class TestRefusals:
         assert not W9Form.objects.filter(user=funded_user).exists()
         not_a_receipt.refresh_from_db()
         assert not_a_receipt.deleted_at is None
+
+
+class TestUndoingTheClaim:
+    def test_a_failure_while_the_row_is_written_leaves_no_object_and_restores_the_receipt(
+        self, web, funded_user, not_a_receipt, fake_storage, monkeypatch
+    ):
+        from ..services import intake_target
+
+        def boom(*args, **kwargs):
+            raise RuntimeError('database trouble')
+
+        monkeypatch.setattr(intake_target, 'add_stored_bytes', boom)
+        web.raise_request_exception = False
+
+        response = move(web, not_a_receipt)
+
+        assert response.status_code == 500
+        assert fake_storage.objects == {}  # the target deleted the object it had written
+        assert not W9Form.objects.filter(user=funded_user).exists()
+        not_a_receipt.refresh_from_db()
+        assert not_a_receipt.deleted_at is None  # and the claim was undone
+        assert W9Account.objects.get(user=funded_user).intake_count == 0
+
+    def test_after_the_failure_the_move_can_be_tried_again(
+        self, web, funded_user, not_a_receipt, monkeypatch
+    ):
+        from ..services import intake_target
+
+        original = intake_target.add_stored_bytes
+        monkeypatch.setattr(
+            intake_target, 'add_stored_bytes', lambda *a, **k: (_ for _ in ()).throw(OSError('x'))
+        )
+        web.raise_request_exception = False
+        move(web, not_a_receipt)
+        monkeypatch.setattr(intake_target, 'add_stored_bytes', original)
+
+        response = move(web, not_a_receipt)
+
+        assert response.status_code == 302
+        assert W9Form.objects.filter(user=funded_user).count() == 1
+
+    def test_a_second_click_makes_one_w9_and_says_it_was_already_moved(
+        self, web, funded_user, not_a_receipt
+    ):
+        move(web, not_a_receipt)
+        second = move(web, not_a_receipt)
+
+        assert W9Form.objects.filter(user=funded_user).count() == 1
+        assert flashed(second)[-1] == 'This receipt was already moved or is in the Trash.'
+
+
+class TestTheReceiptPageQueries:
+    def test_offering_the_move_costs_a_handful_of_queries(
+        self, web, funded_user, not_a_receipt, django_assert_max_num_queries
+    ):
+        from apps.core import document_targets
+
+        web.get(detail_url(not_a_receipt))  # warm caches (content types, the session)
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        with CaptureQueriesContext(connection) as with_target:
+            assert 'Move to W-9 Tracker' in web.get(detail_url(not_a_receipt)).content.decode()
+        saved = dict(document_targets._targets)
+        document_targets._targets.clear()
+        try:
+            with CaptureQueriesContext(connection) as without:
+                web.get(detail_url(not_a_receipt))
+        finally:
+            document_targets._targets.update(saved)
+
+        # What W-9 Tracker's hooks add to every receipt page: pinned so a heavier hook is noticed.
+        assert len(with_target) - len(without) <= 5
+        with django_assert_max_num_queries(len(with_target)):
+            web.get(detail_url(not_a_receipt))
 
 
 class TestTheMovedFormEverywhere:

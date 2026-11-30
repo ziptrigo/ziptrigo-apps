@@ -256,7 +256,8 @@ def form_data(form: W9Form) -> dict[str, Any]:
         'status': form.status,
         'failure_reason': form.failure_reason,
         # A W-9 moved here from Receipts was added through the website: the API's `source` has no
-        # value of its own for it (the spec is unchanged).
+        # value of its own for it until the next major version (a new value in a response enum
+        # breaks clients with strict enums; the mapping is documented on `W9FormSchema`).
         'source': 'upload' if form.source == FormSource.RECEIPTS else form.source,
         'original_filename': form.safe_filename,
         'content_type': form.content_type,

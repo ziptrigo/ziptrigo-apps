@@ -38,6 +38,9 @@ def only_form(user) -> W9Form:
 
 
 class TestRegistration:
+    def test_it_says_in_its_own_words_when_to_move_a_document_here(self):
+        assert intake_target.TARGET.hint == "If it's a W-9, move it to W-9 Tracker."
+
     def test_w9_tracker_is_a_registered_target(self):
         target = document_targets.get('w9')
 
@@ -340,12 +343,31 @@ class TestFailureAfterTheObjectWasWritten:
             receive(funded_user)
         monkeypatch.setattr(fake_storage, 'delete_object', original)
 
-    def test_nothing_is_left_when_the_outer_transaction_rolls_back_the_row(self, funded_user):
-        """The row is part of the caller's transaction (the receipt's lock): the caller's rollback
-        removes it, and the reading it queued never runs."""
-        with pytest.raises(RuntimeError):
+
+class TestReceiveRefusesToRunInsideATransaction:
+    """`receive` writes its object and then owns the one transaction that records it: inside a
+    caller's transaction a rollback after it returned would leave the object behind with no row
+    (review of #377), so it refuses, before writing anything."""
+
+    def test_inside_a_transaction_it_raises_and_writes_nothing(self, funded_user, fake_storage):
+        with pytest.raises(RuntimeError, match='must not be called inside a database'):
             with transaction.atomic():
                 receive(funded_user)
-                raise RuntimeError('the caller failed')
 
+        assert fake_storage.objects == {}
         assert not W9Form.objects.filter(user=funded_user).exists()
+        assert not W9Account.objects.filter(user=funded_user).exists()
+
+    def test_inside_a_nested_savepoint_too(self, funded_user, fake_storage):
+        with transaction.atomic():
+            with transaction.atomic():
+                with pytest.raises(RuntimeError):
+                    receive(funded_user)
+
+        assert fake_storage.objects == {}
+
+    def test_outside_one_it_commits_row_and_object_together(self, funded_user, fake_storage):
+        receive(funded_user)
+
+        form = only_form(funded_user)
+        assert form.file_key in fake_storage.objects

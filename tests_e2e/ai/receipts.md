@@ -1445,6 +1445,8 @@ the fake W-9 reader reads it as Northwind Design LLC (W9-16).
 | 11 | With a balance of 0 (a negative credit adjustment in the admin, ADM), try a move whose cost is 1. | `You don't have enough credits to read the file in the new place.` with **Top up your credits**; nothing moved. Top up again. |
 | 12 | Receipts' vendor goes along: give the failed receipt of a second `w9-move2.pdf` upload a vendor (**Vendor** field, **Save**), move it. | The new W-9 opens with that vendor already in its **Vendor** field (not yet vetted until the W-9 is saved, W9-03). |
 | 13 | As `qa.other`, post to the receipt's move URL of `F` (`/receipts/<F's id>/move/w9/`, from the browser console with the CSRF token). | **404**; nothing moved. |
+| 14 | Open a failed W-9 receipt in two tabs, click **Move to W-9 Tracker** and confirm in tab 1, then in tab 2 (still showing the old page) confirm too. | Tab 2 comes back with `This receipt was already moved or is in the Trash.`; exactly one W-9 was made and the balance went down once. |
+| 15 | (Console) From a receipt's page post to its move URL with **no** `confirm_cost` (`fetch(url, {method: 'POST', headers: {'X-CSRFToken': ...}})`) and follow the message. | `Confirm the cost to move this receipt.` (not "now costs"); nothing moved or charged. |
 
 ## Out of scope
 
