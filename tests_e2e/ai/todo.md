@@ -1535,6 +1535,17 @@ with a `photo.png` file); paste the file helper (Test data > Files).
 | 6 | (Shell step) freeze the account's storage: `tests_e2e/ai/manage.py shell -c "from django.utils import timezone; from apps.todo.models import TodoAccount; TodoAccount.objects.update(frozen_at=timezone.now())"`, then reload. | The "Storage is paused" banner shows and **no** file has a preview. Open `/todo/attachments/<id of photo.png>/thumbnail/` directly: a plain 404 page and, after going to the task page, **no** red "Storage is paused" flash message came from it. Clear `frozen_at` again. |
 | 7 | Sign in as `qa.broke@example.com` (another context) and open `/todo/attachments/<id of photo.png>/thumbnail/`. | A 404 page: another user's file never gets a preview. A request for `scan.pdf`'s or `notes.txt`'s `.../thumbnail/` as `T2` is a 404 too. |
 
+### TODO-81 Checklists render as boxes everywhere (also without a `- `)
+
+**Purpose:** `[x]` / `[ ]` lines become checkboxes in a description, a comment, and the same way in Notes and a transfer message.
+**Preconditions:** a task `T3` signed in as the usual user.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Edit `T3`'s description to `Check:` + blank line + `[x] Power`, `[ ] Car insurance`, `[ ] Renters insurance` (three lines, no `- `), save. | The description shows three real checkboxes (the first ticked) with no bullet, the box aligned where a bullet would be and a small gap before the text; no literal `[x]` brackets. |
+| 2 | Tick the second box. Reopen the editor. | The source now reads `[x] Car insurance` and the line stays without `- `. |
+| 3 | Switch to dark mode. | The boxes are dark (greyed when disabled, as in a comment or shared note; the accent colour shows on an editable description); the same boxes look identical in a comment with `- [ ] a`, in a note (Notes) and in a file transfer message preview. |
+
 ## Out of scope
 
 - **Tasks added by email.** Mail to the `todo+<code>@` address reaches the site only through SES, which drops it

@@ -1730,6 +1730,18 @@ image labels), `limits.py` (the length guard), and the public `render.py`, `plai
   tokens; `xcode` needs none). `apps/core/tests/test_highlight_css.py` fails while the committed file
   differs (re-run the command after a Pygments upgrade too) and asserts every emitted colour is >= 4.5:1.
   `pygments` is a runtime dependency.
+- **Checklist look is shared** (issue #368). The checklist markup is the same for every app, so its CSS is too:
+  `core/css/markdown.css` (loaded by `core/base.html`) styles `li.task-list-item` / `input.task-list-item-checkbox`
+  (no bullet, the box pulled over the list indent, a gap, accent colour, dark `color-scheme`). **No app stylesheet or
+  template repeats those rules** (a test fails on `task-list-item` in any other app `.css` or template; the margin assumes lists with 1.5rem of left padding, and disabled boxes are dimmed explicitly); Notes' `.note-body`, file
+  transfer's `.ft-message` / `.ft-markdown`, and To-do's `.todo-description` / `.todo-markdown` carry only their own
+  typography. **A line that is only `[ ] text` / `[x] text` (no `- `) is a checklist item too**
+  (`tasklist.bare_checkboxes_to_items`, a core rule before `normalize` that inserts `- ` into the source: lines stay
+  lines, so `toggle_checklist_item` still edits the very line; fenced blocks (closed only by the same character, at least as long, nothing after it), indented and quoted
+  lines are left alone; lines are split like markdown-it does, `tasklist.LINES`, shared with `checklist.py`). **Behaviour
+  changes this brought:** a bare `[ ] x` line now breaks out of a block quote and is no setext heading text; in existing
+  Notes and To-do text, bare `[x]` lines become clickable boxes and plain text/search text drop the brackets (the stored
+  `*_text` search columns update when a row is next saved); type `\[ ]` for literal brackets.
 - **Supported syntax, exactly:** paragraphs, `*italic*`/`_italic_`, `**bold**`/`__bold__`,
   `` `code` ``, fenced and indented code blocks, headings `#` to `######` (no `id`, no anchors),
   ordered and unordered (nested) lists, checklists, block quotes, horizontal rules, links, bare

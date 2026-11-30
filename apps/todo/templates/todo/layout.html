@@ -7,8 +7,7 @@
    load SortableJS and the shared helper (core/partials/sortable_script.html) in `todo_js_libs`. {% endcomment %}
 {% block content %}
 {% comment %} `data-scroll-hint` (tasks.js sets `data-more-right` while there is more to scroll to): on a phone the menus are
-   horizontal scrollers with no scrollbar, so the last visible item fades out as the hint. The checkbox rule gives the
-   checklist boxes of a rendered Markdown text the dark native look (they stayed white on the dark card), and a label chip
+   horizontal scrollers with no scrollbar, so the last visible item fades out as the hint. The label chip rule gives a label chip
    its lightened text colour (`--chip-dark`, `todo_ui.dark_mode_color`: the raw colour can be unreadable on the dark card). {% endcomment %}
 <style>
 @media (max-width: 767px) {
@@ -17,7 +16,6 @@
         mask-image: linear-gradient(to right, #000 calc(100% - 3rem), transparent);
     }
 }
-.dark input.task-list-item-checkbox { color-scheme: dark; }
 .dark .label-chip { color: var(--chip-dark) !important; }
 </style>
 <div x-data="confirmModal" class="container mx-auto px-4 py-6 max-w-6xl">

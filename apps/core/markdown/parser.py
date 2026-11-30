@@ -17,7 +17,7 @@ from mdit_py_plugins.tasklists import tasklists_plugin
 
 from .references import install_references
 from .renderer import install_extended_renderer, install_renderer
-from .tasklist import install_checkbox_numbering
+from .tasklist import install_bare_checkboxes, install_checkbox_numbering
 
 #: The prefix of a `www.` link, which linkify-it only knows as one kind of its "fuzzy" links.
 _WWW = 'www.'
@@ -85,6 +85,7 @@ def build_parser(profile: str = BASIC) -> MarkdownIt:
     _configure_linkify(md.linkify)
     # Boxes render disabled: toggling goes through the caller's own endpoint.
     md.use(tasklists_plugin, enabled=False, label=False)
+    install_bare_checkboxes(md)
     install_references(md)
     install_checkbox_numbering(md)
     install_renderer(md)

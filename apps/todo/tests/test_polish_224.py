@@ -4,9 +4,11 @@ the blocked banner, the sidebar's copy of the filters, and the small copy and ma
 
 import re
 from datetime import time, timedelta
+from pathlib import Path
 
 import pytest
 from django.contrib import admin
+from django.contrib.staticfiles import finders
 from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
@@ -350,9 +352,10 @@ class TestSmallerFixes:
         assert '[data-scroll-hint][data-more-right="true"]' in page
 
     def test_checklist_boxes_get_the_dark_native_look(self, web):
-        assert '.dark input.task-list-item-checkbox { color-scheme: dark; }' in text(
-            web.get(reverse('todo:today'))
-        )
+        # Issue #368: the rule moved to core's shared markdown.css, which every page loads.
+        assert 'core/css/markdown.css' in text(web.get(reverse('todo:today')))
+        css = Path(finders.find('core/css/markdown.css')).read_text()
+        assert '.dark input.task-list-item-checkbox { color-scheme: dark;' in css
 
 
 class TestAdminCopy:

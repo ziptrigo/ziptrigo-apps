@@ -3,8 +3,10 @@
 import re
 import threading
 import time
+from pathlib import Path
 
 import pytest
+from django.contrib.staticfiles import finders
 from django.template import Context, Template
 from django.utils.safestring import SafeString
 
@@ -639,6 +641,84 @@ def test_only_real_checklist_items_get_a_box():
 def test_checkbox_text_is_kept():
     html = render('- [ ] buy **milk**')
     assert '> buy <strong>milk</strong></li>' in html
+
+
+def test_every_page_loads_the_shared_markdown_stylesheet():
+    """Issue #368: the checklist look lives in core/css/markdown.css, not in each app's CSS."""
+    css = Path(finders.find('core/css/markdown.css')).read_text()
+    assert 'li.task-list-item' in css and 'input.task-list-item-checkbox' in css
+    template = Template("{% extends 'core/base.html' %}").render(Context({}))
+    assert 'core/css/markdown.css' in template
+    apps_dir = Path(__file__).resolve().parents[2]
+    others = [
+        *apps_dir.glob('*/static/**/*.css'),
+        *apps_dir.glob('*/templates/**/*.html'),
+    ]
+    assert others
+    for path in others:
+        if path.name != 'markdown.css':
+            assert 'task-list-item' not in path.read_text(), path
+
+
+def test_bare_checkbox_lines_are_checklist_items():
+    """Issue #368: `[x] Power` without a `- ` renders as a box, like `- [x] Power`."""
+    doc = 'Check:\n\n[x] Power\n[ ] Car'
+    html = render(doc)
+    assert re.findall(r'data-index="(\d+)"', html) == ['0', '1']
+    assert html.count('<li class="task-list-item">') == 2
+    assert count_checklist_items(doc) == 2
+    assert toggle_checklist_item(doc, 1, True).split('\n')[3] == '[x] Car'
+    assert to_plain_text(doc).count('[') == 0
+
+
+def test_bare_checkbox_lines_in_code_or_without_text_stay_text():
+    html = render('```\n[ ] code\n```\n\n    [ ] indented code\n\n[ ]\n\n[x]: https://example.com')
+    assert '<input' not in html
+
+
+@pytest.mark.parametrize('sep', ['\u2028', '\u2029', '\x0c', '\x0b', '\x85'])
+def test_bare_checkbox_rule_splits_lines_like_markdown_it(sep):
+    """Only \\n, \\r\\n and \\r end a line: `foo<sep>[ ] bar` is one line, no `- ` inserted."""
+    html = render(f'foo{sep}[ ] bar')
+    assert '<input' not in html and '<li' not in html
+    assert count_checklist_items(f'foo{sep}[ ] bar') == 0
+
+
+def test_bare_checkbox_in_a_longer_fence_stays_code():
+    doc = '````\n```\n[ ] still code\n```\n[ ] also code\n````\n\n[ ] real'
+    html = render(doc)
+    assert html.count('<input') == 1
+    assert count_checklist_items(doc) == 1
+    assert '- [ ]' not in render('~~~\n[ ] a\n```\n[ ] b\n~~~')
+
+
+def test_a_fence_with_text_after_it_does_not_close():
+    html = render('```\n[ ] a\n``` not a closer\n[ ] b\n```\n\n[ ] c')
+    assert html.count('<input') == 1
+
+
+@pytest.mark.parametrize('eol', ['\r\n', '\r'])
+def test_bare_checkboxes_with_other_line_endings(eol):
+    doc = eol.join(['Check:', '', '[x] Power', '[ ] Car'])
+    assert count_checklist_items(doc) == 2
+    assert toggle_checklist_item(doc, 1, True) == doc.replace('[ ] Car', '[x] Car')
+    assert toggle_checklist_item(doc, 0, False) == doc.replace('[x] Power', '[ ] Power')
+
+
+def test_bare_checkbox_continuing_a_list_item_nests():
+    doc = '- a\n  [ ] b'
+    assert count_checklist_items(doc) == 1
+    assert '<ul>' in render(doc).split('<li>', 1)[1]
+
+
+def test_bare_checkbox_edge_cases():
+    assert count_checklist_items('[x]\tTab') == 1
+    assert count_checklist_items('[X] Upper') == 1
+    html = render('- [ ] one\n[x] two\n- [x] three')
+    assert re.findall(r'data-index="(\d+)"', html) == ['0', '1', '2']
+    assert [m for m in re.findall(r'(checked)', html)] == ['checked', 'checked']
+    # `\[ ]` keeps the brackets literal.
+    assert '<input' not in render('\\[ ] literal')
 
 
 # --- Sanitising ---------------------------------------------------------------------------------
