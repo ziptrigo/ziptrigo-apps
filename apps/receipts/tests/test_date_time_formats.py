@@ -47,7 +47,7 @@ def test_the_dashboard_row_and_detail_follow_the_format(
 ):
     set_display_formats(funded_user, date_format=date_format, time_format=time_format)
 
-    rows = body(web.get(reverse('receipts:dashboard')))
+    rows = body(web.get(reverse('receipts:dashboard') + '?date_range=any'))
     detail = body(web.get(reverse('receipts:detail', args=[receipt.pk])))
 
     assert dated in rows

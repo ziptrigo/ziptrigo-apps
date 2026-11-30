@@ -142,6 +142,14 @@ window.BAD_PNG = '...'; window.HUGE_PNG = '...';
 
 Example: `rcptPick([{ name: 'staples-1.png', type: 'image/png', base64: PNG_A }])`.
 
+### The dashboard opens on the last 30 days
+
+`/receipts/` with no date parameter shows only receipts dated in the **last 30 days** (the **Receipt
+date** select reads **Last 30 days**; undated receipts and older ones are hidden). **Choosing "All"
+puts `date_range=any` in the URL.** Cases written before this default say "all rows" for `/receipts/`:
+open it with `?date_range=any` (or choose **All**) unless the case says otherwise; where a case
+expects the bare URL `/receipts/` after choosing **All**, read `/receipts/?date_range=any`.
+
 ### Accounts and names used
 
 | Item | Value |
@@ -178,7 +186,7 @@ Example: `rcptPick([{ name: 'staples-1.png', type: 'image/png', base64: PNG_A }]
 | 1 | Go to `/receipts/`. | Page title "Receipts - ZipTrigo", heading **Receipts**, the **Upload** button top right (no **Export CSV** or **Download files**: they are in the account page's App actions, RCPT-63). |
 | 2 | Read the address strip under the heading. | "Email receipts to" followed by an address of the form `receipts+xxxxxxxx@ziptrigo.com` (8 lowercase letters/digits, none of `i l o 0 1`), a **Copy** button and a **Settings ->** link. **Record** it as `ADDR1`. |
 | 3 | Look at the tabs row. | Tabs **All** (underlined, current), **Needs review**, **Processing**, **Failed**, **Duplicates**, none with a count badge. On the right **Vendors** (no "to vet" badge) and **Trash** (no number). |
-| 4 | Look at the filters. | Search box with placeholder "Search vendor, notes or amount"; **Category** select with "All categories", "Uncategorized", then the 12 defaults in this order: Advertising & marketing, Bank & payment fees, Equipment, Meals & entertainment, Office supplies, Professional services, Rent & utilities, Software & subscriptions, Phone & internet, Travel, Vehicle & fuel, Other; **Receipt date** select with All, Last 15 days, Last 30 days, This month, This quarter, This year, Custom. No date fields are visible. |
+| 4 | Look at the filters. | Search box with placeholder "Search vendor, notes or amount"; **Category** select with "All categories", "Uncategorized", then the 12 defaults in this order: Advertising & marketing, Bank & payment fees, Equipment, Meals & entertainment, Office supplies, Professional services, Rent & utilities, Software & subscriptions, Phone & internet, Travel, Vehicle & fuel, Other; **Receipt date** select with All, Last 15 days, Last 30 days, This month, This quarter, This year, Custom; **Last 30 days** is selected (the default). No date fields are visible. |
 | 5 | Look at the list. | Header row: **Receipt date** (sortable), Vendor, **Added** (sortable), Category, Amount, Status. One empty-state row: "No receipts yet. Upload one, or email it to your address above." |
 | 6 | Look for **Export CSV** and **Download files**. | Neither is on the dashboard (they moved to `/account/` > Apps > App actions, RCPT-63). The **Exports** link is still next to Vendors and Trash. |
 | 7 | Reload the page. | Same address `ADDR1` (the account is not recreated). |
@@ -484,7 +492,7 @@ but is refused by `complete` and kept as a failed receipt, uncharged.
 | 3 | Choose **Custom**. | Two date fields (text boxes with calendar buttons, aria-labels "Receipt date from" / "Receipt date to", placeholder `mm/dd/yyyy`) appear, enabled. |
 | 4 | Type `06/01/2025` in from and `07/31/2025` in to (Tab after each; ISO `2025-06-01` works too). | Only R1. The boxes read `06/01/2025` and `07/31/2025`. URL has `date_from=2025-06-01&date_to=2025-07-31` and **no** `date_range`. |
 | 5 | Reload. | **Custom** is selected, both dates kept, only R1. |
-| 6 | Choose **All**. | Date inputs hidden; all 5 rows; URL `/receipts/`. |
+| 6 | Choose **All**. | Date inputs hidden; all 5 rows; URL `/receipts/?date_range=any`. Choose **Last 30 days** again: the URL goes back to `/receipts/`. Open `/receipts/` fresh: **Last 30 days** is selected (the default). |
 
 ### RCPT-27 Sorting by receipt date and by added
 
@@ -814,13 +822,13 @@ up at sign-in) and `T20` the date 20 days before it.
 | # | Action | Expected result |
 |---|---|---|
 | 1 | On `J1` set **Receipt date** `TODAY` and **Notes** `rangecheck`, **Save**. On `W1` set `T20` and the same note. On `A1` set January 1 of this year and the same note. | Three "Saved." flashes. |
-| 2 | On `/receipts/` search `rangecheck`. | Exactly `J1`, `W1`, `A1`, newest receipt date first. |
+| 2 | On `/receipts/?date_range=any` search `rangecheck`. | Exactly `J1`, `W1`, `A1`, newest receipt date first. (Opened with no `date_range`, only `J1` and `W1` show: the default is Last 30 days.) |
 | 3 | Choose **Last 15 days**. | Only `J1`. URL `date_range=last_15_days` (with `q=rangecheck`). |
 | 4 | Choose **Last 30 days**. | `J1` and `W1`. |
 | 5 | Choose **This month**. | `J1`, plus `W1` only if `T20` is in this month, plus `A1` only if this month is January. |
 | 6 | Choose **This quarter**. | Those dated in the current calendar quarter (Jan-Mar, Apr-Jun, Jul-Sep or Oct-Dec). |
 | 7 | Choose **This year**. | All three (`W1` only if `T20` is still this year). |
-| 8 | Choose **Custom**, set only the **from** date to `T20` (leave **to** empty). | `J1` and `W1`; the URL has `date_from` and no `date_to` or `date_range`. |
+| 8 | Choose **Custom**, set only the **from** date to `T20` (leave **to** empty). | `J1` and `W1`; the URL has `date_from` and no `date_to` or `date_range`. (Choosing Custom with both dates empty means every date: the URL becomes `date_range=any`.) |
 | 9 | Clear **from**, set only **to** = January 1 of this year. | Only `A1`. |
 | 10 | Open `/receipts/?q=rangecheck&date_from=<TODAY>`. | **Custom** selected with that date: only `J1` (dates without a `date_range` mean Custom). |
 | 11 | Open `/receipts/?q=rangecheck&date_range=any&date_from=<TODAY>`. | **All** selected, the date fields hidden, all three listed ("All" wins over the left-over date). |

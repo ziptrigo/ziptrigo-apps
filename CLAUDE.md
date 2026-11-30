@@ -4936,7 +4936,16 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     every request, so a "This month" link stays relative, and ignores the date inputs; dates without
     a `date_range` -- older links, and the canonical URL of a custom range -- mean Custom, while
     "All" sends an explicit `date_range=any` that wins over them: picking it fires the list
-    request before Alpine disables the date inputs, so the old dates still arrive), sortable
+    request before Alpine disables the date inputs, so the old dates still arrive. **The dashboard
+    opens on Last 30 days** (issue #363): the page, `receipt_list` and the page-level views call
+    `parse_filters(request, default_range=DASHBOARD_DATE_RANGE)`, so with no `date_range`, `date_from`
+    or `date_to` the range is `last_30_days`; the canonical `params` leave that default out of the
+    URL and spell **`date_range=any`** out for All (and for a Custom range with no dates, which is
+    every date). Links that mean "every receipt" therefore carry it: the Vendors page's receipt count
+    link (`vendor_cell.html`, `vendor_pages`' card link) and Reports' `dashboard_query`. `parse_filters`'
+    default is still every date for the other callers -- the CSV export (`/receipts/export.csv`), the
+    Download files dialog and the account page's block, which always post their own `date_range` --, and
+    the JWT API and CLI are unchanged), sortable
     Receipt date (default newest first, undated on top) and Added columns, 25 per page, a
     "Vendors" link (with the number to vet) next to Trash and the vendor filter chip (see "Vendors").
     `forms.parse_filters` reads the query string *leniently* (a bad value is dropped) into

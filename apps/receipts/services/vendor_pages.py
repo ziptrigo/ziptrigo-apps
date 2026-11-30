@@ -127,6 +127,6 @@ def vendor_section(user: User, vendor: Vendor) -> VendorSection:
             'live_count': counts['live'],
             'trashed_count': counts['trashed'],
         },
-        link_url=f'{reverse("receipts:dashboard")}?vendor={vendor.pk}',
+        link_url=f'{reverse("receipts:dashboard")}?vendor={vendor.pk}&date_range=any',
         link_label='View receipts',
     )

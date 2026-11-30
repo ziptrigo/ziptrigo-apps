@@ -21,6 +21,7 @@ from apps.core import ratelimit
 from apps.core.htmx import is_htmx
 
 from ..forms import DATE_RANGES, PAGE_SIZE, TABS, ParsedFilters, parse_filters
+from ..forms.filters import DASHBOARD_DATE_RANGE
 from ..models import IN_PROGRESS_STATUSES, ReceiptCategory, ReceiptStatus, Vendor
 from ..services import (
     dashboard_counts,
@@ -147,7 +148,7 @@ def _list_context(request: AuthenticatedHttpRequest, parsed: ParsedFilters) -> d
 @require_GET
 @ensure_csrf_cookie
 def dashboard(request: AuthenticatedHttpRequest) -> HttpResponse:
-    parsed = parse_filters(request)
+    parsed = parse_filters(request, default_range=DASHBOARD_DATE_RANGE)
     context = _list_context(request, parsed)
     context.update(
         {
@@ -166,7 +167,7 @@ def dashboard(request: AuthenticatedHttpRequest) -> HttpResponse:
 @require_GET
 def receipt_list(request: AuthenticatedHttpRequest) -> HttpResponse:
     """The list partial. Opened directly (not by htmx) it goes to the full page instead."""
-    parsed = parse_filters(request)
+    parsed = parse_filters(request, default_range=DASHBOARD_DATE_RANGE)
     if not is_htmx(request):
         query = parsed.query(page=request.GET.get('page'))
         return redirect(_with_query(reverse('receipts:dashboard'), query))

@@ -23,6 +23,9 @@ from apps.core.date_ranges import (
 
 from ..services.filters import DEFAULT_SORT, SORTS, UNCATEGORIZED, ReceiptFilters
 
+#: The dashboard opens on the last 30 days. Exports, the account page's block and the API don't.
+DASHBOARD_DATE_RANGE = 'last_30_days'
+
 #: Receipts per dashboard page, like the credits history.
 PAGE_SIZE = 25
 
@@ -87,15 +90,23 @@ class ParsedFilters:
     @property
     def is_filtered(self) -> bool:
         """Whether anything but the default view is selected (for the empty-state wording)."""
-        return any(
-            key in self.params
-            for key in ('status', 'q', 'category', 'vendor', 'date_range', 'date_from', 'date_to')
-        )
+        if self.filters.date_from or self.filters.date_to:
+            return True  # a date range narrows the list, the dashboard's default one included
+        return any(key in self.params for key in ('status', 'q', 'category', 'vendor'))
 
 
-def parse_filters(request: HttpRequest, data: Mapping[str, str] | None = None) -> ParsedFilters:
+def parse_filters(
+    request: HttpRequest,
+    data: Mapping[str, str] | None = None,
+    *,
+    default_range: str = DATE_RANGE_ANY,
+) -> ParsedFilters:
     """The filters of `request.GET`, or of `data` (a POST's `request.POST` that carries them as
-    hidden fields, like the "Download files" dialog's)."""
+    hidden fields, like the "Download files" dialog's).
+
+    `default_range` is the date range when the query names none (no `date_range`, `date_from` or
+    `date_to`). The dashboard passes `DASHBOARD_DATE_RANGE`; the canonical `params` then leave
+    that default out and spell `date_range=any` out when "All" is chosen."""
     form = ReceiptFilterForm(request.GET if data is None else data)
     form.is_valid()  # leniently: `cleaned_data` keeps the valid fields
     data = form.cleaned_data
@@ -110,7 +121,7 @@ def parse_filters(request: HttpRequest, data: Mapping[str, str] | None = None) -
     date_to = data.get('date_to')
     if not date_range:
         # Dates without a range: a link from before the dropdown existed.
-        date_range = DATE_RANGE_CUSTOM if date_from or date_to else DATE_RANGE_ANY
+        date_range = DATE_RANGE_CUSTOM if date_from or date_to else default_range
     if date_range not in (DATE_RANGE_ANY, DATE_RANGE_CUSTOM):
         date_from, date_to = resolve_date_range(date_range, timezone.localdate())
     elif date_range == DATE_RANGE_ANY:
@@ -132,8 +143,15 @@ def parse_filters(request: HttpRequest, data: Mapping[str, str] | None = None) -
             params['date_from'] = date_from.isoformat()
         if date_to:
             params['date_to'] = date_to.isoformat()
-    elif date_range != DATE_RANGE_ANY:
+    elif date_range != default_range:
         params['date_range'] = date_range
+    if (
+        date_range == DATE_RANGE_CUSTOM
+        and not (date_from or date_to)
+        and default_range != DATE_RANGE_ANY
+    ):
+        # A custom range without dates is every date, which is no longer what a bare query means.
+        params['date_range'] = DATE_RANGE_ANY
     if sort != DEFAULT_SORT:
         params['sort'] = sort
 

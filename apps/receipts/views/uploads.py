@@ -53,7 +53,8 @@ def upload_page(request: AuthenticatedHttpRequest) -> HttpResponse:
             'complete_url_template': reverse(
                 'receipts:upload-complete', args=['00000000-0000-0000-0000-000000000000']
             ),
-            'list_url': reverse('receipts:dashboard'),
+            # A new upload has no date until it is read, so "Go to receipts" shows every date.
+            'list_url': reverse('receipts:dashboard') + '?date_range=any',
         },
     )
 

@@ -69,15 +69,19 @@ class ParsedReport:
 
     def dashboard_query(self, **extra: str) -> str:
         """The Receipts dashboard's query for the same receipt dates (plus `extra`, a vendor or
-        category). The dashboard's own default is every date, so this year is spelled out."""
+        category). The dashboard's own default is the last 30 days, so every date is spelled out."""
         params: dict[str, str] = {}
-        if self.date_range == DATE_RANGE_CUSTOM:
+        if self.date_range == DATE_RANGE_CUSTOM and (
+            self.filters.date_from or self.filters.date_to
+        ):
             if self.filters.date_from:
                 params['date_from'] = self.filters.date_from.isoformat()
             if self.filters.date_to:
                 params['date_to'] = self.filters.date_to.isoformat()
-        elif self.date_range != DATE_RANGE_ANY:
-            params['date_range'] = self.date_range
+        else:
+            params['date_range'] = (
+                DATE_RANGE_ANY if self.date_range == DATE_RANGE_CUSTOM else self.date_range
+            )
         params.update(extra)
         return urlencode(params)
 
