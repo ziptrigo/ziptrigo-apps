@@ -123,16 +123,27 @@ window.ztMergeMove = function (button, delta) {
             });
         }
 
+        function setBusy(on) {
+            busy = on;
+            // A drag or an arrow key while a save is in flight would be dropped: no input then.
+            list.style.pointerEvents = on ? 'none' : '';
+            list.setAttribute('aria-busy', on ? 'true' : 'false');
+        }
+
+        list.addEventListener('keydown', function (event) {
+            if (busy) { event.preventDefault(); event.stopPropagation(); }
+        }, true);
+
         function fail(html) {
             restore();
             if (slot) slot.innerHTML = html || problem;
-            busy = false;
+            setBusy(false);
         }
 
         function save() {
             const order = numbers();
             if (busy || order.join() === saved.join()) return;
-            busy = true;
+            setBusy(true);
             const body = new URLSearchParams();
             order.forEach(function (number) { body.append('order', number); });
             body.append('current', list.dataset.current || '1');
@@ -152,7 +163,12 @@ window.ztMergeMove = function (button, delta) {
                     window.location.assign(target);
                     return null;
                 }
-                return response.text().then(fail);
+                // Only our own 422 / 429 message partials are shown; anything else is a generic line.
+                if (response.status === 422 || response.status === 429) {
+                    return response.text().then(fail);
+                }
+                fail('');
+                return null;
             }).catch(function () { fail(''); });
         }
 

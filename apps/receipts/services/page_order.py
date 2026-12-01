@@ -13,7 +13,10 @@ touched and no renumbering step is needed.
 
 A receipt merged before page 1 kept an origin has none for it: when that file leaves the front its
 snapshot is taken from the receipt as it is now (the merged details), which is what a split then
-gives it.
+gives it. A merged receipt is never `failed`, so that snapshot cannot say whether the file was
+readable; `_front_origin` records `unsupported_type` / `too_large` when the file is missing, of a
+type the site does not read or over the size limit today. The remaining risk (a file that failed
+for an `extraction` reason is not recorded) only means a re-read is offered for it.
 
 Nothing is read again, charged or refunded, no byte moves (`stored_bytes` is unchanged) and the
 receipt's own details (vendor, amount, ...) stay as they are. Lock order is the merge's: the
@@ -26,7 +29,13 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import Http404
 
-from ..models import IN_PROGRESS_STATUSES, Receipt, ReceiptPage
+from ..models import (
+    IN_PROGRESS_STATUSES,
+    FailureReason,
+    Receipt,
+    ReceiptPage,
+    ReceiptsSettings,
+)
 from .merging import CHANGED_MESSAGE, snapshot
 
 #: The file columns that move together (a receipt and a page name them the same).
@@ -41,6 +50,20 @@ _FILE_FIELDS = (
     'upload_checksum_sha256',
     'inbound_email_id',
 )
+
+
+def _front_origin(receipt: Receipt) -> dict:
+    """What page 1 was before the merge: the stored origin, else (a receipt merged before it was
+    kept) a snapshot of the receipt now, with the file's own unreadability filled in."""
+    if receipt.first_page_origin:
+        return receipt.first_page_origin
+    origin = snapshot(receipt)
+    config = ReceiptsSettings.load()
+    if not receipt.file_key or receipt.content_type not in config.allowed_types_list():
+        origin['failure_reason'] = FailureReason.UNSUPPORTED_TYPE
+    elif receipt.size_bytes > config.max_file_bytes:
+        origin['failure_reason'] = FailureReason.TOO_LARGE
+    return origin
 
 
 def _clean_order(receipt: Receipt, order: list[Any]) -> list[int]:
@@ -106,7 +129,8 @@ def reorder_pages(receipt: Receipt, order: list[Any]) -> Receipt:
         bundles: dict[int, dict[str, Any]] = {
             1: {
                 **{name: getattr(locked, name) for name in _FILE_FIELDS},
-                'origin': locked.first_page_origin or snapshot(locked),
+                # Only needed when page 1 moves (`_front_origin` may read the settings).
+                'origin': _front_origin(locked) if numbers[0] != 1 else {},
                 'source': locked.first_page_source_id,
             }
         }
@@ -133,12 +157,15 @@ def reorder_pages(receipt: Receipt, order: list[Any]) -> Receipt:
                 row.origin = bundle['origin']
                 row.source_receipt_id = bundle['source']
                 row.save(update_fields=[*_FILE_FIELDS, 'origin', 'source_receipt_id'])
-        locked.save(
-            update_fields=[
-                *_FILE_FIELDS,
-                'first_page_origin',
-                'first_page_source_id',
-                'updated_at',
-            ]
-        )
+        if numbers[0] == 1:  # page 1 did not change: only the other rows were rewritten
+            locked.save(update_fields=['updated_at'])
+        else:
+            locked.save(
+                update_fields=[
+                    *_FILE_FIELDS,
+                    'first_page_origin',
+                    'first_page_source_id',
+                    'updated_at',
+                ]
+            )
     return Receipt.objects.select_related('category', 'vendor_ref').get(pk=receipt.pk)

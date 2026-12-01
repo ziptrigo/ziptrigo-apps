@@ -438,13 +438,22 @@ def merge_receipts(
                 preview_size_bytes=receipt.preview_size_bytes,
                 sha256=receipt.sha256,
                 upload_checksum_sha256=receipt.upload_checksum_sha256,
-                origin=snapshot(receipt),
+                # A receipt that was merged (and maybe reordered) keeps what its page 1 was and
+                # whose it was; its own file, if it is not in front, is one of its pages below.
+                origin=receipt.first_page_origin or snapshot(receipt),
                 inbound_email_id=receipt.inbound_email_id,
-                source_receipt_id=receipt.pk,
+                source_receipt_id=receipt.first_page_source_id or receipt.pk,
             )
             for page in ReceiptPage.objects.filter(receipt=receipt).order_by('number'):
                 number += 1
-                ReceiptPage.objects.filter(pk=page.pk).update(receipt=survivor, number=number)
+                # A page with no source is the receipt's own file (moved off the front by
+                # reordering); the receipt is deleted below, so its id is kept on the page and
+                # `folded_into` finds the survivor from the old id.
+                ReceiptPage.objects.filter(pk=page.pk).update(
+                    receipt=survivor,
+                    number=number,
+                    source_receipt_id=page.source_receipt_id or receipt.pk,
+                )
             arrived = max((t for t in (receipt.last_page_at, receipt.created_at) if t is not None))
             last_page_at = arrived if last_page_at is None else max(last_page_at, arrived)
 
@@ -587,14 +596,12 @@ def split_receipt(receipt: Receipt, numbers: list[Any]) -> SplitResult:
             locked.merged_at = None
             locked.merge_seen_at = None
             locked.last_page_at = None
-            locked.first_page_origin = {}  # one page again: the next merge takes a new snapshot
-            update_fields += [
-                'merge_kind',
-                'merged_at',
-                'merge_seen_at',
-                'last_page_at',
-                'first_page_origin',
-            ]
+            update_fields += ['merge_kind', 'merged_at', 'merge_seen_at', 'last_page_at']
+            if locked.first_page_source_id is None:
+                # Page 1 is the receipt's own file: the next merge takes a new snapshot. A foreign
+                # file in front keeps its origin and source (they still describe it).
+                locked.first_page_origin = {}
+                update_fields.append('first_page_origin')
         else:
             locked.merge_seen_at = locked.merge_seen_at or now
             update_fields.append('merge_seen_at')

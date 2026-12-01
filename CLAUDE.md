@@ -4874,12 +4874,18 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     the rows**: for each position the row (or, for position 1, the `Receipt`) is rewritten with the file columns it now holds (name, type, keys,
     sizes, checksums, `inbound_email`) together with what travels with the file: its **origin** (`ReceiptPage.origin` /
     **`Receipt.first_page_origin`**, new: page 1's own "before the merge" snapshot, set by `merge_receipts` from `snapshot(survivor)` when
-    empty, never overwritten by a later merge, cleared when a split leaves one page) and its **source id** (`ReceiptPage.source_receipt_id` /
+    empty, never overwritten by a later merge, cleared when a split leaves one page **whose page 1 is the receipt's own file**: a foreign file in front keeps its origin and source) and its **source id** (`ReceiptPage.source_receipt_id` /
     **`Receipt.first_page_source_id`**, new, `null` for the survivor's own file, whose id is the receipt's). `pages.folded_into` looks at both
-    columns, so an old id of a page now at the front still finds the merged receipt (**limit:** if a receipt that has a `first_page_source_id`
-    is itself merged into another, that id is no longer found: its file becomes a plain page whose source is the receipt that was folded). A
+    columns, so an old id of a page now at the front still finds the merged receipt. **Merging a receipt R that was itself reordered** keeps
+    both ids findable: R's page 1 becomes a page with `origin = R.first_page_origin or snapshot(R)` and `source_receipt_id =
+    R.first_page_source_id or R.pk`, and each of R's own pages with no source (R's own file, moved off the front) gets `source_receipt_id =
+    R.pk` as it is moved, so `folded_into` resolves both the foreign file's id and R's. A
     receipt merged before `first_page_origin` existed has none: the first time its page 1 moves off the front the receipt's current snapshot
-    (the merged details) is used as that file's origin, and a reorder that leaves page 1 in place leaves it empty. Split after any reorder gives each
+    (the merged details) is used as that file's origin (`page_order._front_origin`, which also records `unsupported_type` / `too_large` when the
+    file is missing, of a type the site doesn't read or over the size limit; a file that failed for another reason is not known: remaining
+    risk, a re-read is simply offered), and a reorder that leaves page 1 in place leaves it empty and writes only `updated_at` on the receipt.
+    `merge.js` shows a server message only for a 422/429 (anything else is "Could not save the new order.") and ignores input while a save is
+    in flight. Split after any reorder gives each
     page back the details it had (the restored receipt keeps its old id when free). Nothing is read again, charged or refunded, no byte moves
     (`stored_bytes` unchanged, no S3 call), the receipt's own details stay as they are, and exports, reading and downloads simply list the pages
     in their new order. API: `POST /api/receipts/receipts/{id}/pages/reorder` (`ReceiptPageOrderSchema` `{order}`, 2 to 20 numbers,

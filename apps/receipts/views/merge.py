@@ -9,9 +9,10 @@
 - `merge_pick` (`/receipts/<id>/merge/`): from a receipt's page, the list of receipts to merge it
   with (likely ones first, searchable).
 - `split` (`/receipts/<id>/split/`): GET the dialog, POST take the ticked pages out.
-- `reorder_pages` (`POST /receipts/<id>/pages/reorder/`): the thumbnails strip's drag and drop; `order`
-  holds the current page numbers in the new sequence, `current` the page the preview shows (the
-  answer is an `HX-Redirect` to the page, still showing that file at its new number). No dialog.
+- `reorder_pages` (`POST /receipts/<id>/pages/reorder/`): the thumbnails strip's drag and drop;
+  `order` holds the current page numbers in the new sequence, `current` the page the preview shows
+  (the answer is an `HX-Redirect` to the page, still showing that file at its new number). No
+  dialog.
 - `merge_seen`: dismiss the dashboard's notice of an automatic merge.
 
 Rules live in `services.merging`; a refusal is a 422 whose message goes to the dialog's slot, like
@@ -364,6 +365,9 @@ def reorder(request: AuthenticatedHttpRequest, receipt_id: str) -> HttpResponse:
         try:
             reorder_pages(receipt, order)
         except ValidationError as exc:
+            if not is_htmx(request):
+                messages.error(request, exc.messages[0])
+                return redirect('receipts:detail', receipt_id=receipt.pk)
             return message_response(request, message_lines(exc), retarget='#page-order-msg')
     try:
         shown = int(request.POST.get('current', '1'))

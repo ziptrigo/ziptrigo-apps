@@ -7,6 +7,8 @@ from uuid import UUID
 from ninja import Schema
 from pydantic import ConfigDict, Field
 
+from ..models.page import MAX_PAGES
+
 
 class CategoryRefSchema(Schema):
     """A receipt's category: enough to show and to filter by, without the full category row."""
@@ -190,7 +192,7 @@ class ReceiptMergeSchema(Schema):
 
     model_config = ConfigDict(extra='forbid')
 
-    ids: list[UUID] = Field(min_length=2, max_length=20)
+    ids: list[UUID] = Field(min_length=2, max_length=MAX_PAGES)
     keep: UUID | None = None
     reread: bool = False
     expected_cost: int | None = Field(default=None, ge=0)
@@ -228,7 +230,7 @@ class ReceiptSplitSchema(Schema):
 
     model_config = ConfigDict(extra='forbid')
 
-    pages: list[int] = Field(min_length=1, max_length=20)
+    pages: list[int] = Field(min_length=1, max_length=MAX_PAGES)
 
 
 class ReceiptPageOrderSchema(Schema):
@@ -238,7 +240,7 @@ class ReceiptPageOrderSchema(Schema):
 
     model_config = ConfigDict(extra='forbid')
 
-    order: list[int] = Field(min_length=2, max_length=20)
+    order: list[int] = Field(min_length=2, max_length=MAX_PAGES)
 
 
 class ReceiptSplitResultSchema(Schema):

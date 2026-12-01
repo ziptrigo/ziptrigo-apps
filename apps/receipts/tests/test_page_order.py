@@ -156,7 +156,10 @@ class TestReorder:
         assert by_file['b.jpg'].pk == b.pk and by_file['b.jpg'].amount == b.amount
         assert by_file['a.jpg'].vendor == 'A Store' and by_file['a.jpg'].pk != a.pk  # id is taken
         assert result.receipt.original_filename == 'c.jpg'
-        assert result.receipt.first_page_origin == {}
+        # c's file is still in front: its pre-merge details and source are kept with it.
+        assert result.receipt.first_page_origin['id'] == str(c.pk)
+        assert result.receipt.first_page_source_id == c.pk
+        assert pages.folded_into(c.user, c.pk) == merged.pk
 
     def test_a_page_moved_to_the_front_is_found_by_its_old_id(self, funded_user, three):
         merged, _, b, _ = three
@@ -206,6 +209,50 @@ class TestReorder:
         assert [p.number for p in pages.list_pages(done)] == [1, 2, 3]
         assert pages.page_file(done, 3).original_filename == 'a.jpg'
         assert pages.total_bytes(done) == sum(p.size_bytes for p in pages.list_pages(done))
+
+
+class TestMergingAReorderedReceipt:
+    def test_both_old_ids_still_find_the_survivor_and_a_split_restores_each(
+        self, funded_user, three, make_receipt
+    ):
+        merged, a, b, c = three
+        reordered = reorder_pages(merged, [2, 1, 3])  # b in front; a's own file on page 2
+        extra = settled(make_receipt, vendor='D', data=distinct_jpeg(4), original_filename='d.jpg')
+
+        survivor = merging.merge_receipts(funded_user, [extra.pk, reordered.pk], keep_id=extra.pk)
+
+        assert names(survivor) == ['d.jpg', 'b.jpg', 'a.jpg', 'c.jpg']
+        # `reordered` is `merged` (id a); b was folded into it earlier.
+        assert pages.folded_into(funded_user, b.pk) == survivor.pk
+        assert pages.folded_into(funded_user, a.pk) == survivor.pk
+        assert pages.folded_into(funded_user, c.pk) == survivor.pk
+        result = merging.split_receipt(survivor, [2, 3, 4])
+        by_file = {r.original_filename: r for r in result.created}
+        assert by_file['b.jpg'].pk == b.pk and by_file['b.jpg'].amount == b.amount
+        assert by_file['a.jpg'].vendor == 'A Store'
+        assert by_file['c.jpg'].pk == c.pk
+        assert result.receipt.original_filename == 'd.jpg'
+
+
+class TestFrontOrigin:
+    def test_a_file_the_site_cannot_read_is_recorded_when_it_leaves_the_front(self, three):
+        merged, *_ = three
+        Receipt.objects.filter(pk=merged.pk).update(first_page_origin={}, content_type='image/bmp')
+        merged.refresh_from_db()
+
+        done = reorder_pages(merged, [2, 1, 3])
+
+        assert pages.unreadable_page(done) == 2
+
+    def test_keeping_page_one_changes_only_the_update_time(self, three):
+        merged, *_ = three
+        before = Receipt.objects.get(pk=merged.pk)
+
+        done = reorder_pages(merged, [1, 3, 2])
+
+        assert names(done) == ['a.jpg', 'c.jpg', 'b.jpg']
+        assert done.first_page_origin == before.first_page_origin
+        assert done.first_page_source_id == before.first_page_source_id
 
 
 class TestRefusals:
@@ -274,6 +321,21 @@ class TestView:
         assert response.status_code == 422 and response['HX-Retarget'] == '#page-order-msg'
         assert 'every page number' in response.content.decode()
         assert names(Receipt.objects.get(pk=merged.pk)) == ['a.jpg', 'b.jpg', 'c.jpg']
+
+    def test_a_service_refusal_without_htmx_is_a_flash_and_a_redirect(
+        self, web, three, monkeypatch
+    ):
+        merged, *_ = three
+
+        def refuse(*args, **kwargs):
+            raise ValidationError('This receipt was changed. Reload it.')
+
+        monkeypatch.setattr('apps.receipts.views.merge.reorder_pages', refuse)
+
+        response = web.post(self.url(merged), {'order': ['2', '1', '3']})
+
+        assert response.status_code == 302
+        assert response['Location'] == reverse('receipts:detail', args=[merged.pk])
 
     def test_another_users_and_a_trashed_receipt_are_404s(self, web, three, django_user_model):
         merged, *_ = three

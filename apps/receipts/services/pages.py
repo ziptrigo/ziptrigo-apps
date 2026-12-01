@@ -118,8 +118,9 @@ def unreadable_page(receipt: Receipt, *, offset: int = 0) -> int | None:
     """The number of the first page of `receipt` that can never be read, or `None`: its own file
     failed as `unsupported_type` / `too_large` (or has no file left), or, for a page after the
     first, the receipt it was before the merge did (`ReceiptPage.origin` keeps that failure: a
-    merged receipt itself is never `failed`; page 1's own is `Receipt.first_page_origin`). Re-reading a receipt with such a page would fail it
-    after charging, so every re-read asks first. `offset` shifts the numbers, for the receipts
+    merged receipt itself is never `failed`; page 1's own is `Receipt.first_page_origin`).
+    Re-reading a receipt with such a page would fail it after charging, so every re-read asks
+    first. `offset` shifts the numbers, for the receipts
     that come after others in a merge about to happen."""
     if receipt.failure_reason in UNREADABLE_REASONS or not receipt.file_key:
         return offset + 1
