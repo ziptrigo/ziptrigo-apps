@@ -4,7 +4,7 @@ The order is a permutation of the page numbers: `order` lists the **current** pa
 new sequence (`[2, 1, 3]`: the file that was page 2 is now page 1). Page 1 lives on the `Receipt`
 row and the others on `ReceiptPage` rows numbered 2.. with no gaps, so the rows keep their place
 and **the files move between them**: for each position the row is rewritten with the file (the
-keys, name, type, sizes, checksums, the email it came in) it now holds, together with what that
+keys, name, type, sizes, checksums, the email it came in, its crop and rotation) it now holds, together with what that
 file was before the merge (`ReceiptPage.origin` / `Receipt.first_page_origin`) and whose page it
 was (`ReceiptPage.source_receipt_id` / `Receipt.first_page_source_id`), so **split** still gives
 each page back the receipt it was and `pages.folded_into` still finds the merged receipt from an
@@ -49,6 +49,7 @@ _FILE_FIELDS = (
     'sha256',
     'upload_checksum_sha256',
     'inbound_email_id',
+    'image_edit',  # a page's crop and rotation belong to its file (issue #385)
 )
 
 

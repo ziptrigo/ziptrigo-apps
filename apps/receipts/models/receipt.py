@@ -378,6 +378,17 @@ class Receipt(models.Model):
             'created): what the automatic merge measures "close in time" from.',
         ),
     )
+    image_edit = cast(
+        dict,
+        models.JSONField(
+            default=dict,
+            db_default={},
+            blank=True,
+            help_text="How the receipt's own file (page 1) is cropped and rotated for display and "
+            'for the AI (issue #385): `{"quarter": 0-3, "fine": -45..45, "crop": [x, y, w, h]}`, '
+            'or empty for none. The stored file never changes. See `services.image_edit`.',
+        ),
+    )
     merge_blocked = cast(
         bool,
         models.BooleanField(

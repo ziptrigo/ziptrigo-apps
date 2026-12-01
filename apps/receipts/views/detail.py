@@ -11,6 +11,7 @@ CSP into a sandboxed `<iframe>` so it can run no script and load nothing remote.
 """
 
 import html
+import json
 import logging
 
 from botocore.exceptions import BotoCoreError, ClientError
@@ -46,6 +47,7 @@ from ..services import (
     download_url,
     get_account,
     get_body_bytes,
+    image_edit,
     preview_url,
     rename_file,
     reprocess,
@@ -117,8 +119,18 @@ def _preview(receipt: Receipt, frozen: bool, page: PageFile) -> dict:
             return {'kind': 'frozen'}
         except ValidationError as exc:
             return {'kind': 'none', 'message': exc.messages[0]}
-        return {'kind': 'pdf' if page.content_type == PDF else 'image', 'url': url}
+        if page.content_type == PDF:
+            return {'kind': 'pdf', 'url': url}
+        # The page's crop and rotation (issue #385), as JSON for the script that draws it (empty
+        # for none): the browser shows the image as edited, the file itself is untouched.
+        return {'kind': 'image', 'url': url, 'edit': edit_json(page)}
     return {'kind': 'none', 'message': 'There is no preview for this file.'}
+
+
+def edit_json(page: PageFile) -> str:
+    """The page's crop and rotation as JSON for a `data-edit` attribute, `''` for none."""
+    edit = image_edit.stored(page.image_edit)
+    return json.dumps(edit, separators=(',', ':')) if edit else ''
 
 
 def _page_strip(receipt: Receipt, pages: list[PageFile], frozen: bool) -> list[dict]:
@@ -133,6 +145,7 @@ def _page_strip(receipt: Receipt, pages: list[PageFile], frozen: bool) -> list[d
                 'name': page.original_filename or default_name_for(page.content_type),
                 'content_type': page.content_type,
                 'thumbnail': None if frozen else thumbnail_url(page),
+                'edit': edit_json(page),
                 'is_pdf': page.content_type == PDF,
                 'href': f'{base}?page={page.number}' if page.number > 1 else base,
                 'download': reverse('receipts:download', args=[receipt.pk])
@@ -174,10 +187,22 @@ def _detail_context(request: AuthenticatedHttpRequest, receipt: Receipt) -> dict
     current = next((page for page in pages if page.number == _page_number(request)), None)
     if current is None:
         raise Http404('There is no such page.')
+    preview = _preview(receipt, frozen, current)
+    edited_pages = [page.number for page in pages if image_edit.is_edited(page.image_edit)]
     return {
         **vendor_field_context(receipt),
         'receipt': receipt,
-        'preview': _preview(receipt, frozen, current),
+        'preview': preview,
+        'image_edit': {
+            # Only an image that is shown can be cropped and rotated, and not in the Trash.
+            'can_edit': preview['kind'] == 'image' and not trashed,
+            'edited': current.number in edited_pages,
+            'json': edit_json(current) or '{}',
+            'url': reverse('receipts:image-edit', args=[receipt.pk]),
+            'page_token': image_edit.page_token(current),
+            'page_label': f'Page {current.number}' if len(pages) > 1 else 'The image',
+        },
+        'edited_note': image_edit.edited_note(edited_pages, len(pages)),
         'pages': _page_strip(receipt, pages, frozen) if len(pages) > 1 else [],
         'page': current,
         'page_total': len(pages),
@@ -319,6 +344,54 @@ def rename_receipt_file(request: AuthenticatedHttpRequest, receipt_id: str) -> H
         return _fail(request, receipt, exc.messages, slot='#receipt-file-msg')
     messages.success(request, f'Renamed to {receipt.original_filename}.')
     return hx_redirect(request, reverse('receipts:detail', args=[receipt.pk]))
+
+
+def _edit_data(post) -> dict:
+    """The posted crop and rotation as `services.image_edit.clean_edit` reads them. A field that
+    is not sent is left out (no turn, no straightening, the whole image)."""
+    data: dict = {}
+    for name in ('quarter', 'fine'):
+        if name in post:
+            data[name] = post[name]
+    crop = [post.get(name) for name in ('crop_x', 'crop_y', 'crop_w', 'crop_h')]
+    if any(value is not None for value in crop):
+        data['crop'] = crop
+    return data
+
+
+@login_required
+@require_POST
+def edit_image(request: AuthenticatedHttpRequest, receipt_id: str) -> HttpResponse:
+    """Crop and rotate the image of page `page` (default 1) of the receipt (issue #385), from the
+    dialog on its page: `quarter`, `fine` and `crop_x`, `crop_y`, `crop_w`, `crop_h`, with
+    `page_token` naming the file the person was looking at (refused when a merge or a split has
+    put another file at that page since). The stored file never changes; the edit is how the page
+    shows the image and what the AI reads (`services.image_edit`). An edit that changes nothing
+    removes the earlier one. Success redirects back to the page with a flash message; a refusal
+    goes to the dialog's slot.
+
+    No rate limit, like the form's save: one owner-only write of one row."""
+    receipt = owned_receipt(request, receipt_id)
+    try:
+        number = int(request.POST.get('page', '1'))
+    except ValueError:
+        raise Http404('There is no such page.') from None
+    page_file(receipt, number)  # a page the receipt has not (0 and below too) is a 404
+    back = reverse('receipts:detail', args=[receipt.pk]) + (f'?page={number}' if number > 1 else '')
+    try:
+        edit = image_edit.save_edit(
+            receipt, number, _edit_data(request.POST), request.POST.get('page_token', '')
+        )
+    except ValidationError as exc:
+        if is_htmx(request):
+            return message_response(
+                request, message_lines(exc), retarget='#image-edit-msg', top_up=False
+            )
+        for line in exc.messages:
+            messages.error(request, line)
+        return redirect(back)
+    messages.success(request, 'Crop and rotation saved.' if edit else 'Crop and rotation removed.')
+    return hx_redirect(request, back)
 
 
 @login_required

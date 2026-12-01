@@ -15,7 +15,9 @@ backends don't retry, so everything here is written to be re-run safely:
    prepare_input` (HEIC to JPEG, downscale, PDF text or rendered pages, HTML to text), which runs
    in a child process under a memory and time budget. A HEIC original also gets its JPEG preview
    stored. A file over that budget fails as `too_large` (and is refunded, logged with the receipt
-   id): not corrupt, so "try a sharper scan" would be wrong.
+   id): not corrupt, so "try a sharper scan" would be wrong. An image page the user cropped or
+   rotated (`services.image_edit`, issue #385) is read as edited: the edit goes to the child with
+   the bytes (`prepare_input(..., image_edit=...)`).
 3. **Call the AI** (outside any transaction, `services.ai`).
 4. **Apply the result** under a row lock, only if the receipt is still `processing` for the same
    `attempt_id` (a trash/re-run in the meantime wins):
@@ -68,7 +70,7 @@ from ..models import (
     ReceiptsSettings,
     ReceiptStatus,
 )
-from . import ai, documents
+from . import ai, documents, image_edit
 from .accounts import add_stored_bytes, get_account
 from .duplicates import refresh_duplicate
 from .emails import lock_inbound_email, queue_attention_email_if_settled
@@ -277,9 +279,21 @@ def _prepare_page(
         return None
 
     content_type = page.content_type or documents.sniff_content_type(data, allow_text=True) or ''
+    # An image the user cropped or rotated (issue #385) is read as edited: the child turns and cuts
+    # the full-size image before shrinking it. The stored file and a HEIC's stored preview are
+    # never edited.
+    # A HEIC is edited only once its preview is stored (`image_edit.is_editable`); one without
+    # is read plain, which also stores that preview.
+    editable = content_type in documents.IMAGE_TYPES and (
+        content_type != documents.HEIC or bool(page.preview_key)
+    )
+    edit = image_edit.stored(page.image_edit) if editable else {}
     try:
         prepared = documents.prepare_input(
-            data, content_type, max_pdf_pages=config.max_pdf_pages_to_ai
+            data,
+            content_type,
+            max_pdf_pages=config.max_pdf_pages_to_ai,
+            image_edit=edit or None,
         )
     except documents.UnsupportedDocumentError as exc:
         _fail(receipt.pk, attempt_id, FailureReason.UNSUPPORTED_TYPE, str(exc))

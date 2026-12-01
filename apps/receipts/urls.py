@@ -63,6 +63,7 @@ urlpatterns = [
     path('<uuid:receipt_id>/pages/reorder/', views.reorder, name='reorder-pages'),
     path('<uuid:receipt_id>/move/<slug:target>/', views.move_to_target, name='move'),
     path('<uuid:receipt_id>/rename/', views.rename_receipt_file, name='rename-file'),
+    path('<uuid:receipt_id>/image-edit/', views.edit_image, name='image-edit'),
     # The receipt page's vendor field (the Vendors pages are `apps.vendors`').
     path('<uuid:receipt_id>/vendor/vet/', views.vet_vendor, name='vet-vendor'),
     path('<uuid:receipt_id>/trash/', views.trash_receipt, name='trash-receipt'),

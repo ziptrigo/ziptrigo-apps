@@ -339,10 +339,14 @@ def _caused_by_memory_error(exc: BaseException | None) -> bool:
     return False
 
 
-def _prepare_guarded(data: bytes, content_type: str, *, max_pdf_pages: int = 3) -> PreparedInput:
+def _prepare_guarded(
+    data: bytes, content_type: str, *, max_pdf_pages: int = 3, image_edit: dict | None = None
+) -> PreparedInput:
     """`_prepare_unsandboxed` with what a library throws mapped to this module's errors, the one
     place that decides it: the child (production) and the in-process path (tests) both call this,
-    so they can't disagree. A `MemoryError`, or an error caused by one, is over the budget
+    so they can't disagree. `image_edit` is part of the child's request, which is shared with
+    Receipts' copy (where a crop and a rotation of an image are applied); W-9 Tracker never sends
+    one and ignores it. A `MemoryError`, or an error caused by one, is over the budget
     (`DocumentTooComplexError`); a library that could not be imported is the installation's fault,
     not the file's (`DocumentChildError`); any other unforeseen exception is taken to be the file's
     (`UnreadableDocumentError`)."""
@@ -481,6 +485,7 @@ def _prepare_in_child(
     timeout: float,
     child_user: str = '',
     command: list[str] | None = None,
+    image_edit: dict | None = None,
 ) -> PreparedInput:
     """Run `_prepare_guarded` in a child process; see the module docstring. `command` replaces the
     child's command line (tests only)."""
@@ -490,6 +495,8 @@ def _prepare_in_child(
         'memory_mb': memory_mb,
         'cpu_seconds': cpu_seconds,
     }
+    if image_edit:
+        request['image_edit'] = image_edit
     command = command or [sys.executable, '-I', str(Path(__file__).resolve())]
     # Only what the interpreter and its libraries need: no keys, tokens or database credentials in
     # a process that decodes files strangers sent.
@@ -682,7 +689,10 @@ def _handle_request(payload: bytes) -> dict:
 def _reply_for(data: bytes, request: dict) -> dict:
     try:
         prepared = _prepare_guarded(
-            data, request['content_type'], max_pdf_pages=request['max_pdf_pages']
+            data,
+            request['content_type'],
+            max_pdf_pages=request['max_pdf_pages'],
+            image_edit=request.get('image_edit'),
         )
     except UnsupportedDocumentError as exc:
         return {'error': 'unsupported', 'message': str(exc)}

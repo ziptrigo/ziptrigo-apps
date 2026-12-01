@@ -2,9 +2,19 @@
 {# What the preview well shows: `preview.kind` is image, pdf, body, frozen or none. #}
 {% if preview.kind == 'image' %}
 <div class="rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 p-2">
+    {% comment %} `data-edit` (issue #385) is the page's crop and rotation: `image_edit.js` draws the image as edited on a
+       canvas next to it and hides it; without the script, or while "Show original" is on, this image is what shows. {% endcomment %}
     <img src="{{ preview.url }}" alt="Preview of {% firstof receipt.vendor receipt.original_filename 'the receipt' %}"
+         data-edit-source{% if preview.edit %} data-edit="{{ preview.edit }}" data-edit-size="1600"{% endif %}
          class="mx-auto max-h-[70vh] w-auto max-w-full object-contain">
 </div>
+{% if preview.edit %}
+<p data-edit-line aria-live="polite" class="hidden mt-2 text-sm text-gray-600 dark:text-gray-400">
+    <i class="fas fa-crop-simple mr-1 text-sage-600 dark:text-sage-300" aria-hidden="true"></i>
+    <span data-edit-text>Shown cropped and rotated. The original file is unchanged.</span>
+    <button type="button" data-edit-toggle aria-pressed="false" class="ml-1 text-sage-600 dark:text-sage-300 hover:underline">Show original</button>
+</p>
+{% endif %}
 {% elif preview.kind == 'pdf' %}
 <div class="overflow-hidden rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900">
     <iframe src="{{ preview.url }}" title="Preview of {% firstof receipt.vendor receipt.original_filename 'the receipt' %}"

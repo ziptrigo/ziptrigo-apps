@@ -1,0 +1,81 @@
+{% comment %} The "Crop & rotate" dialog (issue #385; mock docs/ui-design/mocks/receipts-image-edit.html), opened by
+   `image_edit.js` from the button next to Download. It is rendered closed (`hidden`) with the page's saved edit in
+   `data-edit`; the script keeps the hidden inputs in step with the toolbar and the crop box, and Save is the form's own
+   htmx submit (a refusal comes back as a 422 into #image-edit-msg, success reloads the page with a flash message).
+   Only the picture's display changes: the original file is never touched. {% endcomment %}
+{% load static %}
+<div id="image-edit-dialog" class="hidden fixed inset-0 z-40 flex items-center justify-center bg-gray-950/60 p-4"
+     role="dialog" aria-modal="true" aria-labelledby="image-edit-title"
+     data-edit="{{ image_edit.json }}" data-page-label="{{ image_edit.page_label }}">
+    <form method="post" action="{{ image_edit.url }}" hx-post="{{ image_edit.url }}" hx-target="#image-edit-msg" hx-swap="innerHTML"
+          hx-disabled-elt="#image-edit-save"
+          class="flex max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-xl bg-white dark:bg-gray-800 shadow-xl">
+        {% csrf_token %}
+        <input type="hidden" name="page" value="{{ page.number }}">
+        <input type="hidden" name="page_token" value="{{ image_edit.page_token }}">
+        <input type="hidden" name="quarter" value="0">
+        <input type="hidden" name="fine" value="0">
+        <input type="hidden" name="crop_x" value="0">
+        <input type="hidden" name="crop_y" value="0">
+        <input type="hidden" name="crop_w" value="1">
+        <input type="hidden" name="crop_h" value="1">
+
+        <div class="flex items-center justify-between border-b border-gray-200 dark:border-gray-700 px-6 py-4">
+            <div>
+                <h2 id="image-edit-title" class="text-lg font-semibold text-gray-900 dark:text-gray-100">Crop &amp; rotate{% if page_total > 1 %} page {{ page.number }}{% endif %}</h2>
+                <p class="text-sm text-gray-600 dark:text-gray-300">Only how it's shown and read changes; the original file is kept as it is.</p>
+            </div>
+            <button type="button" data-image-edit-cancel class="btn rounded-lg p-2 hover:bg-gray-100 dark:hover:bg-gray-700" aria-label="Close">
+                <i class="fas fa-xmark" aria-hidden="true"></i>
+            </button>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3 border-b border-gray-200 dark:border-gray-700 px-6 py-3 text-sm">
+            <div class="inline-flex overflow-hidden rounded-lg border border-gray-300 dark:border-gray-600" role="group" aria-label="Turn the image">
+                <button type="button" id="image-edit-turn-left" title="Rotate left 90°"
+                        class="btn px-3 py-1.5 hover:bg-gray-100 dark:hover:bg-gray-700"><i class="fas fa-rotate-left mr-1" aria-hidden="true"></i>Left</button>
+                <button type="button" id="image-edit-turn-right" title="Rotate right 90°"
+                        class="btn border-l border-gray-300 dark:border-gray-600 px-3 py-1.5 hover:bg-gray-100 dark:hover:bg-gray-700"><i class="fas fa-rotate-right mr-1" aria-hidden="true"></i>Right</button>
+            </div>
+            <label for="image-edit-straighten" class="flex items-center gap-2">
+                <span class="font-medium">Straighten</span>
+                <input id="image-edit-straighten" type="range" min="-45" max="45" step="0.5" value="0" aria-valuetext="0 degrees"
+                       class="w-40 accent-sage-500">
+                <output id="image-edit-straighten-out" for="image-edit-straighten" class="w-14 text-right font-mono tabular-nums">0°</output>
+            </label>
+            <button type="button" id="image-edit-whole" class="btn rounded-lg px-3 py-1.5 hover:bg-gray-100 dark:hover:bg-gray-700">
+                <i class="fas fa-expand mr-1" aria-hidden="true"></i>Whole image
+            </button>
+            <button type="button" id="image-edit-reset" class="btn ml-auto rounded-lg px-3 py-1.5 hover:bg-gray-100 dark:hover:bg-gray-700">
+                <i class="fas fa-arrow-rotate-left mr-1" aria-hidden="true"></i>Reset
+            </button>
+        </div>
+
+        <div id="image-edit-area" class="min-h-0 flex-1 overflow-auto bg-gray-100 dark:bg-gray-900 p-6">
+            <div class="relative mx-auto" style="width: fit-content">
+                <canvas id="image-edit-work" class="block" role="img" aria-label="The image, with the area to keep marked"></canvas>
+                <div id="image-edit-crop" class="crop-box" tabindex="0" role="group"
+                     aria-label="Crop area. Drag to move, drag a corner to resize. Arrow keys move it; Shift and the arrow keys resize it.">
+                    <span class="crop-handle" data-h="nw"></span><span class="crop-handle" data-h="n"></span><span class="crop-handle" data-h="ne"></span>
+                    <span class="crop-handle" data-h="w"></span><span class="crop-handle" data-h="e"></span>
+                    <span class="crop-handle" data-h="sw"></span><span class="crop-handle" data-h="s"></span><span class="crop-handle" data-h="se"></span>
+                </div>
+            </div>
+        </div>
+
+        <div id="image-edit-msg" class="px-6 pt-3 text-sm" aria-live="polite"></div>
+        <div class="flex flex-wrap items-center justify-between gap-2 border-t border-gray-200 dark:border-gray-700 px-6 py-4 text-sm">
+            <p id="image-edit-summary" class="text-gray-500 dark:text-gray-400">No changes yet.</p>
+            {% comment %} What a screen reader hears: the summary above, but only once the person pauses (not on every slider step). {% endcomment %}
+            <p id="image-edit-summary-live" class="sr-only" aria-live="polite"></p>
+            <div class="flex gap-2">
+                <button type="button" data-image-edit-cancel class="btn rounded-lg px-4 py-2 hover:bg-gray-100 dark:hover:bg-gray-700">Cancel</button>
+                <button type="submit" id="image-edit-save"
+                        class="btn group inline-flex items-center rounded-lg px-4 py-2 font-medium text-gray-900 bg-brand-primary disabled:opacity-50 hover:bg-sage-400">
+                    <span class="group-disabled:hidden">Save</span>
+                    <span class="hidden group-disabled:flex items-center"><i class="fas fa-spinner fa-spin mr-2" aria-hidden="true"></i>Saving&hellip;</span>
+                </button>
+            </div>
+        </div>
+    </form>
+</div>

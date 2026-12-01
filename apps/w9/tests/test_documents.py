@@ -50,6 +50,51 @@ class TestImages:
             documents.prepare_input(samples.jpeg_bytes(), documents.JPEG)
 
 
+class TestAnImageEditInTheRequestIsIgnored:
+    """The child's request is shared with Receipts' copy of the runner, whose requests may carry a
+    crop and a rotation of an image; W-9 Tracker never sends one, and one that arrives is not
+    applied (a W-9 is read as it was uploaded)."""
+
+    @staticmethod
+    def reply(**extra) -> dict:
+        import json
+
+        header = {
+            'content_type': documents.JPEG,
+            'max_pdf_pages': 3,
+            'memory_mb': 1000,
+            'cpu_seconds': 10,
+        } | extra
+        return documents._handle_request(
+            json.dumps(header).encode() + b'\n' + samples.jpeg_bytes((200, 100))
+        )
+
+    @staticmethod
+    def size(reply: dict):
+        import base64
+        import io
+
+        from PIL import Image
+
+        return Image.open(io.BytesIO(base64.b64decode(reply['ok']['images'][0]))).size
+
+    def test_a_request_with_an_image_edit_gives_the_plain_image(self):
+        edit = {'quarter': 1, 'fine': 12.0, 'crop': [0, 0, 0.5, 0.5]}
+
+        assert self.size(self.reply(image_edit=edit)) == self.size(self.reply()) == (200, 100)
+
+    def test_in_process_too(self):
+        prepared = documents._prepare_guarded(
+            samples.jpeg_bytes((200, 100)),
+            documents.JPEG,
+            image_edit={'quarter': 1, 'fine': 0, 'crop': [0, 0, 1, 1]},
+        )
+
+        assert prepared == documents._prepare_unsandboxed(
+            samples.jpeg_bytes((200, 100)), documents.JPEG
+        )
+
+
 class TestPdf:
     def test_a_pdf_sends_its_text_and_its_pages(self):
         prepared = documents.prepare_input(

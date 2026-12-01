@@ -25,7 +25,8 @@ downloads (XLSX, CSV, PDF) and `GET /api/receipts/reports`. RCPT-78: **Move to W
 file that landed here moved into W-9 Tracker in one step. RCPT-79 to RCPT-84: **merging receipts** (issue #383): one
 receipt that came in several photos or emails, merged by hand from the dashboard or a receipt's page, split again, merged
 by itself (the automatic merge), what happens to its pages in the Trash and in "Download files", and the same through the
-JWT API and the CLI. RCPT-85: putting the pages of a merged receipt in another order (drag and drop, keyboard, API, CLI).
+JWT API and the CLI. RCPT-85: putting the pages of a merged receipt in another order (drag and drop, keyboard, API, CLI). RCPT-86 to RCPT-89: **cutting and turning an image** (issue #385): the "Crop & rotate" dialog, the edited
+preview, one edit per page of a merged receipt, what an edit does and does not change, and the AI reading the edit.
 
 Out of scope: inbound email through real SES (the shell steps feed `.eml` files to the real intake
 instead), the rest of the JWT API and the CLI (only the exports', RCPT-71 and RCPT-72), rate limits (off on this server), real AI extraction, and anything
@@ -1588,6 +1589,77 @@ ambiguity of two candidates are unit-tested: `apps/receipts/tests/test_merge_rul
 | 10 | `POST /api/receipts/receipts/<M>/pages/reorder` with `{"order": [3, 1, 2]}`; then `{"order": [1, 1, 2]}`, `{"order": [1]}`. | 200 with `pages` listing the files in the new order and `original_filename` of page 1 following it; 400 `Send every page number from 1 to 3 exactly once.`; 422. Posting the order the pages already have is a 200 and changes nothing. |
 | 11 | `inv receipts reorder local <M> 2 1 3`; then `inv receipts reorder local <M> 1 1 3`. | `<M> now has its pages in this order:` and a `Page N: <file>` line each; the second prints `Give every page number from 1 to the number of pages exactly once...` and sends no request. |
 
+### RCPT-86 Crop and rotate a receipt's image
+
+**Purpose:** a tilted or too wide photo can be turned and cut; only how it is shown (and read) changes, never the file (issue #385).
+**Preconditions:** `F` signed in with a balance `B0`; an uploaded receipt `R` of `JPEG_A` (a photo, any size) that finished reading, and a PDF receipt `P` (any text PDF).
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Open `R`. | Next to **Download original** a button **Crop & rotate**; under the buttons `"Download original" and "Open full size" are always the original file.`; no line under the preview about an edit. |
+| 2 | Click **Crop & rotate**. | A dialog **Crop & rotate** over the page ("Only how it's shown and read changes; the original file is kept as it is."): the picture with a bright crop box (eight handles, thirds lines, the outside dimmed) over all of it, a toolbar (**Left**, **Right**, **Straighten** with `0°`, **Whole image**, **Reset**), and `No changes yet.` Focus is on the crop box. The page behind does not scroll. |
+| 3 | Click **Right**. | The picture turns 90° clockwise at once; the summary says `The image will be turned 90° right.`. **Left** twice takes it to `turned 90° left` and **Right** back to nothing (`No changes yet.`). |
+| 4 | Move the **Straighten** slider (mouse, then Left/Right arrows on it) to `+3.5°`, then to `-45°` and `+45°`. | The value shown follows (`+3.5°`, `-45°`, `+45°`), steps of 0.5; the picture tilts clockwise for a positive value (its right end goes down) and the corners a tilt opens are white; the summary adds `straightened 3.5°`. |
+| 4a | With a crop set (say the middle third), move **Straighten** a few degrees. | The crop box stays over the same part of the picture, with the same size in pixels (it does not slide to a corner as the frame grows); it never leaves the frame. A screen reader announces the summary once you stop moving the slider, not at every step. |
+| 5 | Drag the crop box by its middle, drag a corner and an edge handle; try to drag past the picture's edge or to make a side smaller than a few percent. | The box moves and resizes with the mouse (and a finger on a phone); it never leaves the picture and has a smallest size; the summary says `cropped to N% × M%`. |
+| 6 | Click the box and press the arrow keys, then **Shift** with the arrow keys. | The arrows move the box by 1%; Shift with Right/Left changes its width, Shift with Up/Down its height; the summary (`aria-live`) follows. |
+| 7 | Click **Whole image**; then make a crop and click **Reset**. | **Whole image** restores the box over everything and keeps the turn and tilt; **Reset** clears all three (`No changes yet.`). |
+| 8 | Turn **Right** with the box set to the top-left quarter. | The box turns with the picture (it now covers the top-right quarter of the turned picture, the same part of the photo). |
+| 9 | Press **Tab** repeatedly from the box; press **Escape**. | Focus cycles inside the dialog (Close, Left, Right, Straighten, Whole image, Reset, the box, Cancel, Save) and never reaches the page behind. Escape closes the dialog, nothing is saved (reload: no edit line) and focus returns to **Crop & rotate**. The **x** and **Cancel** do the same. |
+| 10 | Reopen it, **Right**, cut a part, **Save**. | The page reloads with the flash `Crop and rotation saved.`; the button now reads **Edit crop & rotation**; the preview shows the turned, cut picture and under it `Shown cropped and rotated. The original file is unchanged.` with **Show original**. |
+| 11 | Click **Show original**; click **Show edited**. | The original photo appears and the line says `Showing the original file.` (the button reads **Show edited**, `aria-pressed` true); then the edit again. |
+| 12 | **Download original**, and **Open full size**. | Both are the **unchanged** photo (same size and orientation as uploaded). |
+| 13 | Reload the page; open **Edit crop & rotation**. | The edit is still shown; the dialog opens on the saved turn, tilt and crop (`The image will be turned 90° right, cropped to ...`). |
+| 14 | Click **Reset**, **Save**. | Flash `Crop and rotation removed.`; no line under the preview; the button reads **Crop & rotate** again. |
+| 15 | Open `P` (the PDF) and an email-body receipt if there is one. | No **Crop & rotate** button and no note about "always the original file". |
+| 16 | On `R` make an edit, move `R` to the Trash and open it from the Trash. | The preview still shows the edited picture and its line, with **Show original**; there is **no** **Crop & rotate** button. **Restore** it. |
+| 17 | Pause `F`'s storage (RCPT-44) and open `R`. | "Previews and downloads are paused until you add credits." and no **Crop & rotate** button. Resume it. |
+| 18 | Phone width (375 px) and dark mode. | The dialog fits the screen (the picture scrolls inside it if needed); the crop box handles are big enough to grab; contrast is fine in dark mode. |
+
+### RCPT-87 Crop and rotate: refusals, other people, HEIC
+
+**Purpose:** the endpoint's rules (issue #385).
+**Preconditions:** `R` of RCPT-86; the id of another user's receipt `O` (the second seeded account); `H1` (a HEIC receipt) and, in the shell, `R`'s id.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Open `R`, **Crop & rotate**. In the browser console run `document.querySelector('#image-edit-dialog [name=fine]').value='80'; document.querySelector('#image-edit-dialog form').requestSubmit()`. | Nothing is saved; in the dialog (above its buttons, in red): `Straighten must be between -45 and 45 degrees, in steps of 0.5.` and the dialog stays open. Do the same with `fine` `0.3` (same message), `quarter` `1.5` (`The number of turns must be a whole number.`) and `crop_w` `1.5` (`The crop area must lie inside the image.`). |
+| 2 | As `F` in another tab, move `R` to the Trash, then press **Save** in the dialog still open in the first tab. | `Restore the receipt before changing it.` in the dialog; nothing is saved. Restore `R`. |
+| 3 | While signed in as `F`, `POST` the form to `/receipts/<O>/image-edit/` (with the CSRF token from the page): `quarter=1`. | **404**; the other user's receipt is unchanged. |
+| 4 | `POST` `/receipts/<R>/image-edit/` with `page=2`, `page=0`, `page=-1` and `page=abc` on a one-page receipt. | **404** every time. |
+| 5 | Signed out, `POST` `/receipts/<R>/image-edit/`. | Redirect to the login page. |
+| 5a | Open `R`'s **Crop & rotate** dialog on the page of a 3-page receipt `M3` (page 2). In another tab **Split** page 2 out of `M3` (RCPT-87), then press **Save** in the dialog still open. | `This page changed since you opened it. Reload the page and try again.` in the dialog; nothing is saved on what is now page 2. A form posted with no `page_token` is refused the same way. |
+| 6 | Open `H1` (the HEIC photo). | Its preview is the converted JPEG and it has **Crop & rotate**; make an edit and save: the preview shows it. The **Download original** is still the `.heic` file. |
+| 7 | (Shell step) `python tests_e2e/ai/manage.py shell -c "from apps.receipts.models import Receipt; r=Receipt.objects.get(pk='<R>'); print(r.image_edit)"`. | The saved edit as `{'quarter': 1, 'fine': 3.5, 'crop': [x, y, w, h]}` (the numbers of your last edit; `{}` after RCPT-86 step 14). |
+
+### RCPT-88 Crop and rotate: pages of a merged receipt, merge and split
+
+**Purpose:** each page has its own edit, and an edit stays with its file when receipts are merged or split (issue #385, #383).
+**Preconditions:** two image receipts `R1` and `R2` with different files, as in RCPT-79; `B0` the balance.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | On `R2` make an edit (turn right) and save. On `R1` make none. Merge them (RCPT-79: `R1` first). | The merged receipt `M` shows page 1 unedited and, on `?page=2`, page 2 **edited** (`Shown cropped and rotated...`); in the page strip page 2's picture is the edited one (turned) and its tooltip ends `(cropped and rotated)`; page 1's is as it was. |
+| 2 | On `M`'s page 2 click **Edit crop & rotation**. | The dialog is titled **Crop & rotate page 2** and its summary starts `Page 2 will be ...`; the saved edit is loaded. |
+| 3 | On page 1 click **Crop & rotate**, turn it **Left**, **Save**. | The flash and then the page 1 view (no `?page=`); page 2 is as it was; the page strip shows both pages edited. |
+| 4 | **Split** page 2 out. | The new receipt (page 2's old file) is still shown turned right with its **Edit crop & rotation** and the line; `M` keeps page 1's edit. |
+| 4a | On a merged receipt `M2` whose page 1 and page 2 have different edits, drag page 2 in front of page 1 (RCPT-85). | After the reload each file still shows **its own** edit (page 1 now the file that was page 2, with its turn; the strip's pictures follow); open **Edit crop & rotation** on each and the saved edit is that file's. A dialog opened before the reorder in another tab and saved after it answers `This page changed since you opened it. Reload the page and try again.` and stores nothing. |
+| 5 | Merge them again with the new receipt first (RCPT-79 order). | The edit of the first receipt is page 1's, the other's becomes page 2's: each file keeps the turn it had. |
+| 6 | Open `M`, **Download page 1** and **Download page 2**. | Both are the original files. In **Download files** the zip's files are the originals as well. |
+| 7 | Upload a third receipt that looks like the other half of `M` (same store, same amount rules as RCPT-83) while `M` has an edited page. | It is **not** merged automatically into `M` (nor is a receipt with an edited image merged into another): someone who cropped or rotated an image has looked at it. |
+
+### RCPT-89 Crop and rotate: "Re-run extraction" reads the edit
+
+**Purpose:** the AI is sent the cut and turned image, and the question says so (issue #385).
+**Preconditions:** `R` of RCPT-86 with no edit, `B0` the balance; the Receipts settings price per file `N` (**Receipts settings**).
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Open `R` and click **Re-run extraction**. | The question reads `This costs N credit(s). The receipt is read again from the original file; anything you edited and your notes are kept.` with nothing about cropping. Cancel. |
+| 2 | Make and save an edit (turn right and cut), then click **Re-run extraction**. | The same text followed by `The image is read as you cropped and rotated it.`; on a merged receipt with page 2 edited: `Page 2 is read as you cropped and rotated it.`, with pages 1 and 3 edited `Pages 1 and 3 are read as you cropped and rotated them.`. |
+| 3 | Confirm. | `Reading the receipt again...`; the receipt is read (the balance drops by `N`); the fake model reads every file the same, so the fields do not change. The stored file is still the original (the **Download original** is unchanged). |
+| 4 | (Shell step) `python tests_e2e/ai/manage.py shell -c "import io; from PIL import Image; from apps.receipts.models import Receipt; from apps.receipts.services import documents, pages, storage; r=Receipt.objects.get(pk='<R>'); p=pages.page_file(r, 1); d=storage.get_storage().get_object_bytes(p.file_key); o=documents.prepare_input(d, p.content_type, image_edit=p.image_edit); print(Image.open(io.BytesIO(o.images[0])).size, Image.open(io.BytesIO(d)).size)"`. | Two sizes: the first (what the AI is sent) is the **turned and cut** size (its width and height are swapped compared with the original, and smaller where you cut), the second is the original's. With `image_edit={}` both are the same. |
+
 ## Out of scope
 
 - **Watching a receipt being read.** Processing runs inline during the upload's `complete`, so the
@@ -1609,6 +1681,7 @@ ambiguity of two candidates are unit-tested: `apps/receipts/tests/test_merge_rul
   simulated with the same entry interface the browser provides).
 - **The Vendors page's pagination** (50 per page) and the dashboard beyond two pages: they need far
   more vendors or receipts than a run creates.
+- Cropping and rotating through the JWT API or the CLI (there is none: the receipt page only), and what the real AI makes of a cut image (the fake model reads every file the same).
 - The JWT API (`/api/receipts/`) and the `inv receipts` CLI (unit-tested), except the exports' (RCPT-71, RCPT-72) and merging's (RCPT-84).
 - The automatic merge's rule on real model output (a vendor-less half, differing amounts, ambiguity: unit-tested), and a merged
   receipt's **Download all pages** (there is none: each page has its own download).
