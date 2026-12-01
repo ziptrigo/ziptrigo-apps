@@ -63,6 +63,15 @@ class ReceiptSource(models.TextChoices):
     API = 'api', 'API'
 
 
+class MergeKind(models.TextChoices):
+    """How a receipt with several pages came to be: `''` (never merged), `auto` (found by
+    `services.auto_merge`) or `manual` (the user merged them)."""
+
+    NONE = '', 'Not merged'
+    AUTO = 'auto', 'Merged automatically'
+    MANUAL = 'manual', 'Merged by hand'
+
+
 class DocumentType(models.TextChoices):
     RECEIPT = 'receipt', 'Receipt'
     INVOICE = 'invoice', 'Invoice'
@@ -102,6 +111,8 @@ class Receipt(models.Model):
 
     objects: ClassVar['Manager']
     DoesNotExist: ClassVar[type[ObjectDoesNotExist]]
+    # The reverse accessor of `ReceiptPage.receipt`, declared for the type checker.
+    pages: ClassVar['Manager']
 
     # `ty` types `pk` as the primary key field object itself, not the value it holds.
     pk: uuid.UUID
@@ -322,6 +333,59 @@ class Receipt(models.Model):
     deleted_at = cast(
         'datetime | None',
         models.DateTimeField(null=True, blank=True, help_text='Set while the receipt is in Trash.'),
+    )
+
+    # -- Pages (issue #383) -------------------------------------------------------------------
+    # The file above is page 1; the other pages of a merged receipt are `ReceiptPage` rows.
+    page_count = cast(
+        int,
+        models.PositiveSmallIntegerField(
+            default=1,
+            db_default=1,
+            help_text='How many files (pages) the receipt has: 1, or more once receipts were '
+            'merged. Kept in step with `ReceiptPage` by `services.merging`.',
+        ),
+    )
+    merge_kind = cast(
+        str,
+        models.CharField(
+            max_length=8,
+            choices=MergeKind.choices,
+            blank=True,
+            default='',
+            db_default='',
+            help_text='How the pages came together (empty while it has one page).',
+        ),
+    )
+    merged_at = cast(
+        'datetime | None',
+        models.DateTimeField(null=True, blank=True, help_text='When it last absorbed a receipt.'),
+    )
+    merge_seen_at = cast(
+        'datetime | None',
+        models.DateTimeField(
+            null=True,
+            blank=True,
+            help_text='When the owner looked at (or dismissed the notice of) an automatic merge.',
+        ),
+    )
+    last_page_at = cast(
+        'datetime | None',
+        models.DateTimeField(
+            null=True,
+            blank=True,
+            help_text='When the newest page was added to the receipt (its source receipt was '
+            'created): what the automatic merge measures "close in time" from.',
+        ),
+    )
+    merge_blocked = cast(
+        bool,
+        models.BooleanField(
+            default=False,
+            db_default=False,
+            help_text='Set once the user split pages out of it (or out of which it was split): '
+            'the automatic merge never touches it again.',
+        ),
     )
 
     class Meta:

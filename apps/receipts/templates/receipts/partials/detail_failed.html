@@ -12,6 +12,7 @@
     <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">Your credits for this attempt were returned.</p>
     {% endif %}
     <div class="mt-6 flex flex-wrap items-center justify-end gap-3">
+        {% include 'receipts/partials/merge_button.html' %}
         {% if receipt.failure_reason == 'not_a_receipt' %}{% include 'receipts/partials/move_buttons.html' with prominent=True %}{% else %}{% include 'receipts/partials/move_buttons.html' %}{% endif %}
         {% if can_reprocess %}
         <button type="button" @click="show($el)"

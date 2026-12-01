@@ -1,0 +1,41 @@
+{% load datetime_format %}
+{% comment %} "Split <receipt>" (issue #383): tick the pages to turn back into receipts of their own, each with the details it had before the
+   merge. Page 1 stays (its box is disabled). A refusal goes to #split-msg. {% endcomment %}
+<div x-data="fragmentModal" @keydown.escape.window="close()" @click.self="close()"
+     class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 dark:bg-black/70">
+    <div role="dialog" aria-modal="true" aria-labelledby="split-modal-title"
+         class="max-h-[90vh] w-full max-w-lg mx-4 overflow-y-auto rounded-2xl bg-white dark:bg-gray-800 shadow-2xl">
+        <form id="split-form" method="post" action="{% url 'receipts:split' receipt.pk %}" hx-post="{% url 'receipts:split' receipt.pk %}"
+              hx-target="#split-msg" hx-swap="innerHTML" hx-disabled-elt="find button[type='submit']" class="p-6">
+            {% csrf_token %}
+            <h3 id="split-modal-title" class="text-lg font-semibold text-gray-900 dark:text-gray-100">Split {{ label }}</h3>
+            <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">Each page you tick becomes a receipt of its own again, with the details it had before the merge. The receipts that result are not merged automatically again.</p>
+            <div id="split-msg" class="mt-3 text-sm" aria-live="polite"></div>
+            <ul class="mt-4 space-y-2">
+                {% for row in rows %}
+                <li>
+                    <label class="flex items-center gap-3 rounded-xl border border-gray-200 dark:border-gray-700 px-3 py-2 {% if row.page.number == 1 %}opacity-70{% else %}cursor-pointer{% endif %}">
+                        <input type="checkbox" name="pages" value="{{ row.page.number }}" {% if row.page.number == 1 %}disabled{% endif %}
+                               class="h-4 w-4 rounded border-gray-300 accent-sage-500">
+                        <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-sage-100 dark:bg-gray-700 text-sm font-semibold">{{ row.page.number }}</span>
+                        <span class="min-w-0 flex-1 text-sm">
+                            {% if row.page.number == 1 %}Page 1 stays in this receipt
+                            {% else %}Page {{ row.page.number }} becomes its own receipt
+                            <span class="block truncate text-xs text-gray-500 dark:text-gray-400">{% firstof row.origin.vendor '(no vendor)' %}{% if row.origin.amount %} &middot; {{ row.origin.currency }} {{ row.origin.amount }}{% else %} &middot; no amount{% endif %} &middot; {{ row.page.original_filename|default:'email body' }}</span>{% endif %}
+                        </span>
+                    </label>
+                </li>
+                {% endfor %}
+            </ul>
+            <div class="mt-6 flex justify-end gap-3">
+                <button type="button" @click="close()"
+                        class="btn px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 rounded-lg transition-colors">Cancel</button>
+                <button type="submit"
+                        class="btn group inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg text-gray-900 bg-brand-primary disabled:opacity-50 hover:bg-sage-400">
+                    <span class="group-disabled:hidden">Split</span>
+                    <span class="hidden group-disabled:flex items-center"><i class="fas fa-spinner fa-spin mr-2" aria-hidden="true"></i>Splitting&hellip;</span>
+                </button>
+            </div>
+        </form>
+    </div>
+</div>

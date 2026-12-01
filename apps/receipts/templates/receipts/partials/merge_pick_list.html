@@ -1,0 +1,25 @@
+{% load datetime_format %}
+{% comment %} The list of the picker: one tickable line per receipt. `q` narrows it. The checkboxes are named `ids` and belong to the picker's
+   own form; the search box asks for this list alone (`hx-params="q"`). {% endcomment %}
+{% if candidates %}
+<ul class="max-h-72 divide-y divide-gray-200 dark:divide-gray-700 overflow-y-auto rounded-xl border border-gray-200 dark:border-gray-700">
+    {% for candidate in candidates %}
+    <li>
+        <label class="flex cursor-pointer items-center gap-3 px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-700">
+            <input type="checkbox" name="ids" value="{{ candidate.receipt.pk }}" {% if candidate.likely and forloop.first and not q %}checked{% endif %} class="h-4 w-4 rounded border-gray-300 accent-sage-500">
+            <span class="min-w-0 flex-1 text-sm">
+                <span class="block truncate font-medium text-gray-900 dark:text-gray-100">
+                    {% firstof candidate.receipt.vendor candidate.receipt.original_filename '(no vendor)' %} &middot; {{ candidate.receipt.receipt_date|fdate|default:'no date' }} &middot; {% if candidate.receipt.amount is not None %}{{ candidate.receipt.currency }} {{ candidate.receipt.amount|floatformat:'2g' }}{% else %}no amount{% endif %}
+                </span>
+                <span class="block truncate text-xs text-gray-500 dark:text-gray-400">added {{ candidate.when }}{% if candidate.receipt.page_count > 1 %} &middot; {{ candidate.receipt.page_count }} pages{% endif %}</span>
+            </span>
+            {% if candidate.likely %}<span class="shrink-0 rounded-full bg-sage-100 dark:bg-gray-700 px-2 py-0.5 text-xs font-medium text-sage-700 dark:text-sage-300">Likely</span>{% endif %}
+        </label>
+    </li>
+    {% endfor %}
+</ul>
+{% else %}
+<p class="rounded-xl border border-dashed border-gray-300 dark:border-gray-700 px-4 py-6 text-center text-sm text-gray-500 dark:text-gray-400">
+    {% if q %}No other receipts match &ldquo;{{ q }}&rdquo;.{% else %}You have no other receipts to merge this one with.{% endif %}
+</p>
+{% endif %}

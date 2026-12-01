@@ -34,6 +34,7 @@ from apps.core.services.storage import ObjectTooLargeError
 from ..forms import ReceiptForm
 from ..models import (
     IN_PROGRESS_STATUSES,
+    MergeKind,
     Receipt,
     ReceiptCategory,
     ReceiptsSettings,
@@ -54,7 +55,10 @@ from ..services import (
 from ..services.actions import NOT_REPROCESSABLE
 from ..services.currencies import ISO_4217_CODES
 from ..services.documents import HEIC, HTML, JPEG, PDF, PLAIN, PNG, WEBP
+from ..services.files import default_name_for, thumbnail_url
+from ..services.merging import acknowledge_merge
 from ..services.move import offers as move_offers
+from ..services.pages import PageFile, folded_into, list_pages, page_file, unreadable_page
 from ..services.vendors import clean_name
 from .common import form_error_lines, message_response, owned_receipt, render_page
 from .vendors import vendor_field_context
@@ -78,25 +82,64 @@ _BODY_TYPES = (HTML, PLAIN)
 _IMAGE_TYPES = (JPEG, PNG, WEBP, HEIC)
 
 
+def merge_banner(receipt: Receipt) -> dict | None:
+    """What the merged-receipt banner says (nothing for a receipt of one page)."""
+    if receipt.page_count <= 1:
+        return None
+    return {'kind': receipt.merge_kind, 'pages': receipt.page_count, 'at': receipt.merged_at}
+
+
 # -- The page -----------------------------------------------------------------------------------
 
 
-def _preview(receipt: Receipt, frozen: bool) -> dict:
-    """What the preview well shows: `kind` is `image`, `pdf`, `body` (the sandboxed iframe),
-    `frozen` or `none`, with the `url` to load or a `message` saying why there is nothing."""
+def _page_number(request: AuthenticatedHttpRequest) -> int:
+    """`?page=N`: which page of a merged receipt the preview shows (1 when absent or not a
+    number)."""
+    try:
+        return max(int(request.GET.get('page', '1')), 1)
+    except ValueError:
+        return 1
+
+
+def _preview(receipt: Receipt, frozen: bool, page: PageFile) -> dict:
+    """What the preview well shows (for `page`, 1 for a receipt of one page): `kind` is `image`,
+    `pdf`, `body` (the sandboxed iframe), `frozen` or `none`, with the `url` to load or a `message`
+    saying why there is nothing."""
     if frozen:
         return {'kind': 'frozen'}
-    if receipt.content_type in _BODY_TYPES and receipt.file_key:
-        return {'kind': 'body', 'url': reverse('receipts:body', args=[receipt.pk])}
-    if receipt.content_type == PDF or receipt.content_type in _IMAGE_TYPES:
+    if page.content_type in _BODY_TYPES and page.file_key:
+        url = reverse('receipts:body', args=[receipt.pk])
+        return {'kind': 'body', 'url': f'{url}?page={page.number}' if page.number > 1 else url}
+    if page.content_type == PDF or page.content_type in _IMAGE_TYPES:
         try:
-            url = preview_url(receipt)
+            url = preview_url(receipt, page.number)
         except AccountFrozenError:
             return {'kind': 'frozen'}
         except ValidationError as exc:
             return {'kind': 'none', 'message': exc.messages[0]}
-        return {'kind': 'pdf' if receipt.content_type == PDF else 'image', 'url': url}
+        return {'kind': 'pdf' if page.content_type == PDF else 'image', 'url': url}
     return {'kind': 'none', 'message': 'There is no preview for this file.'}
+
+
+def _page_strip(receipt: Receipt, pages: list[PageFile], frozen: bool) -> list[dict]:
+    """The page buttons of a merged receipt: the number, the file name, a small picture when the
+    page is an image (a presigned URL: no request is made to sign it) and where it is shown."""
+    base = reverse('receipts:detail', args=[receipt.pk])
+    strip = []
+    for page in pages:
+        strip.append(
+            {
+                'number': page.number,
+                'name': page.original_filename or default_name_for(page.content_type),
+                'content_type': page.content_type,
+                'thumbnail': None if frozen else thumbnail_url(page),
+                'is_pdf': page.content_type == PDF,
+                'href': f'{base}?page={page.number}' if page.number > 1 else base,
+                'download': reverse('receipts:download', args=[receipt.pk])
+                + (f'?page={page.number}' if page.number > 1 else ''),
+            }
+        )
+    return strip
 
 
 def _currency_choices(*extra: str) -> list[str]:
@@ -127,22 +170,33 @@ def _detail_context(request: AuthenticatedHttpRequest, receipt: Receipt) -> dict
 
     config = ReceiptsSettings.load()
     price = config.price_per_file
+    pages = list_pages(receipt)
+    current = next((page for page in pages if page.number == _page_number(request)), None)
+    if current is None:
+        raise Http404('There is no such page.')
     return {
         **vendor_field_context(receipt),
         'receipt': receipt,
-        'preview': _preview(receipt, frozen),
+        'preview': _preview(receipt, frozen, current),
+        'pages': _page_strip(receipt, pages, frozen) if len(pages) > 1 else [],
+        'page': current,
+        'page_total': len(pages),
+        'merge_banner': merge_banner(receipt),
+        'can_merge': not trashed and not in_progress,
+        'open_split': request.GET.get('split') == '1',
         'frozen': frozen,
         'trashed': trashed,
         'in_progress': in_progress,
         'failed': receipt.status == ReceiptStatus.FAILED,
         'poll_url': poll_url,
         'duplicate_of': duplicate_of,
-        'can_download': bool(receipt.file_key and receipt.uploaded) and not frozen,
+        'can_download': bool(current.file_key and receipt.uploaded) and not frozen,
         'can_reprocess': (
             not trashed
             and not in_progress
             and bool(receipt.file_key)
             and receipt.failure_reason not in NOT_REPROCESSABLE
+            and unreadable_page(receipt) is None
         ),
         'price_per_file': price,
         # "Move to W-9 Tracker" and the like: one per place that takes this file (none for an email
@@ -162,10 +216,20 @@ def _detail_context(request: AuthenticatedHttpRequest, receipt: Receipt) -> dict
 @require_http_methods(['GET', 'POST'])
 @ensure_csrf_cookie
 def detail(request: AuthenticatedHttpRequest, receipt_id: str) -> HttpResponse:
-    receipt = owned_receipt(request, receipt_id)
+    try:
+        receipt = owned_receipt(request, receipt_id)
+    except Http404:
+        # A receipt that was merged into another is found at the one that took it in (a link, a
+        # notification or a bookmark from before the merge).
+        survivor_id = folded_into(request.user, receipt_id)
+        if request.method == 'GET' and survivor_id is not None:
+            return redirect('receipts:detail', receipt_id=survivor_id)
+        raise
     if request.method == 'POST':
         return _save(request, receipt)
 
+    if receipt.merge_kind == MergeKind.AUTO and receipt.merge_seen_at is None:
+        acknowledge_merge(receipt)  # they opened it: the dashboard stops announcing it
     context = _detail_context(request, receipt)
     response = render_page(request, 'receipts/detail.html', context)
     if context['preview']['kind'] == 'body':
@@ -283,7 +347,7 @@ def download(request: AuthenticatedHttpRequest, receipt_id: str) -> HttpResponse
     """Redirect to a short-lived "Save As" URL of the original file."""
     receipt = owned_receipt(request, receipt_id)
     try:
-        url = download_url(receipt)
+        url = download_url(receipt, _page_number(request))
     except AccountFrozenError as exc:
         messages.error(request, exc.message)
         return redirect('receipts:detail', receipt_id=receipt.pk)
@@ -330,10 +394,11 @@ def body_view(request: AuthenticatedHttpRequest, receipt_id: str) -> HttpRespons
     `frame-ancestors 'self'`).
     """
     receipt = owned_receipt(request, receipt_id)
-    if receipt.content_type not in _BODY_TYPES:
+    page = page_file(receipt, _page_number(request))
+    if page.content_type not in _BODY_TYPES:
         raise Http404('Receipt not found')
     try:
-        data = get_body_bytes(receipt)
+        data = get_body_bytes(receipt, page.number)
     except AccountFrozenError as exc:
         return _body_notice(exc.message, 402)
     except ObjectTooLargeError:
@@ -342,7 +407,7 @@ def body_view(request: AuthenticatedHttpRequest, receipt_id: str) -> HttpRespons
         logger.exception('Could not read the body of receipt %s', receipt.pk)
         return _body_notice('The email could not be loaded.', 404)
 
-    if receipt.content_type == PLAIN:
+    if page.content_type == PLAIN:
         text = data.decode('utf-8', errors='replace')
         page = (
             '<!doctype html><meta charset="utf-8"><body style="margin:1rem"><pre style="'

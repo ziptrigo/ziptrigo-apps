@@ -378,7 +378,7 @@ the new balance.
 
 | # | Action | Expected result |
 |---|---|---|
-| 1 | Go to `/admin/receipts/receiptssettings/`. | Redirected to `.../receiptssettings/1/change/` with "Price per file (credits)" (1), "Max file size (bytes)" (15728640), "Allowed types" (`application/pdf,image/jpeg,image/png,image/webp,image/heic`), "Min inline image px" (150), "Max files per user per day" (100), "Max inbound rows per day" (500), "Trash days" (30), "Max pdf pages to ai" (5), "Max ai attempts" (3), each with help text. No Delete button. |
+| 1 | Go to `/admin/receipts/receiptssettings/`. | Redirected to `.../receiptssettings/1/change/` with "Price per file (credits)" (1), "Max file size (bytes)" (15728640), "Allowed types" (`application/pdf,image/jpeg,image/png,image/webp,image/heic`), "Min inline image px" (150), "Max files per user per day" (100), "Max inbound rows per day" (500), "Trash days" (30), "Max pdf pages to ai" (5), "Max ai attempts" (3), **"Auto merge enabled"** (ticked by default; the seed of this server unticks it) and **"Auto merge window minutes"** (120, issue #383), each with help text. No Delete button. |
 | 2 | Go back to `/admin/`. | "Receipts settings" offers only "Change" (it never offers "Add"). |
 | 3 | Set "Max pdf pages to ai" to `21`, "Max file size (bytes)" to `0`, "Max ai attempts" to `0`; Save. | Errors "Ensure this value is less than or equal to 20.", and "Ensure this value is greater than or equal to 1." for the other two. Nothing saved. |
 | 3b | Restore 5 / 15728640 / 3; set "Allowed types" to `application/pdf,image/jpg`; Save. | Refused at Allowed types: "Unsupported type(s): image/jpg. Use a comma-separated list of: application/pdf, image/heic, image/jpeg, image/png, image/webp." Then empty the field and Save: refused too (the list may not be empty). Put back `application/pdf,image/jpeg,image/png,image/webp,image/heic`. |
@@ -1319,3 +1319,13 @@ ADM-40, or ones made in the shell).
 | 3 | The failed export. | Status Failed, refunded = charged, **Last error** says why (no parts: they are deleted when an export ends). |
 | 4 | Delete a throwaway user who has an export from `/admin/accounts/user/`. | The delete is not blocked; their exports go with them and the zips under `w9/users/<id>/exports/` leave the bucket shortly after. |
 
+
+### ADM-78 A merged receipt in the Receipts admin
+
+**Purpose:** a receipt with several pages (issue #383) shows its pages read-only, without their storage keys.
+**Preconditions:** Session A (`qa.admin`); RCPT-79 done (a receipt `M` of 2 pages).
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | `/admin/receipts/receipt/`. | The list has a **Page count** column (`2` for `M`) and a filter **Merge kind** (Merged automatically / Merged by hand / Not merged). |
+| 2 | Open `M`. | Read-only. Under the fields a table **Receipt pages** with the page **Number** (2), **Original filename**, **Content type**, **Size bytes** and **Merged at**; no Add or Delete, and the table shows **no object key** and no snapshot of the receipt a page came from. |

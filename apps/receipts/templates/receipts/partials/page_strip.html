@@ -1,0 +1,17 @@
+{# The page buttons of a merged receipt (issue #383): which page the preview shows, with a small picture where the page is an image. #}
+<div class="mb-3" data-pages>
+    <p class="mb-2 text-sm text-gray-600 dark:text-gray-400">Page {{ page.number }} of {{ page_total }}</p>
+    <ul class="flex flex-wrap gap-2">
+        {% for entry in pages %}
+        <li>
+            <a href="{{ entry.href }}" {% if entry.number == page.number %}aria-current="page"{% endif %}
+               title="Page {{ entry.number }}: {{ entry.name }}"
+               class="flex h-20 w-16 flex-col items-center justify-center overflow-hidden rounded-lg border-2 text-xs {% if entry.number == page.number %}border-sage-500 bg-sage-50 dark:bg-gray-800{% else %}border-gray-200 dark:border-gray-700 hover:border-sage-300{% endif %}">
+                {% if entry.thumbnail %}<img src="{{ entry.thumbnail }}" alt="" loading="lazy" class="h-14 w-full object-cover">
+                {% else %}<i class="fas {% if entry.is_pdf %}fa-file-pdf{% else %}fa-file{% endif %} text-xl text-gray-400" aria-hidden="true"></i>{% endif %}
+                <span class="mt-0.5 font-semibold">{{ entry.number }}</span>
+            </a>
+        </li>
+        {% endfor %}
+    </ul>
+</div>

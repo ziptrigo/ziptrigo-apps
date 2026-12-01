@@ -442,6 +442,8 @@ def test_a_network_error_exits_1_with_a_message_in_every_command(token_file, tmp
         ['vendor-rename', 'local', '1', 'ACME'],
         ['vendor-vet', 'local', '1'],
         ['vendor-merge', 'local', '1', '2', '--yes'],
+        ['merge', 'local', 'a', 'b', '--yes'],
+        ['split', 'local', 'a', '2', '--yes'],
     ):
         result = runner.invoke(receipts.app, args)
         assert result.exit_code == 1, args
@@ -1237,6 +1239,8 @@ def test_vendor_commands_without_login_exit_nonzero(logged_out):
         ['vendor-rename', 'local', '1', 'x'],
         ['vendor-vet', 'local', '1'],
         ['vendor-merge', 'local', '1', '2', '--yes'],
+        ['merge', 'local', 'a', 'b', '--yes'],
+        ['split', 'local', 'a', '2', '--yes'],
     ):
         assert runner.invoke(receipts.app, args).exit_code == 1, args
 
@@ -2347,3 +2351,228 @@ def test_size_text():
     assert receipts._size_text(1536) == '1.5 KB'
     assert receipts._size_text(100 * 1024 * 1024) == '100.0 MB'
     assert receipts._size_text(3 * 1024**3) == '3.0 GB'
+
+
+# -- Merging receipts (issue #383) --
+
+PAGE_ONE = {
+    'number': 1,
+    'original_filename': 'top.jpg',
+    'content_type': 'image/jpeg',
+    'size_bytes': 10,
+    'sha256': '',
+}
+MERGED = {
+    **RECEIPT,
+    'id': 'aaaaaaaa-1111-1111-1111-111111111111',
+    'page_count': 2,
+    'merge_kind': 'auto',
+    'merged_at': '2026-11-28T18:06:00Z',
+    'pages': [PAGE_ONE, {**PAGE_ONE, 'number': 2, 'original_filename': 'bottom.jpg'}],
+}
+OTHER = {**RECEIPT, 'id': 'bbbbbbbb-2222-2222-2222-222222222222', 'vendor': '', 'amount': '84.17'}
+
+
+def test_get_shows_the_pages_of_a_merged_receipt(token_file, monkeypatch):
+    monkeypatch.setattr('requests.get', lambda *a, **k: FakeResponse(200, MERGED))
+
+    result = runner.invoke(receipts.app, ['get', 'local', str(MERGED['id'])])
+
+    assert result.exit_code == 0
+    assert 'Pages: 2 (merged automatically)' in result.output
+    assert 'Page 1: top.jpg' in result.output and 'Page 2: bottom.jpg' in result.output
+
+
+def test_get_of_a_receipt_of_one_page_shows_no_pages(token_file, monkeypatch):
+    monkeypatch.setattr(
+        'requests.get', lambda *a, **k: FakeResponse(200, {**RECEIPT, 'page_count': 1, 'pages': []})
+    )
+
+    result = runner.invoke(receipts.app, ['get', 'local', RECEIPT['id']])
+
+    assert 'Pages:' not in result.output and 'Page 1' not in result.output
+
+
+def test_list_marks_merged_receipts(token_file, monkeypatch):
+    body = {'count': 2, 'limit': 20, 'offset': 0, 'results': [MERGED, RECEIPT]}
+    monkeypatch.setattr('requests.get', lambda *a, **k: FakeResponse(200, body))
+
+    result = runner.invoke(receipts.app, ['list', 'local'])
+
+    assert 'Staples (2' in result.output and 'pages)' in result.output
+
+
+def test_merge_shows_the_pages_asks_and_posts_the_ids_in_order(token_file, monkeypatch):
+    seen = {}
+    by_id = {RECEIPT['id']: RECEIPT, OTHER['id']: OTHER}
+    monkeypatch.setattr(
+        'requests.get', lambda url, **k: FakeResponse(200, by_id[url.rsplit('/', 1)[1]])
+    )
+
+    def fake_post(url, json=None, headers=None, **kwargs):
+        seen.update(url=url, json=json, headers=headers)
+        return FakeResponse(200, MERGED)
+
+    monkeypatch.setattr('requests.post', fake_post)
+
+    result = runner.invoke(
+        receipts.app, ['merge', 'local', RECEIPT['id'], OTHER['id']], input='y\n'
+    )
+
+    assert result.exit_code == 0
+    assert seen['url'] == 'http://localhost:8000/api/receipts/receipts/merge'
+    assert seen['json'] == {'ids': [RECEIPT['id'], OTHER['id']], 'reread': False}
+    assert seen['headers'] == {'Authorization': 'Bearer tok'}
+    assert (
+        'Page 1:' in result.output and 'Page 2:' in result.output and 'no vendor' in result.output
+    )
+    assert 'Merged into aaaaaaaa' in result.output and '2 pages' in result.output
+
+
+def test_merge_says_no(token_file, monkeypatch):
+    posts = []
+    monkeypatch.setattr('requests.get', lambda *a, **k: FakeResponse(200, RECEIPT))
+    monkeypatch.setattr(
+        'requests.post', lambda *a, **k: posts.append(a) or FakeResponse(200, MERGED)
+    )
+
+    result = runner.invoke(receipts.app, ['merge', 'local', 'a', 'b'], input='n\n')
+
+    assert result.exit_code == 1 and posts == [] and 'Cancelled' in result.output
+
+
+def test_merge_yes_sends_keep_and_skips_the_lookups(token_file, monkeypatch):
+    seen = {}
+
+    def no_get(*args, **kwargs):
+        raise AssertionError('--yes should not look the receipts up first')
+
+    monkeypatch.setattr('requests.get', no_get)
+    monkeypatch.setattr(
+        'requests.post',
+        lambda url, json=None, **k: seen.update(json=json) or FakeResponse(200, MERGED),
+    )
+
+    result = runner.invoke(receipts.app, ['merge', 'local', 'a', 'b', 'a', '--keep', 'b', '--yes'])
+
+    assert result.exit_code == 0
+    assert seen['json'] == {'ids': ['a', 'b'], 'reread': False, 'keep': 'b'}
+
+
+def test_merge_needs_two_receipts_and_a_keep_among_them(token_file):
+    assert runner.invoke(receipts.app, ['merge', 'local', 'a', 'a', '--yes']).exit_code == 1
+    result = runner.invoke(receipts.app, ['merge', 'local', 'a', 'b', '--keep', 'z', '--yes'])
+    assert result.exit_code == 1 and '--keep must be one of' in result.output
+
+
+def test_merge_read_again_quotes_the_price_before_anything_is_written(token_file, monkeypatch):
+    posts = []
+    monkeypatch.setattr('requests.get', lambda *a, **k: FakeResponse(200, RECEIPT))
+
+    def fake_post(url, json=None, **kwargs):
+        posts.append((url.rsplit('/api/receipts/receipts/', 1)[1], json or {}))
+        if url.endswith('/merge/quote'):
+            return FakeResponse(200, {'cost': 3, 'balance': 40})
+        return FakeResponse(200, MERGED)
+
+    monkeypatch.setattr('requests.post', fake_post)
+
+    result = runner.invoke(receipts.app, ['merge', 'local', 'a', 'b', '--read-again'], input='y\n')
+
+    assert result.exit_code == 0
+    assert [path for path, _ in posts] == ['merge/quote', 'merge']
+    assert 'expected_cost' not in posts[0][1]
+    assert posts[1][1]['expected_cost'] == 3 and posts[1][1]['reread'] is True
+    assert 'read again for 3 credits' in result.output
+
+
+def test_merge_read_again_when_it_is_free_still_asks_before_merging(token_file, monkeypatch):
+    posts = []
+    monkeypatch.setattr('requests.get', lambda *a, **k: FakeResponse(200, RECEIPT))
+
+    def fake_post(url, json=None, **kwargs):
+        posts.append(url.rsplit('/', 1)[1])
+        if url.endswith('/merge/quote'):
+            return FakeResponse(200, {'cost': 0, 'balance': 40})
+        return FakeResponse(200, MERGED)
+
+    monkeypatch.setattr('requests.post', fake_post)
+
+    declined = runner.invoke(
+        receipts.app, ['merge', 'local', 'a', 'b', '--read-again'], input='n\n'
+    )
+    assert declined.exit_code == 1 and posts == ['quote']  # nothing was merged
+
+    posts.clear()
+    result = runner.invoke(receipts.app, ['merge', 'local', 'a', 'b', '--read-again'], input='y\n')
+    assert result.exit_code == 0 and posts == ['quote', 'merge'] and 'Merged into' in result.output
+
+
+def test_merge_stops_on_a_changed_price_with_the_cost_from_the_body(token_file, monkeypatch):
+    def fake_post(url, json=None, **kwargs):
+        if url.endswith('/merge/quote'):
+            return FakeResponse(200, {'cost': 3, 'balance': 40})
+        return FakeResponse(409, {'detail': 'The wording is not read.', 'cost': 5})
+
+    monkeypatch.setattr('requests.get', lambda *a, **k: FakeResponse(200, RECEIPT))
+    monkeypatch.setattr('requests.post', fake_post)
+
+    result = runner.invoke(receipts.app, ['merge', 'local', 'a', 'b', '--read-again'], input='y\n')
+
+    assert result.exit_code == 1
+    assert 'now costs 5 credits' in result.output and 'Merged into' not in result.output
+
+
+def test_merge_without_read_again_does_not_quote(token_file, monkeypatch):
+    posts = []
+    monkeypatch.setattr('requests.get', lambda *a, **k: FakeResponse(200, RECEIPT))
+    monkeypatch.setattr(
+        'requests.post', lambda url, **k: posts.append(url) or FakeResponse(200, MERGED)
+    )
+
+    result = runner.invoke(receipts.app, ['merge', 'local', 'a', 'b'], input='y\n')
+
+    assert result.exit_code == 0 and len(posts) == 1 and posts[0].endswith('/receipts/merge')
+
+
+def test_merge_shows_the_refusal(token_file, monkeypatch):
+    monkeypatch.setattr(
+        'requests.post',
+        lambda *a, **k: FakeResponse(
+            400, {'detail': 'X is in the Trash. Restore it before merging it.'}
+        ),
+    )
+
+    result = runner.invoke(receipts.app, ['merge', 'local', 'a', 'b', '--yes'])
+
+    assert result.exit_code == 1 and 'in the Trash' in result.output
+
+
+def test_split_asks_then_posts_the_pages(token_file, monkeypatch):
+    seen = {}
+
+    def fake_post(url, json=None, headers=None, **kwargs):
+        seen.update(url=url, json=json)
+        return FakeResponse(200, {'receipt': {**MERGED, 'page_count': 1}, 'created': [OTHER]})
+
+    monkeypatch.setattr('requests.post', fake_post)
+
+    result = runner.invoke(
+        receipts.app, ['split', 'local', str(MERGED['id']), '3', '2', '3'], input='y\n'
+    )
+
+    assert result.exit_code == 0
+    assert seen['url'] == f'http://localhost:8000/api/receipts/receipts/{MERGED["id"]}/split'
+    assert seen['json'] == {'pages': [2, 3]}
+    assert 'New receipt: bbbbbbbb' in result.output and 'now has 1 page' in result.output
+
+
+def test_split_refuses_page_one_before_any_request_and_says_no(token_file, monkeypatch):
+    posts = []
+    monkeypatch.setattr('requests.post', lambda *a, **k: posts.append(a) or FakeResponse(200, {}))
+
+    first = runner.invoke(receipts.app, ['split', 'local', 'a', '1', '--yes'])
+    declined = runner.invoke(receipts.app, ['split', 'local', 'a', '2'], input='n\n')
+
+    assert first.exit_code == 1 and 'Page 1 stays' in first.output
+    assert declined.exit_code == 1 and 'Cancelled' in declined.output and posts == []

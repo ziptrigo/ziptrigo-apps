@@ -1,4 +1,5 @@
 {% extends 'receipts/layout.html' %}
+{% load static %}
 
 {% block title %}Receipts - ZipTrigo{% endblock %}
 
@@ -29,6 +30,10 @@
 </div>
 
 {% include 'receipts/partials/tabs.html' %}
+
+<div x-data="receiptSelection" data-merge-url="{% url 'receipts:merge-new' %}">
+{% include 'receipts/partials/merge_notice.html' %}
+{% include 'receipts/partials/merge_bar.html' %}
 
 <form id="receipt-filters" method="get" action="{% url 'receipts:dashboard' %}"
       hx-get="{% url 'receipts:list' %}" hx-target="#receipt-list" hx-swap="innerHTML"
@@ -92,4 +97,12 @@
         {% include 'receipts/partials/receipt_list.html' %}
     </div>
 </form>
+</div>
+
+{# Where the "Merge into one receipt" dialog is loaded. #}
+<div id="merge-modal"></div>
+{% endblock %}
+
+{% block receipts_js %}
+<script src="{% static 'receipts/js/merge.js' %}"></script>
 {% endblock %}

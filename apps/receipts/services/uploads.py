@@ -36,6 +36,7 @@ from ..models import FailureReason, Receipt, ReceiptSource, ReceiptsSettings, Re
 from . import documents
 from .accounts import add_stored_bytes, get_account, take_intake_slot
 from .errors import AccountFrozenError
+from .pages import folded_into
 from .processing import enqueue_processing
 from .storage import PUT_URL_EXPIRES_SECONDS, file_key, get_storage
 
@@ -249,7 +250,15 @@ def complete_upload(receipt: Receipt) -> Receipt:
         if won:
             add_stored_bytes(receipt.user_id, len(data))
             enqueue_processing(receipt.pk)
-    receipt.refresh_from_db()
+    try:
+        receipt.refresh_from_db()
+    except Receipt.DoesNotExist:
+        # Read and merged into another receipt before this returned (a fast worker, or tasks run
+        # inline: `services.auto_merge`): the receipt that took it in is the answer.
+        survivor_id = folded_into(receipt.user, receipt.pk)
+        if survivor_id is None:
+            raise
+        return Receipt.objects.get(pk=survivor_id)
     return receipt
 
 

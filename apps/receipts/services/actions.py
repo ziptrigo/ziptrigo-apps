@@ -32,7 +32,6 @@ from ..models import (
     MAX_CATEGORY_NAME_LENGTH,
     MAX_NOTES_LENGTH,
     DocumentType,
-    FailureReason,
     InboxCode,
     Receipt,
     ReceiptCategory,
@@ -47,6 +46,7 @@ from .ai import MAX_AMOUNT, mask_payment_method, parse_amount
 from .currencies import normalize_currency
 from .duplicates import refresh_duplicate
 from .errors import AccountFrozenError
+from .pages import UNREADABLE_REASONS, cannot_read_again_message, unreadable_page
 from .processing import enqueue_processing
 from .vendors import assign_vendor, clear_vendor, lock_vendor_for_assignment
 
@@ -56,7 +56,7 @@ EDITABLE_FIELDS = (*EXTRACTED_FIELDS, 'notes', 'vendor_id')
 
 MAX_CATEGORIES = 100
 
-NOT_REPROCESSABLE = (FailureReason.UNSUPPORTED_TYPE, FailureReason.TOO_LARGE)
+NOT_REPROCESSABLE = UNREADABLE_REASONS
 
 
 # -- Editing a receipt ----------------------------------------------------------------------------
@@ -307,37 +307,47 @@ def reprocess(receipt: Receipt) -> Receipt:
             raise ValidationError('This receipt is already being processed.')
         if locked.failure_reason in NOT_REPROCESSABLE or not locked.uploaded or not locked.file_key:
             raise ValidationError('This file cannot be processed again.')
+        unreadable = unreadable_page(locked)
+        if unreadable is not None:
+            raise ValidationError(cannot_read_again_message(unreadable))
         if is_frozen(locked.user):
             raise AccountFrozenError()
         price = ReceiptsSettings.load().price_per_file
         if price > 0 and get_balance(locked.user) < price:
             raise InsufficientCreditsError('Insufficient credits')
 
-        locked.attempt_id = uuid.uuid4()
-        locked.attempts = 0
-        locked.status = ReceiptStatus.RECEIVED
-        locked.failure_reason = ''
-        locked.next_attempt_at = None
-        locked.processing_started_at = None
-        locked.last_error = ''
-        locked.refunded_at = None
-        locked.credits_charged = 0
-        locked.save(
-            update_fields=[
-                'attempt_id',
-                'attempts',
-                'status',
-                'failure_reason',
-                'next_attempt_at',
-                'processing_started_at',
-                'last_error',
-                'refunded_at',
-                'credits_charged',
-                'updated_at',
-            ]
-        )
-        enqueue_processing(locked.pk)
+        rearm(locked)
         return locked
+
+
+def rearm(locked: Receipt) -> None:
+    """Start a new paid reading of `locked` (the caller holds its row lock and has done every
+    refusal): a new `attempt_id` (so the claim charges again), back to `received`, and queued once
+    the surrounding transaction commits. A merged receipt is read again with all its pages."""
+    locked.attempt_id = uuid.uuid4()
+    locked.attempts = 0
+    locked.status = ReceiptStatus.RECEIVED
+    locked.failure_reason = ''
+    locked.next_attempt_at = None
+    locked.processing_started_at = None
+    locked.last_error = ''
+    locked.refunded_at = None
+    locked.credits_charged = 0
+    locked.save(
+        update_fields=[
+            'attempt_id',
+            'attempts',
+            'status',
+            'failure_reason',
+            'next_attempt_at',
+            'processing_started_at',
+            'last_error',
+            'refunded_at',
+            'credits_charged',
+            'updated_at',
+        ]
+    )
+    enqueue_processing(locked.pk)
 
 
 FILENAME_MAX = 255

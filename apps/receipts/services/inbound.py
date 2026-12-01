@@ -545,6 +545,7 @@ def _ingest_for_recipient(context: _Context, recipient: mime.InboxRecipient) -> 
         recipient=recipient.address,
         from_address=mime.clean_text(context.from_address, 320),
         envelope_sender=mime.clean_text(context.envelope_sender, 320),
+        sender_authenticated=_authenticated(context),
         subject=context.subject,
         received_at=context.received_at,
     )
@@ -625,6 +626,23 @@ def _record_unaccepted(
 
 def _is_listed(allowlist: Sequence[str], address: str) -> bool:
     return bool(address) and matches_allowlist(allowlist, address)
+
+
+def _authenticated(context: _Context) -> bool:
+    """Whether SES authenticated the `From` address (DMARC for its domain, else an aligned DKIM
+    signature, or SPF when it is also the envelope sender), recorded on the email whatever the
+    allowlist says (an empty one accepts anyone): the automatic merge of receipts across two
+    emails relies on it (`services.merge_rules.same_channel`). To-do's and W-9 Tracker's rule."""
+    from_address = context.from_address.lower()
+
+    def is_from(address: str) -> bool:
+        return bool(from_address) and address.lower() == from_address
+
+    return context.verdicts.vouches_for(
+        from_address=context.from_address,
+        envelope_sender=context.envelope_sender,
+        is_listed=is_from,
+    )
 
 
 def _rejection(context: _Context, account: ReceiptsAccount) -> tuple[str, str] | None:

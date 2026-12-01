@@ -30,6 +30,11 @@ urlpatterns = [
     path('upload/', views.upload_page, name='upload'),
     path('upload/start/', views.upload_start, name='upload-start'),
     path('upload/<uuid:receipt_id>/complete/', views.upload_complete, name='upload-complete'),
+    # Merging receipts into one with several pages (issue #383): the dialog (GET) and its
+    # confirmation (POST), the "will read" block, and from one receipt the picker, the split dialog
+    # and the dismissal of the dashboard's notice of an automatic merge.
+    path('merge/', views.merge_new, name='merge-new'),
+    path('merge/preview/', views.merge_preview, name='merge-preview'),
     path('trash/', views.trash_page, name='trash'),
     # Settings: the address, accepted senders and currency, and the category editor.
     path('settings/', views.settings_page, name='settings'),
@@ -52,6 +57,9 @@ urlpatterns = [
     path('<uuid:receipt_id>/body/', views.body_view, name='body'),
     path('<uuid:receipt_id>/download/', views.download, name='download'),
     path('<uuid:receipt_id>/reprocess/', views.reprocess_receipt, name='reprocess'),
+    path('<uuid:receipt_id>/merge/', views.merge_pick, name='merge-pick'),
+    path('<uuid:receipt_id>/merge/seen/', views.merge_seen, name='merge-seen'),
+    path('<uuid:receipt_id>/split/', views.split, name='split'),
     path('<uuid:receipt_id>/move/<slug:target>/', views.move_to_target, name='move'),
     path('<uuid:receipt_id>/rename/', views.rename_receipt_file, name='rename-file'),
     # The receipt page's vendor field (the Vendors pages are `apps.vendors`').

@@ -1,0 +1,18 @@
+{% load datetime_format %}
+{% comment %} The dashboard's notice of receipts merged automatically (issue #383): `merge_notices` are the ones the user has not
+   looked at (opening the receipt counts, or "Dismiss"). One line each, with a link to check it and one to split it. {% endcomment %}
+{% for receipt in merge_notices %}
+<div id="merge-notice-{{ receipt.pk }}" role="status"
+     class="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-sage-300 dark:border-sage-600 bg-sage-50 dark:bg-gray-800 px-4 py-3 text-sm text-gray-800 dark:text-gray-200">
+    <i class="fas fa-layer-group text-sage-500 dark:text-sage-300" aria-hidden="true"></i>
+    <p class="min-w-0 flex-1">
+        <strong class="font-semibold">{% firstof receipt.vendor receipt.original_filename 'A receipt' %}{% if receipt.receipt_date %}, {{ receipt.receipt_date|fdate }}{% endif %}</strong>
+        came in {{ receipt.page_count }} parts that looked like one receipt, so we merged them.
+        <a href="{% url 'receipts:detail' receipt.pk %}" class="text-sage-600 dark:text-sage-300 hover:underline">Check it</a>
+        &middot; <a href="{% url 'receipts:detail' receipt.pk %}?split=1" class="text-sage-600 dark:text-sage-300 hover:underline">Split it</a>
+    </p>
+    <button type="button" hx-post="{% url 'receipts:merge-seen' receipt.pk %}" hx-target="#merge-notice-{{ receipt.pk }}" hx-swap="outerHTML"
+            aria-label="Dismiss this notice"
+            class="rounded-md px-2 py-1 text-gray-500 dark:text-gray-400 hover:underline">Dismiss</button>
+</div>
+{% endfor %}

@@ -31,6 +31,17 @@ def fake_ai(monkeypatch) -> FakeAIClient:
     return fake
 
 
+@pytest.fixture(autouse=True)
+def _no_auto_merge(request, monkeypatch):
+    """The automatic merge (issue #383) is off for every test unless it is marked
+    `@pytest.mark.auto_merge`: the fake AI reads every file the same way, so receipts made side by
+    side would otherwise merge and surprise tests that are about something else."""
+    if request.node.get_closest_marker('auto_merge') is None:
+        from ..services import auto_merge
+
+        monkeypatch.setattr(auto_merge, 'is_enabled', lambda config: False)
+
+
 @pytest.fixture
 def sent_emails(monkeypatch):
     """Capture what the receipts emails hand to `send_email` instead of sending anything."""

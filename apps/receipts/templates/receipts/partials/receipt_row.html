@@ -1,12 +1,22 @@
 {% load datetime_format %}
 {% load receipts_ui %}
-<li id="receipt-{{ receipt.pk }}">
+<li id="receipt-{{ receipt.pk }}" class="flex items-stretch has-[:checked]:bg-sage-50/60 dark:has-[:checked]:bg-gray-800/60">
+    {% comment %} The tick for "Merge into one receipt" (issue #383). No `name` and no `form`: nothing posts it; `merge.js`
+       keeps the ticked ids (across pages and refreshes of the list) and the selection bar reads them. A receipt
+       still being read can't be merged yet. {% endcomment %}
+    <label class="flex w-12 shrink-0 items-center justify-center pl-2 sm:pl-4 cursor-pointer">
+        <input type="checkbox" value="{{ receipt.pk }}" data-merge-select
+               {% if receipt.status in in_progress_statuses %}disabled title="This receipt is still being read"{% endif %}
+               aria-label="Select {% firstof receipt.vendor receipt.original_filename 'receipt' %}"
+               class="h-4 w-4 rounded border-gray-300 accent-sage-500 disabled:opacity-40">
+    </label>
     <a href="{% url 'receipts:detail' receipt.pk %}"
-       class="block px-4 py-4 sm:px-6 hover:bg-gray-50 dark:hover:bg-gray-700 transition duration-150 ease-in-out">
+       class="block min-w-0 flex-1 py-4 pl-1 pr-4 sm:pr-6 hover:bg-gray-50 dark:hover:bg-gray-700 transition duration-150 ease-in-out">
         <div class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 md:grid-cols-[6.5rem_minmax(0,1fr)_9.5rem_7rem_8.5rem] md:items-center">
             <span class="hidden md:block text-sm text-gray-700 dark:text-gray-300 tabular-nums">{{ receipt.receipt_date|fdate|default:'—' }}</span>
-            <span class="min-w-0 truncate text-sm font-medium text-sage-600 dark:text-sage-300">
-                {% if receipt.vendor %}{{ receipt.vendor }}{% elif receipt.original_filename %}{{ receipt.original_filename }}{% elif receipt.source == 'email' %}Email body{% else %}Receipt{% endif %}
+            <span class="min-w-0 flex items-center gap-2 text-sm font-medium text-sage-600 dark:text-sage-300">
+                <span class="truncate">{% if receipt.vendor %}{{ receipt.vendor }}{% elif receipt.original_filename %}{{ receipt.original_filename }}{% elif receipt.source == 'email' %}Email body{% else %}Receipt{% endif %}</span>
+                {% pages_chip receipt %}
             </span>
             <span class="hidden md:block min-w-0 truncate text-sm text-gray-700 dark:text-gray-300">{{ receipt.category.name|default:'—' }}</span>
             <span class="hidden md:block text-right text-sm text-gray-700 dark:text-gray-300 tabular-nums">

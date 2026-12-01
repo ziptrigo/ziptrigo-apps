@@ -4,8 +4,9 @@ The suite runs with `--no-migrations`, so the test database has the final schema
 history. This test writes the history (every migration applied, like a deployed database), migrates
 `vendors` and `receipts.0007` back and forth with `MigrationExecutor` and checks that a vendor, its
 alias, a receipt linked to it and a group's `view_vendor` permission survive each way. The two
-migrations only move state and content types, so the schema never changes; whatever happens, the
-test leaves the database migrated to the latest and without the history it wrote."""
+migrations only move state and content types, so they change no schema (going back past `receipts.0007`
+also undoes the later receipts migrations, which do, so the receipt is read back with the old model);
+whatever happens, the test leaves the database migrated to the latest and without the history it wrote."""
 
 import pytest
 from django.contrib.auth.models import Group, Permission
@@ -80,7 +81,8 @@ def test_the_data_survives_migrating_back_and_forward(user):
 
             migrate(BEFORE)
 
-            assert Receipt.objects.get(pk=receipt.pk).vendor == 'ACME'
+            # (The old schema: the current model has columns later migrations add.)
+            assert OldReceipt.objects.get(pk=receipt.pk).vendor == 'ACME'
             with connection.cursor() as cursor:
                 cursor.execute('SELECT name FROM receipts_vendor WHERE id = %s', [vendor.pk])
                 assert cursor.fetchone() == ('ACME',)

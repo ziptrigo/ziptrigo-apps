@@ -312,6 +312,7 @@ def test_csv_columns_are_the_ones_in_the_spec():
         'added',
         'original_filename',
         'vendor_as_read',
+        'pages',
     )
 
 
@@ -394,14 +395,14 @@ def test_every_csv_cell_goes_through_the_formula_guard(funded_user, fake_storage
     assert record['document_number'] == "' =y"
 
 
-def test_csv_has_the_name_the_ai_read_as_its_last_column(funded_user, fake_storage):
+def test_csv_has_the_name_the_ai_read_before_the_page_count(funded_user, fake_storage):
     create_receipt(
         funded_user, fake_storage, vendor='ACME', vendor_extracted='ACME Industries, LLC'
     )
 
     record = dict(zip(CSV_COLUMNS, parse(export_csv(funded_user))[1], strict=True))
 
-    assert CSV_COLUMNS[-1] == 'vendor_as_read'
+    assert CSV_COLUMNS[-2:] == ('vendor_as_read', 'pages')
     assert record['vendor'] == 'ACME' and record['vendor_as_read'] == 'ACME Industries, LLC'
 
 

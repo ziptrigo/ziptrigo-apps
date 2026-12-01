@@ -165,6 +165,11 @@ def receipts_server():
         'user.terms_version = TERMS_VERSION\n'
         'user.save()\n'
         "add_credits(user, 50, description='e2e', source='e2e')\n"
+        # The fake AI reads every file the same way: no automatic merge of receipts (issue #383),
+        # which would fold every receipt a test adds into the last one.
+        'from apps.receipts.models import ReceiptsSettings\n'
+        'ReceiptsSettings.load()\n'
+        'ReceiptsSettings.objects.filter(pk=1).update(auto_merge_enabled=False)\n'
     )
 
     server_log = _server_log()

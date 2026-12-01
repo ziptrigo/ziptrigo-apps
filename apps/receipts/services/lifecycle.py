@@ -9,8 +9,9 @@ from django.db import transaction
 from django.tasks import task
 from django.utils import timezone
 
-from ..models import InboundEmail, Receipt, ReceiptStatus
+from ..models import InboundEmail, Receipt, ReceiptPage, ReceiptStatus
 from .accounts import add_stored_bytes
+from .pages import list_pages
 from .storage import get_storage, user_prefix
 from .vendors import drop_if_orphan
 
@@ -56,24 +57,31 @@ def purge_receipt(receipt: Receipt, *, trashed_before: datetime | None = None) -
         current = trashed.first()
         if current is None:
             return False
-        email = (
-            InboundEmail.objects.select_for_update().filter(pk=current.inbound_email_id).first()
-            if current.inbound_email_id is not None
-            else None
-        )
-        for key in (current.file_key, current.preview_key):
-            if key:
-                storage.delete_object(key)
-        delete_email_object = (
-            email is not None
-            and bool(email.raw_key)
-            and not Receipt.objects.filter(inbound_email=email).exclude(pk=current.pk).exists()
-        )
-        freed = current.size_bytes + current.preview_size_bytes
-        if email is not None and delete_email_object:
-            storage.delete_object(email.raw_key)
-            freed += email.size_bytes
-            InboundEmail.objects.filter(pk=email.pk).update(raw_key='', size_bytes=0)
+        # The files of every page (a merged receipt has several: issue #383) and the emails they
+        # came in: the stripped `.eml` of each goes with the last receipt or page that needs it.
+        files = list_pages(current)
+        emails = {
+            email.pk: email
+            for email in InboundEmail.objects.select_for_update()
+            .filter(pk__in={f.inbound_email_id for f in files if f.inbound_email_id})
+            .order_by('pk')
+        }
+        for page in files:
+            for key in (page.file_key, page.preview_key):
+                if key:
+                    storage.delete_object(key)
+        freed = sum(page.size_bytes + page.preview_size_bytes for page in files)
+        for email in emails.values():
+            still_needed = (
+                Receipt.objects.filter(inbound_email=email).exclude(pk=current.pk).exists()
+                or ReceiptPage.objects.filter(inbound_email=email)
+                .exclude(receipt_id=current.pk)
+                .exists()
+            )
+            if email.raw_key and not still_needed:
+                storage.delete_object(email.raw_key)
+                freed += email.size_bytes
+                InboundEmail.objects.filter(pk=email.pk).update(raw_key='', size_bytes=0)
         # Receipts whose "possible duplicate of" pointed here are un-flagged by the FK's SET_NULL.
         deleted, _ = Receipt.objects.filter(pk=current.pk, deleted_at__isnull=False).delete()
         if deleted:

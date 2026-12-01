@@ -1,0 +1,32 @@
+{% comment %} "Merge <receipt> with another receipt..." (issue #383), fetched into #merge-modal from a receipt's page. The receipts added
+   near this one come first. "Next" opens the merge dialog (replacing this one) for this receipt and the ticked ones. {% endcomment %}
+<div x-data="fragmentModal" @keydown.escape.window="close()" @click.self="close()" data-merge-overlay
+     class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 dark:bg-black/70">
+    <div role="dialog" aria-modal="true" aria-labelledby="merge-pick-title"
+         class="max-h-[90vh] w-full max-w-lg mx-4 overflow-y-auto rounded-2xl bg-white dark:bg-gray-800 shadow-2xl">
+        <form id="merge-pick-form" method="get" action="{% url 'receipts:merge-new' %}"
+              hx-get="{% url 'receipts:merge-new' %}" hx-target="closest [data-merge-overlay]" hx-swap="outerHTML"
+              hx-disabled-elt="find button[type='submit']" class="p-6">
+            <input type="hidden" name="ids" value="{{ receipt.pk }}">
+            <h3 id="merge-pick-title" class="text-lg font-semibold text-gray-900 dark:text-gray-100">Merge {{ label }} with&hellip;</h3>
+            <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">Receipts added within 2 days of this one come first. Tick the ones to merge it with.</p>
+            <div class="mt-4">
+                <label for="merge-pick-q" class="sr-only">Search vendor, amount or notes</label>
+                <input id="merge-pick-q" type="search" name="q" value="{{ q }}" maxlength="200" placeholder="Search vendor, amount, notes" autocomplete="off"
+                       hx-get="{% url 'receipts:merge-pick' receipt.pk %}" hx-trigger="input changed delay:300ms, search"
+                       hx-target="#merge-pick-list" hx-swap="innerHTML" hx-params="q" hx-sync="this:replace"
+                       data-autofocus @keydown.enter.prevent
+                       class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2 text-sm">
+            </div>
+            <div id="merge-pick-list" class="mt-3">
+                {% include 'receipts/partials/merge_pick_list.html' %}
+            </div>
+            <div class="mt-6 flex justify-end gap-3">
+                <button type="button" @click="close()"
+                        class="btn px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 rounded-lg transition-colors">Cancel</button>
+                <button type="submit"
+                        class="btn px-4 py-2 text-sm font-medium rounded-lg text-gray-900 bg-brand-primary hover:bg-sage-400 disabled:opacity-50">Next</button>
+            </div>
+        </form>
+    </div>
+</div>

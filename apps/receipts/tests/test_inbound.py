@@ -295,6 +295,41 @@ class TestInlineImagesAndForwards:
         assert b'Staples order R-77' in fake_storage.objects[receipt.file_key]
 
 
+class TestSenderAuthenticated:
+    """Whether SES authenticated the `From` address is recorded on the email, whatever the
+    allowlist says (an empty one accepts anyone): the automatic merge across two emails needs it."""
+
+    def test_an_authenticated_from_is_recorded(self, deliver, inbox):
+        raw = build_email(
+            from_addr='orders@staples.com', ses=Ses(recipient=inbox), attachments=[pdf()]
+        )
+
+        assert one_email(deliver(raw)).sender_authenticated is True
+
+    def test_a_from_nobody_vouched_for_is_not(self, deliver, inbox):
+        raw = build_email(
+            from_addr='orders@staples.com',
+            ses=Ses(recipient=inbox, return_path='x@evil.test', spf='FAIL', dkim='FAIL'),
+            attachments=[pdf()],
+        )
+
+        email = one_email(deliver(raw))
+
+        assert email.status == InboundEmailStatus.ACCEPTED  # an empty allowlist takes anyone
+        assert email.sender_authenticated is False
+
+    def test_a_rejected_email_records_it_too(self, deliver, inbox, account):
+        ReceiptsAccount.objects.filter(pk=account.pk).update(sender_allowlist=['me@example.com'])
+        raw = build_email(
+            from_addr='orders@staples.com', ses=Ses(recipient=inbox), attachments=[pdf()]
+        )
+
+        email = one_email(deliver(raw))
+
+        assert email.status == InboundEmailStatus.REJECTED_SENDER
+        assert email.sender_authenticated is True  # authenticated, just not listed
+
+
 class TestGmailAutoForward:
     def test_the_envelope_recipient_decides_not_the_to_header(
         self, deliver, fixed_inbox, funded_user

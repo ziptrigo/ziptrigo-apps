@@ -72,6 +72,10 @@ class ExportRow:
     amount: Decimal | None
     currency: str
     created_at: datetime
+    #: A merged receipt (issue #383) is one row per page: every page is a file of the export (and a
+    #: line of the CSV), named `Page 2 - <file name>`. A receipt of one page is page 1 of 1.
+    page_number: int = 1
+    page_total: int = 1
 
 
 @dataclass(slots=True)
@@ -101,6 +105,7 @@ def _row_order(row: ExportRow) -> tuple:
         row.receipt_date or date.min,
         row.created_at,
         str(row.receipt_id),
+        row.page_number,
     )
 
 
@@ -117,7 +122,8 @@ def plan_export(rows: list[ExportRow], layout: str, part_bytes: int) -> Plan:
         first, second = (year, vendor) if layout == 'year_vendor' else (vendor, year)
         first = folders.resolve('', first)
         second = folders.resolve(first, second)
-        path = unique_path(f'{first}/{second}', clean_file_name(row.file_name), used)
+        name = row.file_name if row.page_total == 1 else f'Page {row.page_number} - {row.file_name}'
+        path = unique_path(f'{first}/{second}', clean_file_name(name), used)
         items.append(PlannedItem(row=row, path=path))
 
     items.sort(key=lambda item: (item.path.casefold(), item.path))

@@ -38,6 +38,8 @@ class TestSettings:
                 'trash_days': 10,
                 'max_pdf_pages_to_ai': 2,
                 'max_ai_attempts': 4,
+                'auto_merge_enabled': 'on',
+                'auto_merge_window_minutes': 90,
                 'export_price_per_file': 5,
                 'export_retention_days': 14,
                 'export_part_bytes': 50 * 1024**2,
@@ -50,6 +52,7 @@ class TestSettings:
         assert (row.export_price_per_file, row.export_retention_days) == (5, 14)
         assert row.export_part_bytes == 50 * 1024**2
         assert row.max_inbound_rows_per_day == 50
+        assert (row.auto_merge_enabled, row.auto_merge_window_minutes) == (True, 90)
 
     def test_an_unsupported_type_is_refused(self, client, admin_user):
         client.force_login(admin_user)
@@ -388,4 +391,35 @@ class TestExports:
     def test_filters_by_status(self, client, admin_user):
         client.force_login(admin_user)
         response = client.get(url('receipts_receiptexport_changelist') + '?status__exact=ready')
+        assert response.status_code == 200
+
+
+class TestMergedReceipts:
+    def test_the_pages_are_listed_without_their_storage_keys(
+        self, client, admin_user, make_receipt
+    ):
+        from ..services.merging import merge_receipts
+        from .merge_support import distinct_jpeg, settled
+
+        first = settled(make_receipt, vendor='A', data=distinct_jpeg(1))
+        second = settled(
+            make_receipt, amount='9.00', data=distinct_jpeg(2), original_filename='bottom.jpg'
+        )
+        merged = merge_receipts(first.user, [first.pk, second.pk])
+        client.force_login(admin_user)
+
+        response = client.get(url('receipts_receipt_change', merged.pk))
+
+        content = response.content.decode()
+        assert response.status_code == 200 and 'bottom.jpg' in content
+        assert merged.pages.get().file_key not in content
+
+    def test_the_changelist_shows_the_page_count_and_filters_by_how_it_was_merged(
+        self, client, admin_user, make_receipt
+    ):
+        make_receipt()
+        client.force_login(admin_user)
+
+        response = client.get(url('receipts_receipt_changelist'), {'merge_kind': 'auto'})
+
         assert response.status_code == 200

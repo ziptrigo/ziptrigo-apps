@@ -64,8 +64,10 @@ apps/receipts/        Receipts (issue #98): receipts and invoices in, extracted 
                       uploads, email intake, AI extraction, billing, jobs, admin, the web pages, the
                       JWT API (`/api/receipts/`) and the `admin/receipts.py` CLI (see "Receipts"),
                       and "Download files": zip files of everything, built in the background and
-                      kept 30 days (issue #315, see "Receipts" > "Exports"), and Reports (issue #351,
-                      by vendor or category, XLSX/CSV/PDF, see "Receipts" > "Reports").
+                      kept 30 days (issue #315, see "Receipts" > "Exports"), Reports (issue #351,
+                      by vendor or category, XLSX/CSV/PDF, see "Receipts" > "Reports") and merging
+                      receipts that came in several photos or emails into one with several pages
+                      (issue #383, see "Receipts" > "Merging receipts").
 apps/short_url/       Short URLs (issue #162): links with editable destinations, the public `/s/<code>`
                       redirect (root-mounted), click analytics, password and preview pages, abuse
                       tooling, one-off billing of its extras, dashboard/stats pages, the JWT API
@@ -145,6 +147,8 @@ inv receipts vendors local [--to-vet] [--q acme] # id, name, vetted, receipt cou
 inv receipts vendor-rename local <id> "New name" [--not-vetted]  # a clash (409) names the other
 inv receipts vendor-vet local <id>... [--unvet]
 inv receipts vendor-merge local <keep-id> <id>... [--yes]
+inv receipts merge local <id> <id>... [--keep <id> --read-again --yes]   # fold receipts into the first one as its pages (issue #383); --read-again asks the price first
+inv receipts split local <id> <page>... [--yes]  # take pages 2 and up out again, each a receipt of its own
 inv receipts inbox local                        # the address receipts can be emailed to
 inv receipts regenerate local [--yes]           # retire the address and issue a new one
 inv shorturl login local <email>                # password: prompt, or SHORTURL_PASSWORD
@@ -2205,8 +2209,14 @@ merge) and never 403, **409** for a vendor rename that clashes with another vend
 **429** from the site-wide `RateLimitExceeded` handler with `Retry-After`. The rate limits are the
 web's, so the budgets are shared: `RECEIPTS_UPLOAD_USER` (`POST /uploads`),
 `RECEIPTS_UPLOAD_COMPLETE_USER` (`.../complete`), `RECEIPTS_REPROCESS_USER`, `RECEIPTS_EXPORT_USER`
-`RECEIPTS_REGENERATE_USER` and, for `GET /reports` (issue #351, receipts by vendor or category: see
-"Receipts" > "Reports"), `RECEIPTS_REPORT_USER`.
+`RECEIPTS_REGENERATE_USER`, for `GET /reports` (issue #351, receipts by vendor or category: see
+"Receipts" > "Reports") `RECEIPTS_REPORT_USER` and, for `POST /receipts/merge` and `POST
+/receipts/{id}/split` (issue #383, see "Receipts" > "Merging receipts"), `RECEIPTS_MERGE_USER` (a
+merge that also reads the receipt again spends `RECEIPTS_REPROCESS_USER` too) and, for the read-only
+`POST /receipts/merge/quote` and the merge dialog's preview and picker fragments, `RECEIPTS_MERGE_VIEW_USER`
+(120/min, charged once the request is parsed). A receipt carries
+`page_count`, `pages` (`[{number, original_filename, content_type, size_bytes, sha256}]`, page 1
+first), `merge_kind` and `merged_at`; `GET /receipts/{id}/file` takes `page` (1-based).
 Where the endpoint looks up a receipt, the lookup (404) comes before its rate limit is charged
 (`reprocess`); `POST /uploads/{id}/complete` is the exception and charges
 `RECEIPTS_UPLOAD_COMPLETE_USER` first, like the web view. Tests: `apps/receipts/tests/
@@ -4711,6 +4721,145 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     `export-download <env> <id>` waits for a building one and downloads (no charge), `export-delete <env> <id>`
     asks first (`--yes`) and answers the API's 409 for one still being prepared. Tests:
     `admin/tests/test_receipts.py` (the `TestExport...` classes, HTTP mocked); AI cases RCPT-71 and RCPT-72.
+- **Merging receipts** (issue #383; `models/page.py`, `services/merging.py`, `merge_rules.py`,
+  `auto_merge.py`, `pages.py`, `views/merge.py`, `api/merging.py`, `static/receipts/js/merge.js`, templates
+  `merge_*.html`, `split_modal.html`, `page_strip.html`, migrations `0008_merged_receipts` and `0009_inbound_sender_authenticated`; the mock is
+  `docs/ui-design/mocks/receipts-merge.html`). A receipt too long for one photo comes in as two or more files, often
+  in separate emails, and each became a receipt. A **merged receipt is one `Receipt` with several files, its pages**:
+  its own file (`file_key`, `preview_key`, ...) is **page 1** and the others are `ReceiptPage` rows (`number` 2, 3, ...
+  without gaps, unique per receipt; the file columns of a receipt, `origin`, `inbound_email`, `merged_at`), at most
+  `MAX_PAGES` (20). New `Receipt` columns, all with a `db_default` (the #102 lesson): `page_count` (kept in step by the
+  services, so lists and the dashboard chip need no query), `merge_kind` (`''`, `auto`, `manual`), `merged_at`,
+  `merge_seen_at` (when the owner looked at, or dismissed the notice of, an automatic merge), `last_page_at` (when the
+  newest page arrived: what "close in time" measures from) and `merge_blocked`; `ReceiptsSettings.auto_merge_enabled`
+  (on) and `auto_merge_window_minutes` (120). **Nothing is copied or billed**: a page keeps its object key (under the
+  owner's prefix, already in `stored_bytes`), so merging and splitting move rows, never bytes. `pages.list_pages(receipt)`
+  (`PageFile`: number, keys, type, name, sizes, the email it came in) is how everything that serves, reads, exports or
+  deletes files asks for them (a one-page receipt costs no query); `files.download_url` / `preview_url` / `file_name` /
+  `get_body_bytes` take `page`; `files.thumbnail_url` is the small picture of the page strip.
+  - *`merge_receipts(user, ids, keep_id=None, reread=False, expected_cost=None, kind=, guard=, plan=)`* (the one write,
+    web, API and automatic). `ids` are in **page order**; the **first survives** (keeps its id, its file is page 1) and the
+    others are folded into it: each one's file becomes the next page with `origin` = `snapshot(receipt)` (its fields, status,
+    `created_at`, id, vendor, category, email), the pages it already had follow, and its row is **deleted** (the objects stay).
+    **Details are combined** (`combine`): the `keep` receipt's non-empty fields win (the first one by default), each empty
+    one is filled from the next receipt that has it, the vendor is taken whole (link and the name the AI read), **the amount
+    brings its currency**, notes are joined (a blank line between; over 5,000 characters is refused, never cut), `user_edited_fields`
+    are the union. A merged receipt is **never `failed`**: `processed` when vendor, amount and date are all set, else
+    `needs_review`. Then `refresh_duplicate` runs again (the survivor is not flagged as a duplicate of its other half) and a
+    vendor a folded receipt leaves behind goes through `drop_if_orphan`. **A flag that pointed at a folded receipt** (another
+    receipt's `possible_duplicate_of`) is cleared by the merge itself, **not** left to the FK's `SET_NULL`: deleting the row would
+    lock those receipts in no order while a receipt settling at the same moment holds its own lock and wants to point at the folded
+    one (a PostgreSQL deadlock). So the rows pointing at the folded receipts are read first and **locked in the same primary-key-ordered
+    query as the receipts** (`TestFlagsOfFoldedReceipts`), un-flagged, and only then are the folded rows deleted; and
+    `duplicates.refresh_duplicate` takes the lock its own pointer needs (`FOR KEY SHARE`, what the foreign key takes, `SKIP LOCKED`,
+    PostgreSQL only: `_can_point_at`) **without waiting**, so a receipt being merged away (or gone) is simply not pointed at.
+    Duplicate detection also compares the file hashes of **every page** (`ReceiptPage.sha256`, indexed): re-uploading page 2 is a
+    possible duplicate of the merged receipt. `reread=True` also reads it again with all the pages (`actions.rearm`: a new paid attempt like "Re-run",
+    queued after commit; nothing refunded either way): `expected_cost` is the confirmed price (the dialog posts it; **0 without
+    `reread`**; a different one is `MergeCostChangedError`, 409, nothing merged or charged; `None` accepts any), a frozen account
+    is `AccountFrozenError` (402), a balance under the price `InsufficientCreditsError` (402), **a page that can never be read again
+    refuses the re-read** with `Page N can't be read again.` (`pages.unreadable_page`: a file that failed as `too_large` /
+    `unsupported_type` or has no file; a folded receipt's failure stays in its page's `origin`, because a merged receipt is never
+    `failed`, and N is the page's number in the merged receipt: `check_merge` counts the pages before it; `actions.reprocess` and the
+    receipt page's Re-run button ask the same question of a merged receipt, so a re-read that would fail after charging is never
+    started. **Limit:** the first receipt of a merge keeps no failure of its own once merged, so a page 1 that was unreadable by
+    "too complex" only fails (and is refunded) when read again). **`check_merge`** makes every refusal with no write or lock (fewer
+    than 2 receipts, more than 20, an id that isn't the caller's or never finished uploading -> `Http404`, one in the Trash or still
+    being read, more than 20 pages in all, `keep` not among them) so a view or an endpoint runs it **before** it spends
+    `RECEIPTS_MERGE_USER` (and `RECEIPTS_REPROCESS_USER` for a re-read, both *peeked* first: a request that does not fit
+    spends none). **Lock order: the vendors of the receipts first (`lock_vendor`, `FOR NO KEY UPDATE`, id order), then the
+    receipts' rows in primary-key order**; a receipt that was trashed, merged elsewhere or moved to another vendor since `check_merge`
+    read it is refused under the locks (`CHANGED_MESSAGE`), never half-applied (`TestRefusals`).
+  - *`split_receipt(receipt, pages)`*: pages 2 and up (page 1 stays: `PAGE_ONE_MESSAGE`; none chosen, a page the receipt has
+    not, a trashed or in-progress receipt are refused, `check_split` first) become receipts of their own with what their
+    `origin` says (`_origin_fields`: the details, status, `created_at` and **the old id when it is free**; a vendor, category or
+    email that no longer exists is left empty, the vendor's name stays and the hourly vendor linking finds it again; **a vendor that still
+    exists gives its current name** to `Receipt.vendor`, which always equals its vendor's name, whatever the snapshot said before a rename) and the **same
+    file keys**; they and the receipt they left are `merge_blocked` (the automatic merge never touches them again) and the new ones
+    `duplicate_dismissed`. The pages that stay are numbered again without gaps; with none left the receipt is not merged any
+    more (`merge_kind` cleared). **The page that stays keeps the merged details** (only the pages taken out get theirs back).
+  - *The automatic merge* (`auto_merge.attempt`, called by `processing._apply_result` **after its transaction commits** when a
+    receipt settles as `processed` / `needs_review`, so whichever of two receipts settles last sees the other as settled; never
+    raises: `attempt_safely`). `merge_rules.matches(a, b, window)` is the **strict rule**, every point must hold: **(1) same
+    channel**: both uploaded (website or API), or both emailed *from the same sender*: the same `InboundEmail` (attachments of one
+    email need no authentication), or **two emails with a shared From / envelope-sender address (case-insensitive) that SES
+    authenticated** -- `InboundEmail.sender_authenticated` (migration `0009`, `db_default` false: whether SES vouched for the `From`
+    address by the rule of To-do's and W-9 Tracker's intake, `Verdicts.vouches_for` with only that address listed; recorded for every
+    email whatever the allowlist says, which an empty one doesn't check) must be true for **both**, since a `From` is whatever the sender
+    wrote and an unauthenticated one could otherwise pull a stranger's receipts together (emails received before this shipped are
+    `false`, so they are not merged across emails); an email and an upload never merge; **(2) close in time**: `created_at` (or
+    `last_page_at` for a receipt that took pages in) at most `auto_merge_window_minutes` apart; **(3) not the same file**
+    (equal `sha256` is a duplicate, not two halves); **(4) the same store**: both have a vendor and it is the same (same
+    `Vendor`, or same `normalize_key`), **or exactly one has no vendor** at all (then at least one must have an amount); two
+    receipts with no vendor, and two different vendors, never merge; **(5) compatible amounts**: equal (in the same currency), or
+    one has none; two different amounts never; **(6) nothing contradicts**: if both have a date it is the same, if both have a
+    document number it is the same. **Siblings** (attachments of one email) are held to the same rule. `eligible(receipt)`: settled,
+    live, has its file, **not `merge_blocked`**, **no field edited by hand and no notes** (the user has looked at it), under 20 pages.
+    **Exactly one candidate** must match: with two it can't tell which receipt this is a part of and merges nothing (logged). The
+    search looks at the `CANDIDATE_LIMIT` (50) nearest receipts in time and **stops at the second match**; with more than that nearby and
+    a single match it can't be sure there is no second one past the cut, so it merges nothing either (`candidates` returns `(found, cut)`). The
+    earlier receipt (by `created_at`) survives and the later one becomes the next page (`kind='auto'`, no re-read, no charge); the
+    rule is judged again **under the locks** (`guard`). A re-run of a merged receipt (`page_count > 1`) is not looked at again.
+    `is_enabled(config)` is the switch (`ReceiptsSettings.auto_merge_enabled`); the Receipts tests turn it off in an autouse fixture
+    unless marked `@pytest.mark.auto_merge`, and **both e2e seeds turn it off** (the fake AI reads every file the same way).
+    **Accepted:** two real, separate purchases of the same amount at the same store by the same sender within the window (two
+    identical coffees) merge by themselves: the dashboard notice and Split are the way back.
+  - *Reading a merged receipt* (`processing._run`): each page is read from storage and prepared on its own (`_prepare_page`:
+    the sandboxed child, `max_pdf_pages_to_ai` per PDF, a HEIC page gets its JPEG preview stored on its `ReceiptPage`) and
+    `_combine`d: the text under `[Page N]` lines (60,000 characters at most) and the images in page order, **`MAX_AI_IMAGES` (12) in
+    all** (`_image_budget` hands them out one image at a time to each page that still has one, so the pages share them evenly and the
+    total never passes 12, however many pages: with more than 12 pages with images, the first 12 send one each); `ExtractionRequest.pages` makes the prompt say the parts are consecutive pieces of ONE receipt.
+    A page that cannot be read fails the receipt like a single file does (`... of page 2 ...` in `last_error`), with the refund.
+    Every page is prepared in turn (a child process each, up to the document timeout), so `retry_due` gives a merged receipt
+    `STUCK_ALLOWANCE_PER_PAGE` (2 minutes) more than the 30-minute "stuck" limit for each page after the first (`requeue_stuck`).
+  - *Web.* The dashboard: a **checkbox per row** (`data-merge-select`, no `name`; disabled while the receipt is being read), a
+    selection bar (`receiptSelection` in `merge.js`: the ticked ids survive the list's refreshes and pages;
+    **Merge into one receipt** needs 2; a ticked receipt that becomes disabled, being read again, is dropped from the selection), the chip `N pages · merged` (`{% pages_chip %}`), and a notice of automatic merges
+    nobody has looked at (`merging.unseen_auto_merges`: `merge_kind=auto`, `merge_seen_at` empty, merged in the last 14 days; opening the
+    receipt or **Dismiss** (`merge-seen`) records it). `GET /receipts/merge/?ids=...` (`merge-new`, htmx only, else the dashboard) is
+    the dialog fetched into `#merge-modal` (`fragmentModal`): the pages **oldest first** with arrows that reorder them
+    (`ztMergeMove`, which also renumbers and refreshes), a **Keep its details** radio each, **The merged receipt will read** (the
+    `merge-preview` partial, refreshed on every change; `from page N` says where a value comes from) and the re-read box with the
+    price; `POST` confirms (a refusal is a 422 into `#merge-msg`, **more than 20 receipts included**: the dialog reads at most 40 ids and
+    `check_merge` refuses the count with its own message; a changed price re-renders `#merge-form`; success flashes and
+    `HX-Redirect`s to the receipt). The submit button of a refused merge is `aria-disabled` (not `disabled`: `group-disabled`
+    shows the "Merging..." spinner only while htmx has the button disabled in flight). The preview and the picker spend
+    `RECEIPTS_MERGE_VIEW_USER` (a 429 message in their own block). A receipt's page has **Merge with another receipt...** (`merge-pick`: `merge_candidates`, the receipts
+    added within 2 days first and the **Likely** ones (`look_related`: vendors equal or missing, amounts that agree) at the top, a search box
+    that refreshes only the list, then **Next** opens the merge dialog) and, once it has pages, the banner (`Merged automatically ...` /
+    `Merged from N receipts.` / `This receipt has N pages.`) with **Split** (`split`: tick the pages, page 1's box is disabled; `?split=1`
+    opens it on load, the notice's "Split it" link), a **page strip** (`?page=N`: thumbnails of image pages, the current one marked),
+    **Download page N** (`download?page=N`) and the preview of page N (`body?page=N` for an email-body page). Rename is page 1's only.
+    A receipt in the Trash can be looked at page by page but not merged or split; **moving a merged receipt to another product is
+    refused** ("Split them apart to move one"). No "Download all pages" zip: each page has its own download.
+  - *Trash, purge, billing.* A merged receipt is trashed, restored and purged as one (`lifecycle.purge_receipt` deletes **every page's file and
+    preview**, subtracts all their bytes and deletes the stripped `.eml` of each email a page came in once no receipt or page needs it:
+    `ReceiptPage.inbound_email` is a `SET_NULL` FK for that). Storage billing is unchanged (the bytes were already counted).
+  - *Exports.* "Download files" counts and writes **every page as a file**: `select_rows` adds a row per extra page (`ExportRow.page_number` /
+    `page_total`), so the price is per file, the zip has `Page 1 - <name>`, `Page 2 - <name>` (a one-page receipt keeps its name) and the
+    zip's `receipts.csv` has **a line per file** with the receipt's details; `_count_files` counts pages too. The dashboard CSV
+    (`iter_csv`, also `GET /export.csv`) is one line per receipt with a new last column `pages`.
+  - *API and CLI.* `ReceiptSchema` gains `page_count`, `pages`, `merge_kind`, `merged_at` (the list prefetches `pages`);
+    `GET /receipts/{id}/file?page=N` (404 for a page the receipt does not have); `POST /receipts/merge` (`ReceiptMergeSchema`: `ids` 2 to
+    20 in page order, `keep`, `reread`, `expected_cost`; registered **before** the `{receipt_id}` routes) and `POST /receipts/{id}/split`
+    (`{pages}`, answers `{receipt, created}`). Statuses: 400 a refusal (`Choose at least two receipts to merge.`, one in the Trash or being
+    read, over 20 pages, `Page 1 stays ...`, a page the receipt has not, `Page N can't be read again.`), 402 a re-read the account can't pay, 404 an id that isn't yours
+    (before anything is merged), 409 a changed `expected_cost` (**body `{detail, cost}`, `ReceiptMergeConflictSchema`**: a client keys on `cost`, the real
+    price, not on the wording; W-9 Tracker's `W9CostConflictSchema` shape), 422 ninja's, 429. **`POST /receipts/merge/quote`** (same body, answers `{cost,
+    balance}`; writes and charges nothing, `expected_cost` ignored, the refusals of a merge, spends `RECEIPTS_MERGE_VIEW_USER` after the body is valid) is
+    the price **before** anything is written (an `expected_cost` of 0 on a free re-read would merge at once, so a probe by 409 can't ask first). **A folded id**
+    (a receipt the merge deleted): `GET /receipts/{id}` is a **404 whose body has `merged_into`** (`ReceiptMergedIntoSchema`: the receipt that has its file now;
+    another user's or unknown id has only `detail`), and `POST /uploads/{id}/complete` (idempotent, so a client that retries after the automatic merge folded the
+    upload away) **answers that receipt** (its `id` differs from the one asked for). OpenAPI 2.27.1.
+    CLI: `merge <id>... [--keep --read-again --yes]` (shows the pages, asks; `--read-again` asks the server for the price with `merge/quote` first, free or not,
+    so nothing is merged before the question; it confirms with that `expected_cost` and, on a 409, stops with the `cost` of the body) and `split <id> <page>...`; `get` lists the pages and `list` marks merged
+    receipts. Admin: `ReceiptAdmin` lists `page_count`, filters `merge_kind`, and shows a read-only `ReceiptPage` inline without keys.
+  - *Not done:* reordering pages of a receipt that is already merged (split and merge again), renaming a page other than page 1, a "Download all
+    pages" zip, the picker and the notice in the API, moving a merged receipt to another product, a Privacy Policy change (a page is a file the user
+    already uploaded; the snapshot keeps the same fields; `TERMS_VERSION` not bumped).
+  - *Tests:* `tests/test_merging.py` (merge, combine, refusals, locks, re-read, purge, split, candidates, the notice), `test_merge_rules.py`
+    (every point of the rule), `test_auto_merge.py` (end to end through the pipeline), `test_views_merge.py`, `test_api_merge.py`,
+    `test_merge_exports_files.py`, `admin/tests/test_receipts.py`, `test_inbound.py::TestSenderAuthenticated`; AI cases RCPT-79 to RCPT-84, ADM-78.
 - **Queue.** `TASKS['default']['QUEUES']` is `['default', 'receipts']`; every receipts task is
   `@task(queue_name='receipts')`, served by its own `db_worker --queue-name receipts` process (see
   "Queue and scheduler" and "Docker"). Tests: `ImmediateBackend` runs a task inline at
