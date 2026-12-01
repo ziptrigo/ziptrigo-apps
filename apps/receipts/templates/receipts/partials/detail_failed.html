@@ -18,7 +18,7 @@
         <button type="button" @click="show($el)"
                 data-url="{% url 'receipts:reprocess' receipt.pk %}"
                 data-title="Run the extraction again?"
-                data-body="{% if price_per_file %}This costs {{ price_per_file }} credit{{ price_per_file|pluralize }}.{% else %}This is free.{% endif %} The receipt is read again from the original file; anything you edited and your notes are kept."
+                data-body="{% if price_per_file %}This costs {{ price_per_file }} credit{{ price_per_file|pluralize }}.{% else %}This is free.{% endif %} The receipt is read again from the original file; anything you edited and your notes are kept.{% if edited_note %} {{ edited_note }}{% endif %}"
                 data-label="Re-run extraction{% if price_per_file %} ({{ price_per_file }} credit{{ price_per_file|pluralize }}){% endif %}"
                 data-tone="primary"
                 class="btn inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700">

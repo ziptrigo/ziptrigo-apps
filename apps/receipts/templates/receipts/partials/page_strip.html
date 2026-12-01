@@ -5,9 +5,9 @@
         {% for entry in pages %}
         <li class="relative" data-order-number="{{ entry.number }}">
             <a href="{{ entry.href }}" {% if entry.number == page.number %}aria-current="page"{% endif %}
-               title="Page {{ entry.number }}: {{ entry.name }}"
+               title="Page {{ entry.number }}: {{ entry.name }}{% if entry.edit %} (cropped and rotated){% endif %}"
                class="flex h-20 w-16 flex-col items-center justify-center overflow-hidden rounded-lg border-2 text-xs {% if entry.number == page.number %}border-sage-500 bg-sage-50 dark:bg-gray-800{% else %}border-gray-200 dark:border-gray-700 hover:border-sage-300{% endif %}">
-                {% if entry.thumbnail %}<img src="{{ entry.thumbnail }}" alt="" loading="lazy" draggable="false" class="h-14 w-full object-cover">
+                {% if entry.thumbnail %}<img src="{{ entry.thumbnail }}" alt="" loading="lazy" draggable="false"{% if entry.edit %} data-edit="{{ entry.edit }}" data-edit-size="160"{% endif %} class="h-14 w-full object-cover">
                 {% else %}<i class="fas {% if entry.is_pdf %}fa-file-pdf{% else %}fa-file{% endif %} text-xl text-gray-400" aria-hidden="true"></i>{% endif %}
                 <span class="mt-0.5 font-semibold" data-page-label>{{ entry.number }}</span>
             </a>

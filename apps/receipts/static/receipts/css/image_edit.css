@@ -1,0 +1,39 @@
+/*
+ * The crop box of the "Crop & rotate" dialog (issue #385; docs/ui-design/mocks/receipts-image-edit.html).
+ * Scheme variables only: the keyboard ring is the accent, the dimming is a translucent black and
+ * the box's own outline and handles are white so they read on any photo.
+ */
+.crop-box {
+    position: absolute;
+    box-shadow: 0 0 0 9999px rgb(0 0 0 / 0.55);
+    outline: 2px solid white;
+    cursor: move;
+    touch-action: none;
+}
+.crop-box::before,
+.crop-box::after {
+    content: '';
+    position: absolute;
+    pointer-events: none;
+    border: 0 solid rgb(255 255 255 / 0.45);
+}
+.crop-box::before { left: 33.33%; right: 33.33%; top: 0; bottom: 0; border-left-width: 1px; border-right-width: 1px; }
+.crop-box::after { top: 33.33%; bottom: 33.33%; left: 0; right: 0; border-top-width: 1px; border-bottom-width: 1px; }
+.crop-box:focus-visible { outline: 3px solid rgb(var(--c-brand-300)); }
+.crop-handle {
+    position: absolute;
+    width: 14px;
+    height: 14px;
+    background: white;
+    border: 2px solid rgb(var(--c-brand-500));
+    border-radius: 3px;
+    touch-action: none;
+}
+.crop-handle[data-h="nw"] { left: -8px; top: -8px; cursor: nwse-resize; }
+.crop-handle[data-h="ne"] { right: -8px; top: -8px; cursor: nesw-resize; }
+.crop-handle[data-h="sw"] { left: -8px; bottom: -8px; cursor: nesw-resize; }
+.crop-handle[data-h="se"] { right: -8px; bottom: -8px; cursor: nwse-resize; }
+.crop-handle[data-h="n"] { left: calc(50% - 7px); top: -8px; cursor: ns-resize; }
+.crop-handle[data-h="s"] { left: calc(50% - 7px); bottom: -8px; cursor: ns-resize; }
+.crop-handle[data-h="w"] { top: calc(50% - 7px); left: -8px; cursor: ew-resize; }
+.crop-handle[data-h="e"] { top: calc(50% - 7px); right: -8px; cursor: ew-resize; }

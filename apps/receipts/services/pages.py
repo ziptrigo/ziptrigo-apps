@@ -3,7 +3,7 @@ has `ReceiptPage` rows for pages 2, 3, ... (`services.merging`). Everything that
 exports or deletes "the receipt's file" asks here for the list of its files, so a merged receipt is
 handled the same way everywhere and a receipt with one page costs no extra query."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from uuid import UUID
 
 from django.http import Http404
@@ -30,9 +30,12 @@ class PageFile:
     page_id: UUID | None = None
     """The `ReceiptPage` row, or `None` for page 1 (the receipt's own file)."""
     inbound_email_id: UUID | None = None
+    image_edit: dict = field(default_factory=dict)
+    """How the page's image is cropped and rotated (`services.image_edit`), `{}` for no edit. The
+    raw stored value: read it with `image_edit.stored`."""
 
 
-def _own_file(receipt: Receipt) -> PageFile:
+def own_file(receipt: Receipt) -> PageFile:
     """Page 1: the receipt's own file."""
     return PageFile(
         number=1,
@@ -44,32 +47,36 @@ def _own_file(receipt: Receipt) -> PageFile:
         preview_size_bytes=receipt.preview_size_bytes,
         sha256=receipt.sha256,
         inbound_email_id=receipt.inbound_email_id,
+        image_edit=receipt.image_edit,
+    )
+
+
+def row_file(page: ReceiptPage) -> PageFile:
+    """A page after the first, from its row."""
+    return PageFile(
+        number=page.number,
+        file_key=page.file_key,
+        preview_key=page.preview_key,
+        content_type=page.content_type,
+        original_filename=page.original_filename,
+        size_bytes=page.size_bytes,
+        preview_size_bytes=page.preview_size_bytes,
+        sha256=page.sha256,
+        page_id=page.pk,
+        inbound_email_id=page.inbound_email_id,
+        image_edit=page.image_edit,
     )
 
 
 def list_pages(receipt: Receipt) -> list[PageFile]:
     """Every file of `receipt`, page 1 first. A receipt with one page needs no query; a merged one
     reads its pages (`receipt.pages`, which honours a `prefetch_related('pages')`)."""
-    first = _own_file(receipt)
+    first = own_file(receipt)
     if receipt.page_count <= 1:
         return [first]
     return [
         first,
-        *(
-            PageFile(
-                number=page.number,
-                file_key=page.file_key,
-                preview_key=page.preview_key,
-                content_type=page.content_type,
-                original_filename=page.original_filename,
-                size_bytes=page.size_bytes,
-                preview_size_bytes=page.preview_size_bytes,
-                sha256=page.sha256,
-                page_id=page.pk,
-                inbound_email_id=page.inbound_email_id,
-            )
-            for page in sorted(receipt.pages.all(), key=lambda page: page.number)
-        ),
+        *(row_file(page) for page in sorted(receipt.pages.all(), key=lambda page: page.number)),
     ]
 
 
@@ -80,7 +87,7 @@ def page_file(receipt: Receipt, number: int = 1) -> PageFile:
         Http404: the receipt has no such page.
     """
     if number == 1:
-        return _own_file(receipt)
+        return own_file(receipt)
     if number > 1 and receipt.page_count > 1:
         for page in list_pages(receipt):
             if page.number == number:

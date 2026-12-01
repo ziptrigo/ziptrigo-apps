@@ -10,6 +10,10 @@ client claimed. HEIC and HEIF are both reported as `image/heic`.
   opener), rotated by its EXIF orientation, flattened onto white if it has transparency and
   downscaled to `MAX_IMAGE_SIDE_PX` on its long side, then re-encoded as JPEG. For a HEIC original
   that JPEG is also returned as the `preview_jpeg` to store, since browsers can't show HEIC.
+- An image page the user cropped or rotated (issue #385, `services.image_edit`) is turned and cut
+  here, on the decoded full-size image and before it is downscaled, so a small crop of a big photo
+  keeps its detail: `prepare_input(..., image_edit=...)`, the child's request carrying the edit.
+  The stored original and, for a HEIC, its stored `preview_jpeg` are never edited.
 - A PDF's text layer is read with `pypdf` under a low decompression cap (`PDF_TEXT_LIMITS`, **per
   stream**; a PDF over it is refused as too complex); a scan (almost no text) is instead rendered
   with `pypdfium2`, the first `max_pdf_pages` pages only, and sent as images.
@@ -75,6 +79,7 @@ import base64
 import io
 import json
 import logging
+import math
 import os
 import re
 import signal
@@ -92,6 +97,14 @@ logger = logging.getLogger(__name__)
 #: Longest side, in pixels, of an image sent to the AI (and of a stored HEIC preview).
 MAX_IMAGE_SIDE_PX = 2048
 JPEG_QUALITY = 85
+
+#: An image that has a crop or a rotation is shrunk to a longer side than `MAX_IMAGE_SIDE_PX`
+#: before it is turned and cut (`_work_side`: as long as a crop that small needs to still reach
+#: `MAX_IMAGE_SIDE_PX`, at most this), so a small crop of a big photo keeps its detail instead of
+#: being cut from an already shrunk picture, while the frame a tilt opens (up to about 1.4 times
+#: the side) stays small whatever the photo's size. The cut image is then shrunk to
+#: `MAX_IMAGE_SIDE_PX` as usual.
+EDIT_MAX_WORK_SIDE_PX = 3 * MAX_IMAGE_SIDE_PX
 
 #: Images with more pixels than this are refused (the largest phone cameras write 48 MP).
 MAX_IMAGE_PIXELS = 50_000_000
@@ -244,8 +257,66 @@ def _ensure_heif() -> None:
         _heif_registered = True
 
 
-def _normalize_image(data: bytes) -> bytes:
-    """Decode an image and return it as a JPEG no larger than `MAX_IMAGE_SIDE_PX` on a side."""
+def _clean_image_edit(
+    edit: dict | None,
+) -> tuple[int, float, tuple[float, float, float, float]] | None:
+    """`(quarter, fine, (x, y, w, h))` for an edit that changes something, `None` for no edit and
+    for anything unusable: the request comes from the parent, which validated it
+    (`services.image_edit`), but this process trusts nothing it is sent."""
+    if not edit:
+        return None
+    try:
+        quarter = int(edit['quarter']) % 4
+        fine = float(edit['fine'])
+        x, y, w, h = (float(value) for value in edit['crop'])
+    except TypeError, KeyError, ValueError, OverflowError:
+        return None
+    if not all(math.isfinite(value) for value in (fine, x, y, w, h)):
+        return None
+    if abs(fine) > 45 or x < 0 or y < 0 or w <= 0 or h <= 0 or x + w > 1.0001 or y + h > 1.0001:
+        return None
+    if quarter == 0 and fine == 0 and (x, y, w, h) == (0, 0, 1, 1):
+        return None
+    return quarter, fine, (x, y, w, h)
+
+
+def _apply_image_edit(
+    image: Image.Image, edit: tuple[int, float, tuple[float, float, float, float]]
+) -> Image.Image:
+    """Turn `image` (RGB) clockwise by `quarter * 90 + fine` degrees, growing the frame to hold it
+    (what the tilt opens is white), then keep the crop `(x, y, w, h)`, fractions of that frame:
+    what the browser shows for the same edit. Pillow turns counter-clockwise, hence the sign."""
+    quarter, fine, (x, y, w, h) = edit
+    degrees = quarter * 90 + fine
+    if degrees % 360:
+        image = image.rotate(
+            -degrees,
+            resample=Image.Resampling.BICUBIC,
+            expand=True,
+            fillcolor=(255, 255, 255),
+        )
+    width, height = image.size
+    left = min(max(round(x * width), 0), width - 1)
+    top = min(max(round(y * height), 0), height - 1)
+    right = min(max(round((x + w) * width), left + 1), width)
+    bottom = min(max(round((y + h) * height), top + 1), height)
+    return image.crop((left, top, right, bottom))
+
+
+def _work_side(edit: tuple[int, float, tuple[float, float, float, float]] | None) -> int:
+    """The long side an image is shrunk to before it is turned and cut: `MAX_IMAGE_SIDE_PX` without
+    an edit (or with one that keeps the whole image), more for a small crop, so that the crop can
+    still come out at `MAX_IMAGE_SIDE_PX`, up to `EDIT_MAX_WORK_SIDE_PX`."""
+    if not edit:
+        return MAX_IMAGE_SIDE_PX
+    _, _, (_, _, w, h) = edit
+    return round(min(EDIT_MAX_WORK_SIDE_PX, max(MAX_IMAGE_SIDE_PX, MAX_IMAGE_SIDE_PX / max(w, h))))
+
+
+def _normalize_image(data: bytes, image_edit: dict | None = None) -> bytes:
+    """Decode an image and return it as a JPEG no larger than `MAX_IMAGE_SIDE_PX` on a side, turned
+    and cut first when `image_edit` (a valid, non-empty edit) says so."""
+    edit = _clean_image_edit(image_edit)
     _ensure_heif()
     try:
         image = Image.open(io.BytesIO(data))
@@ -254,9 +325,10 @@ def _normalize_image(data: bytes) -> bytes:
             raise DocumentTooComplexError('The image is too large to read.')
         if image.format == 'JPEG':
             # Lets libjpeg decode at a reduced size, which keeps a big photo's memory use down.
-            image.draft('RGB', (MAX_IMAGE_SIDE_PX, MAX_IMAGE_SIDE_PX))
+            side = _work_side(edit)
+            image.draft('RGB', (side, side))
         image.load()
-        return _encode_jpeg(image)
+        return _encode_jpeg(image, edit)
     except UnreadableDocumentError:
         raise
     except _IMAGE_ERRORS as exc:
@@ -287,19 +359,25 @@ def image_dimensions(data: bytes) -> tuple[int, int] | None:
         return None
 
 
-def _encode_jpeg(image: Image.Image) -> bytes:
-    """Orient, flatten and downscale an already decoded image, and encode it as a JPEG."""
+def _encode_jpeg(
+    image: Image.Image,
+    edit: tuple[int, float, tuple[float, float, float, float]] | None = None,
+) -> bytes:
+    """Orient, flatten and downscale an already decoded image, and encode it as a JPEG. With an
+    `edit` (see `_clean_image_edit`) the oriented, flattened image is turned and cut before the
+    final downscale."""
+    work_side = _work_side(edit)
     if image.mode in ('1', 'P', 'PA'):
         # A bilevel or palette image can only be resampled with NEAREST. Shrink it that way to at
         # most twice the target first (the expansion below, up to 4 bytes a pixel, is then small
         # whatever the image's size) and let the real filter below finish the job.
-        image.thumbnail((2 * MAX_IMAGE_SIDE_PX, 2 * MAX_IMAGE_SIDE_PX), Image.Resampling.NEAREST)
+        image.thumbnail((2 * work_side, 2 * work_side), Image.Resampling.NEAREST)
         has_alpha = image.mode == 'PA' or 'transparency' in image.info
         image = image.convert('RGBA' if has_alpha else 'RGB')
     # Shrink first, in place (it keeps `info`, so the EXIF orientation survives): the rotation and
     # the conversions below then copy a bitmap of at most `MAX_IMAGE_SIDE_PX` on a side, not the
     # full-size one. The box is square, so rotating afterwards doesn't change what fits.
-    image.thumbnail((MAX_IMAGE_SIDE_PX, MAX_IMAGE_SIDE_PX), Image.Resampling.LANCZOS)
+    image.thumbnail((work_side, work_side), Image.Resampling.LANCZOS)
     image = ImageOps.exif_transpose(image) or image
     if image.mode in ('RGBA', 'LA'):
         rgba = image.convert('RGBA')
@@ -308,6 +386,9 @@ def _encode_jpeg(image: Image.Image) -> bytes:
         image = flattened
     elif image.mode != 'RGB':
         image = image.convert('RGB')
+    if edit:
+        image = _apply_image_edit(image, edit)
+        image.thumbnail((MAX_IMAGE_SIDE_PX, MAX_IMAGE_SIDE_PX), Image.Resampling.LANCZOS)
     out = io.BytesIO()
     image.save(out, format='JPEG', quality=JPEG_QUALITY, optimize=True)
     return out.getvalue()
@@ -457,8 +538,11 @@ def html_to_text(html: bytes | str) -> str:
 _SUPPORTED_TYPES = IMAGE_TYPES | {PDF, HTML, PLAIN}
 
 
-def prepare_input(data: bytes, content_type: str, *, max_pdf_pages: int = 5) -> PreparedInput:
-    """Prepare `data` (of the detected `content_type`) for the AI. See the module docstring: unless
+def prepare_input(
+    data: bytes, content_type: str, *, max_pdf_pages: int = 5, image_edit: dict | None = None
+) -> PreparedInput:
+    """Prepare `data` (of the detected `content_type`) for the AI. `image_edit` (a crop and a
+    rotation, `services.image_edit`) applies to an image and is ignored for any other type. See the module docstring: unless
     `settings.RECEIPTS_DOCUMENT_SANDBOX` is off it runs in a child process under a memory, CPU and
     time budget. Raises `UnreadableDocumentError` for a file that can't be read,
     `DocumentTooComplexError` (a subclass) for one over the budget, `UnsupportedDocumentError` for
@@ -469,11 +553,14 @@ def prepare_input(data: bytes, content_type: str, *, max_pdf_pages: int = 5) -> 
     from django.conf import settings
 
     if not getattr(settings, 'RECEIPTS_DOCUMENT_SANDBOX', True):
-        return _prepare_guarded(data, content_type, max_pdf_pages=max_pdf_pages)
+        return _prepare_guarded(
+            data, content_type, max_pdf_pages=max_pdf_pages, image_edit=image_edit
+        )
     return _prepare_in_child(
         data,
         content_type,
         max_pdf_pages=max_pdf_pages,
+        image_edit=image_edit,
         memory_mb=getattr(settings, 'RECEIPTS_DOCUMENT_MEMORY_MB', DOCUMENT_MEMORY_MB),
         cpu_seconds=getattr(settings, 'RECEIPTS_DOCUMENT_CPU_SECONDS', DOCUMENT_CPU_SECONDS),
         timeout=getattr(settings, 'RECEIPTS_DOCUMENT_TIMEOUT_SECONDS', DOCUMENT_TIMEOUT_SECONDS),
@@ -497,7 +584,9 @@ def _caused_by_memory_error(exc: BaseException | None) -> bool:
     return False
 
 
-def _prepare_guarded(data: bytes, content_type: str, *, max_pdf_pages: int = 5) -> PreparedInput:
+def _prepare_guarded(
+    data: bytes, content_type: str, *, max_pdf_pages: int = 5, image_edit: dict | None = None
+) -> PreparedInput:
     """`_prepare_unsandboxed` with what a library throws mapped to this module's errors, the one
     place that decides it: the child (production) and the in-process path (tests) both call this,
     so they can't disagree. A `MemoryError`, or an error caused by one, is over the budget
@@ -505,6 +594,10 @@ def _prepare_guarded(data: bytes, content_type: str, *, max_pdf_pages: int = 5) 
     not the file's (`DocumentChildError`); any other unforeseen exception is taken to be the file's
     (`UnreadableDocumentError`)."""
     try:
+        if image_edit:
+            return _prepare_unsandboxed(
+                data, content_type, max_pdf_pages=max_pdf_pages, image_edit=image_edit
+            )
         return _prepare_unsandboxed(data, content_type, max_pdf_pages=max_pdf_pages)
     except UnsupportedDocumentError, DocumentTooComplexError:
         raise
@@ -521,12 +614,17 @@ def _prepare_guarded(data: bytes, content_type: str, *, max_pdf_pages: int = 5) 
 
 
 def _prepare_unsandboxed(
-    data: bytes, content_type: str, *, max_pdf_pages: int = 5
+    data: bytes, content_type: str, *, max_pdf_pages: int = 5, image_edit: dict | None = None
 ) -> PreparedInput:
     """The work of `prepare_input`, in this process and under no budget."""
     if content_type in IMAGE_TYPES:
-        jpeg = _normalize_image(data)
-        return PreparedInput(images=[jpeg], preview_jpeg=jpeg if content_type == HEIC else None)
+        jpeg = _normalize_image(data, image_edit)
+        preview = None
+        if content_type == HEIC:
+            # The stored preview is what the page shows, and the page applies the edit itself:
+            # it is always the plain conversion, never the edited one.
+            preview = jpeg if _clean_image_edit(image_edit) is None else _normalize_image(data)
+        return PreparedInput(images=[jpeg], preview_jpeg=preview)
 
     if content_type == PDF:
         text = _pdf_text(data)
@@ -551,7 +649,8 @@ def _prepare_unsandboxed(
 # -- The child process --------------------------------------------------------------------------
 #
 # Protocol: the parent writes one JSON line (`content_type`, `max_pdf_pages`, `memory_mb`,
-# `cpu_seconds`) and then the file's bytes to the child's stdin; once its limits are set the child
+# `cpu_seconds` and, for an image the user cropped or rotated, `image_edit`) and then the file's
+# bytes to the child's stdin; once its limits are set the child
 # writes `_STARTED_MARKER`, and it then answers one JSON document on stdout: `{"ok": {"text", "images": [base64], "preview_jpeg": base64 | null}}` or
 # `{"error": "unreadable" | "too_complex" | "unsupported" | "failed", "message"}`. Anything else (a
 # non-zero exit, a signal, no or malformed output) means the child died; `_prepare_in_child` tells
@@ -647,6 +746,7 @@ def _prepare_in_child(
     timeout: float,
     child_user: str = '',
     command: list[str] | None = None,
+    image_edit: dict | None = None,
 ) -> PreparedInput:
     """Run `_prepare_guarded` in a child process; see the module docstring. `command` replaces the
     child's command line (tests only)."""
@@ -656,6 +756,8 @@ def _prepare_in_child(
         'memory_mb': memory_mb,
         'cpu_seconds': cpu_seconds,
     }
+    if image_edit:
+        request['image_edit'] = image_edit
     command = command or [sys.executable, '-I', str(Path(__file__).resolve())]
     # Only what the interpreter and its libraries need: no keys, tokens or database credentials in
     # a process that decodes files strangers sent.
@@ -848,7 +950,10 @@ def _handle_request(payload: bytes) -> dict:
 def _reply_for(data: bytes, request: dict) -> dict:
     try:
         prepared = _prepare_guarded(
-            data, request['content_type'], max_pdf_pages=request['max_pdf_pages']
+            data,
+            request['content_type'],
+            max_pdf_pages=request['max_pdf_pages'],
+            image_edit=request.get('image_edit'),
         )
     except UnsupportedDocumentError as exc:
         return {'error': 'unsupported', 'message': str(exc)}

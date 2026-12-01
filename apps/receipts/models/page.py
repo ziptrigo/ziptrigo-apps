@@ -87,6 +87,16 @@ class ReceiptPage(models.Model):
             '(`services.merging.snapshot`): what split gives it back.',
         ),
     )
+    image_edit = cast(
+        dict,
+        models.JSONField(
+            default=dict,
+            db_default={},
+            blank=True,
+            help_text='How this page is cropped and rotated for display and for the AI (issue '
+            '#385), as `Receipt.image_edit`. It belongs to the file, so it moves with the page.',
+        ),
+    )
     source_receipt_id = cast(
         'UUID | None',
         models.UUIDField(

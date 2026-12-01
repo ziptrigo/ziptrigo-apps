@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Crop and rotate a receipt image - Receipts - ZipTrigo (mock)</title>
+    <link rel="icon" type="image/png" href="../../../apps/core/static/core/images/logo_32x32.png">
+    <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+    <script src="../reference/assets/reference.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <link rel="stylesheet" href="../../../apps/core/static/core/css/site.css">
+    <style>
+        .crop-box { position: absolute; box-shadow: 0 0 0 9999px rgba(17, 21, 20, .55); outline: 2px solid #fff; cursor: move; touch-action: none; }
+        .crop-box::before, .crop-box::after { content: ''; position: absolute; pointer-events: none; border: 0 solid rgba(255,255,255,.45); }
+        .crop-box::before { left: 33.33%; right: 33.33%; top: 0; bottom: 0; border-left-width: 1px; border-right-width: 1px; }
+        .crop-box::after { top: 33.33%; bottom: 33.33%; left: 0; right: 0; border-top-width: 1px; border-bottom-width: 1px; }
+        .crop-box:focus-visible { outline: 3px solid rgb(var(--c-brand-300)); }
+        .handle { position: absolute; width: 14px; height: 14px; background: #fff; border: 2px solid rgb(var(--c-brand-500)); border-radius: 3px; touch-action: none; }
+        .handle[data-h="nw"] { left: -8px; top: -8px; cursor: nwse-resize; }
+        .handle[data-h="ne"] { right: -8px; top: -8px; cursor: nesw-resize; }
+        .handle[data-h="sw"] { left: -8px; bottom: -8px; cursor: nesw-resize; }
+        .handle[data-h="se"] { right: -8px; bottom: -8px; cursor: nwse-resize; }
+        .handle[data-h="n"] { left: calc(50% - 7px); top: -8px; cursor: ns-resize; }
+        .handle[data-h="s"] { left: calc(50% - 7px); bottom: -8px; cursor: ns-resize; }
+        .handle[data-h="w"] { top: calc(50% - 7px); left: -8px; cursor: ew-resize; }
+        .handle[data-h="e"] { top: calc(50% - 7px); right: -8px; cursor: ew-resize; }
+    </style>
+</head>
+<!--
+  MOCK for review (issue #385, cut and rotate a receipt image), not wired to anything. The photo is drawn
+  by the script below (a tilted receipt on a counter).
+
+  Decisions taken with the owner before the mock:
+    - Images only (JPEG, PNG, WebP, and HEIC through its stored JPEG). No controls on a PDF or an email body.
+    - One edit per page of a merged receipt. The original file never changes: "Download page N" and
+      "Download files" (the zip export) stay the original.
+    - What follows the edit: the big preview on the receipt page, the page strip thumbnails, and
+      "Re-run extraction" (the AI is sent the cropped, upright image, rendered on the server).
+    - Rotation: rotate left/right by 90 degrees, plus a "Straighten" slider from -45 to +45 degrees in
+      0.5 degree steps.
+    - Receipt page only (no API or CLI).
+
+  Screens, switched with the amber bar:
+    1. A receipt's page before any edit: "Crop & rotate" next to Download.
+    2. The editor (a dialog over the page): rotate, straighten, drag the crop box; Reset, Cancel, Save.
+       Try it: it works.
+    3. The page after saving: the preview and the thumbnail show the edited view, a line says so, with
+       "Show original" and "Edit". Re-run extraction's question says the AI reads the edited image.
+-->
+<body class="min-h-screen flex flex-col bg-white text-gray-900 dark:bg-gray-900 dark:text-gray-100 font-sans">
+
+    <div class="bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-100 text-sm">
+        <div class="container mx-auto px-4 py-2 flex flex-wrap items-center gap-3">
+            <span class="font-semibold"><i class="fas fa-flask mr-1"></i>Mock</span>
+            <button type="button" data-screen="before" class="underline">1. Receipt page</button>
+            <button type="button" data-screen="editor" class="underline">2. Crop &amp; rotate</button>
+            <button type="button" data-screen="after" class="underline">3. After saving</button>
+            <button type="button" id="mock-theme" class="ml-auto underline">Toggle dark</button>
+        </div>
+    </div>
+
+    <header class="bg-gray-100 dark:bg-gray-800 shadow-sm border border-gray-200 dark:border-gray-700">
+        <nav class="container mx-auto px-4 py-4 flex justify-between items-center">
+            <div class="flex flex-wrap gap-x-6 gap-y-2">
+                <a href="#" class="text-lg font-semibold hover:text-sage-300"><img src="../../../apps/core/static/core/images/logo_32x32.png" alt="" class="inline h-6 w-6 mr-1 align-text-bottom">ZipTrigo</a>
+                <a href="#" class="text-lg hover:text-sage-300 hidden md:inline"><i class="fas fa-receipt mr-1"></i>Receipts</a>
+            </div>
+            <a href="#" class="text-lg hover:text-sage-300"><i class="fas fa-user-circle mr-1"></i>Account</a>
+        </nav>
+    </header>
+
+    <main class="flex-grow">
+    <div class="container mx-auto px-4 py-8 max-w-5xl">
+
+        <a href="#" class="text-sm text-gray-600 dark:text-gray-400 hover:underline"><i class="fas fa-arrow-left mr-1"></i>Receipts</a>
+        <div class="mt-2 mb-6 flex flex-wrap items-center justify-between gap-3">
+            <h1 class="text-3xl font-semibold tracking-tight">World Market <span class="text-gray-500 dark:text-gray-400 font-normal">· 11/30/2026</span></h1>
+            <span class="inline-flex items-center rounded-full bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-200 px-2.5 py-0.5 text-xs font-medium"><i class="fas fa-check mr-1"></i>Processed</span>
+        </div>
+
+        <div class="grid gap-6 md:grid-cols-2">
+            <!-- LEFT: preview -->
+            <div class="min-w-0">
+                <div class="mb-3">
+                    <p class="mb-2 text-sm text-gray-600 dark:text-gray-400">Page 2 of 2</p>
+                    <ul class="flex flex-wrap gap-2">
+                        <li><a href="#" class="flex h-20 w-16 flex-col items-center justify-center overflow-hidden rounded-lg border-2 border-gray-200 dark:border-gray-700 text-xs"><canvas id="thumb-1" class="h-14 w-full object-cover"></canvas><span class="mt-0.5 font-semibold">1</span></a></li>
+                        <li><a href="#" aria-current="page" class="flex h-20 w-16 flex-col items-center justify-center overflow-hidden rounded-lg border-2 border-sage-500 bg-sage-50 dark:bg-gray-800 text-xs"><canvas id="thumb-2" class="h-14 w-full object-cover"></canvas><span class="mt-0.5 font-semibold">2</span></a></li>
+                    </ul>
+                </div>
+
+                <div class="rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 p-2">
+                    <canvas id="preview" class="mx-auto block max-h-[70vh] w-auto max-w-full" role="img" aria-label="Preview of World Market"></canvas>
+                </div>
+
+                <!-- Shown once the page has an edit (screen 3) -->
+                <p id="edited-line" class="hidden mt-2 text-sm text-gray-600 dark:text-gray-400">
+                    <i class="fas fa-crop-simple mr-1 text-sage-600 dark:text-sage-300" aria-hidden="true"></i>
+                    <span id="edited-text">Shown cropped and rotated. The original file is unchanged.</span>
+                    <button type="button" id="toggle-original" class="ml-1 text-sage-600 dark:text-sage-300 hover:underline" aria-pressed="false">Show original</button>
+                </p>
+
+                <div class="mt-4 flex flex-wrap items-center gap-3">
+                    <a href="#" class="btn inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"><i class="fas fa-download mr-2"></i>Download page 2</a>
+                    <button type="button" data-screen="editor" class="btn inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"><i class="fas fa-crop-simple mr-2"></i><span id="edit-label">Crop &amp; rotate</span></button>
+                    <a href="#" class="text-sm text-sage-600 dark:text-sage-300 hover:underline">Open full size</a>
+                </div>
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">"Download page 2" and "Open full size" are always the original file.</p>
+
+                <div class="mt-4 space-y-1 text-sm text-gray-500 dark:text-gray-400">
+                    <p>Source: email from <span class="text-gray-700 dark:text-gray-300">clarissa@example.com</span></p>
+                    <p>File: IMG_8290.jpeg</p>
+                </div>
+            </div>
+
+            <!-- RIGHT: the form, abbreviated -->
+            <div class="space-y-4 text-sm">
+                <div><label class="block font-medium mb-1">Vendor *</label><div class="rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-2">World Market</div></div>
+                <div><label class="block font-medium mb-1">Receipt date *</label><div class="rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-2">11/30/2026</div></div>
+                <div><label class="block font-medium mb-1">Amount *</label><div class="rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-2">205.91 USD</div></div>
+                <p class="text-gray-400">(the rest of the form is unchanged)</p>
+                <div class="pt-2 flex justify-end">
+                    <button type="button" id="rerun" class="btn inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800"><i class="fas fa-rotate mr-2"></i>Re-run extraction (10 credits)</button>
+                </div>
+                <div id="rerun-modal" class="hidden rounded-xl border border-gray-200 dark:border-gray-700 p-4 bg-white dark:bg-gray-800 shadow-lg">
+                    <h3 class="font-semibold">Run the extraction again?</h3>
+                    <p class="mt-1 text-gray-600 dark:text-gray-300">This costs 10 credits. Fields you typed yourself are kept.
+                        <span id="rerun-edited" class="hidden"><br><i class="fas fa-crop-simple mr-1"></i>Page 2 is read as you cropped and rotated it.</span></p>
+                    <div class="mt-3 flex justify-end gap-2">
+                        <button type="button" class="px-3 py-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700" data-close-rerun>Cancel</button>
+                        <button type="button" class="btn px-3 py-1.5 rounded-lg bg-brand-primary text-gray-900 font-medium" data-close-rerun>Run for 10 credits</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    </main>
+
+    <!-- ============================ 2. THE EDITOR (dialog) ============================ -->
+    <div id="editor" class="hidden fixed inset-0 z-40 flex items-center justify-center bg-gray-950/60 p-4" role="dialog" aria-modal="true" aria-labelledby="editor-title">
+        <div class="flex max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-xl bg-white dark:bg-gray-800 shadow-xl">
+            <div class="flex items-center justify-between border-b border-gray-200 dark:border-gray-700 px-6 py-4">
+                <div>
+                    <h2 id="editor-title" class="text-lg font-semibold">Crop &amp; rotate page 2</h2>
+                    <p class="text-sm text-gray-600 dark:text-gray-300">Only how it's shown and read changes; the original file is kept as it is.</p>
+                </div>
+                <button type="button" data-cancel class="rounded-lg p-2 hover:bg-gray-100 dark:hover:bg-gray-700" aria-label="Close"><i class="fas fa-xmark"></i></button>
+            </div>
+
+            <!-- Toolbar -->
+            <div class="flex flex-wrap items-center gap-3 border-b border-gray-200 dark:border-gray-700 px-6 py-3 text-sm">
+                <div class="inline-flex rounded-lg border border-gray-300 dark:border-gray-600 overflow-hidden">
+                    <button type="button" id="rot-left" class="px-3 py-1.5 hover:bg-gray-100 dark:hover:bg-gray-700" title="Rotate left 90°"><i class="fas fa-rotate-left mr-1"></i>Left</button>
+                    <button type="button" id="rot-right" class="px-3 py-1.5 border-l border-gray-300 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700" title="Rotate right 90°"><i class="fas fa-rotate-right mr-1"></i>Right</button>
+                </div>
+                <label for="straighten" class="flex items-center gap-2">
+                    <span class="font-medium">Straighten</span>
+                    <input id="straighten" type="range" min="-45" max="45" step="0.5" value="0" class="w-40 accent-sage-500" aria-valuetext="0 degrees">
+                    <output id="straighten-out" class="w-14 tabular-nums font-mono text-right">0°</output>
+                </label>
+                <button type="button" id="crop-all" class="px-3 py-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700"><i class="fas fa-expand mr-1"></i>Whole image</button>
+                <button type="button" id="reset" class="ml-auto px-3 py-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700"><i class="fas fa-arrow-rotate-left mr-1"></i>Reset</button>
+            </div>
+
+            <!-- Work area -->
+            <div class="min-h-0 flex-1 overflow-auto bg-gray-100 dark:bg-gray-900 p-6">
+                <div id="stage" class="relative mx-auto" style="width: fit-content">
+                    <canvas id="work" class="block"></canvas>
+                    <div id="crop" class="crop-box" tabindex="0" role="group"
+                         aria-label="Crop area. Drag to move, drag a corner to resize. Arrow keys move it; Shift and the arrow keys resize it.">
+                        <span class="handle" data-h="nw"></span><span class="handle" data-h="n"></span><span class="handle" data-h="ne"></span>
+                        <span class="handle" data-h="w"></span><span class="handle" data-h="e"></span>
+                        <span class="handle" data-h="sw"></span><span class="handle" data-h="s"></span><span class="handle" data-h="se"></span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 border-t border-gray-200 dark:border-gray-700 px-6 py-4 text-sm">
+                <p class="text-gray-500 dark:text-gray-400" id="summary" aria-live="polite">No changes yet.</p>
+                <div class="flex gap-2">
+                    <button type="button" data-cancel class="px-4 py-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700">Cancel</button>
+                    <button type="button" id="save" class="btn px-4 py-2 rounded-lg bg-brand-primary text-gray-900 font-medium">Save</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    (function () {
+        // ---------- a made-up photo: a long receipt, a little tilted, on a speckled counter ----------
+        var photo = document.createElement('canvas');
+        photo.width = 600; photo.height = 800;
+        (function draw() {
+            var g = photo.getContext('2d');
+            g.fillStyle = '#b9b6b0'; g.fillRect(0, 0, 600, 800);
+            for (var i = 0; i < 2500; i++) { g.fillStyle = 'rgba(80,75,70,' + (Math.random() * 0.25) + ')'; g.fillRect(Math.random() * 600, Math.random() * 800, 2, 2); }
+            g.fillStyle = 'rgba(255,255,255,.18)'; g.beginPath(); g.moveTo(0, 520); g.lineTo(600, 200); g.lineTo(600, 280); g.lineTo(0, 600); g.fill();
+            g.save(); g.translate(300, 400); g.rotate(-4 * Math.PI / 180);
+            g.fillStyle = '#f7f6f2'; g.fillRect(-55, -360, 110, 720);
+            g.fillStyle = '#222'; g.font = 'bold 15px Georgia'; g.textAlign = 'center'; g.fillText('WORLD MARKET', 0, -332);
+            g.font = '7px monospace'; g.textAlign = 'left';
+            for (var y = -310; y < 320; y += 11) { g.fillStyle = 'rgba(40,40,40,.75)'; g.fillRect(-46, y, 40 + (y * 7 % 30), 3); g.fillRect(22, y, 22, 3); }
+            g.font = 'bold 9px monospace'; g.fillStyle = '#111'; g.fillText('TOTAL   205.91', -44, 336);
+            g.restore();
+            g.fillStyle = '#3a3330'; g.beginPath(); g.ellipse(70, 610, 30, 70, 0.3, 0, 7); g.fill();
+        })();
+
+        // ---------- the edit: quarter turns + fine angle, crop as fractions of the rotated frame ----------
+        var saved = { quarter: 0, fine: 0, crop: [0, 0, 1, 1] };
+        var edit = JSON.parse(JSON.stringify(saved));
+        var showOriginal = false;
+
+        function angle(e) { return e.quarter * 90 + e.fine; }
+        function frameSize(e) {
+            var a = angle(e) * Math.PI / 180, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
+            return [Math.round(photo.width * c + photo.height * s), Math.round(photo.width * s + photo.height * c)];
+        }
+        function rotated(e) {
+            var size = frameSize(e), c = document.createElement('canvas');
+            c.width = size[0]; c.height = size[1];
+            var g = c.getContext('2d');
+            g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+            g.translate(c.width / 2, c.height / 2); g.rotate(angle(e) * Math.PI / 180);
+            g.drawImage(photo, -photo.width / 2, -photo.height / 2);
+            return c;
+        }
+        function rendered(e, maxH) {
+            var r = rotated(e), k = e.crop;
+            var sx = k[0] * r.width, sy = k[1] * r.height, sw = k[2] * r.width, sh = k[3] * r.height;
+            var scale = Math.min(1, maxH / sh), out = document.createElement('canvas');
+            out.width = Math.max(1, Math.round(sw * scale)); out.height = Math.max(1, Math.round(sh * scale));
+            out.getContext('2d').drawImage(r, sx, sy, sw, sh, 0, 0, out.width, out.height);
+            return out;
+        }
+        function paint(target, src) { target.width = src.width; target.height = src.height; target.getContext('2d').drawImage(src, 0, 0); }
+        function isEdited(e) { return e.quarter % 4 !== 0 || e.fine !== 0 || e.crop.join() !== '0,0,1,1'; }
+
+        function refreshPage() {
+            var view = showOriginal ? { quarter: 0, fine: 0, crop: [0, 0, 1, 1] } : saved;
+            paint(document.getElementById('preview'), rendered(view, 640));
+            paint(document.getElementById('thumb-1'), rendered({ quarter: 0, fine: 0, crop: [0, 0, 1, 1] }, 120));
+            paint(document.getElementById('thumb-2'), rendered(saved, 120));
+            var edited = isEdited(saved);
+            document.getElementById('edited-line').classList.toggle('hidden', !edited);
+            document.getElementById('rerun-edited').classList.toggle('hidden', !edited);
+            document.getElementById('edit-label').textContent = edited ? 'Edit crop & rotation' : 'Crop & rotate';
+            document.getElementById('toggle-original').textContent = showOriginal ? 'Show edited' : 'Show original';
+            document.getElementById('edited-text').textContent = showOriginal
+                ? 'Showing the original file.' : 'Shown cropped and rotated. The original file is unchanged.';
+        }
+
+        // ---------- editor ----------
+        var work = document.getElementById('work'), box = document.getElementById('crop');
+        var MAXW = 760, MAXH = 520, view = { w: 1, h: 1 };
+        function drawWork() {
+            var r = rotated(edit), scale = Math.min(MAXW / r.width, MAXH / r.height, 1);
+            work.width = Math.round(r.width * scale); work.height = Math.round(r.height * scale);
+            work.getContext('2d').drawImage(r, 0, 0, work.width, work.height);
+            view = { w: work.width, h: work.height };
+            placeBox();
+            var s = document.getElementById('straighten');
+            s.value = edit.fine; s.setAttribute('aria-valuetext', edit.fine + ' degrees');
+            document.getElementById('straighten-out').textContent = (edit.fine > 0 ? '+' : '') + edit.fine + '°';
+            var bits = [];
+            if (edit.quarter % 4) bits.push('turned ' + (((edit.quarter % 4) + 4) % 4) * 90 + '°');
+            if (edit.fine) bits.push('straightened ' + edit.fine + '°');
+            if (edit.crop.join() !== '0,0,1,1') bits.push('cropped to ' + Math.round(edit.crop[2] * 100) + '% × ' + Math.round(edit.crop[3] * 100) + '%');
+            document.getElementById('summary').textContent = bits.length ? 'Page 2 will be ' + bits.join(', ') + '.' : 'No changes yet.';
+        }
+        function placeBox() {
+            var k = edit.crop;
+            box.style.left = k[0] * view.w + 'px'; box.style.top = k[1] * view.h + 'px';
+            box.style.width = k[2] * view.w + 'px'; box.style.height = k[3] * view.h + 'px';
+        }
+        function clampCrop() {
+            var k = edit.crop, min = 0.05;
+            k[2] = Math.max(min, Math.min(1, k[2])); k[3] = Math.max(min, Math.min(1, k[3]));
+            k[0] = Math.max(0, Math.min(1 - k[2], k[0])); k[1] = Math.max(0, Math.min(1 - k[3], k[1]));
+        }
+        function turn(dir) {
+            // a quarter turn turns the crop box with the picture
+            var k = edit.crop;
+            edit.crop = dir > 0 ? [1 - k[1] - k[3], k[0], k[3], k[2]] : [k[1], 1 - k[0] - k[2], k[3], k[2]];
+            edit.quarter += dir; drawWork();
+        }
+        document.getElementById('rot-left').onclick = function () { turn(-1); };
+        document.getElementById('rot-right').onclick = function () { turn(1); };
+        document.getElementById('straighten').oninput = function (ev) { edit.fine = parseFloat(ev.target.value); clampCrop(); drawWork(); };
+        document.getElementById('crop-all').onclick = function () { edit.crop = [0, 0, 1, 1]; drawWork(); };
+        document.getElementById('reset').onclick = function () { edit = { quarter: 0, fine: 0, crop: [0, 0, 1, 1] }; drawWork(); };
+
+        var drag = null;
+        box.addEventListener('pointerdown', function (ev) {
+            drag = { h: ev.target.dataset.h || 'move', x: ev.clientX, y: ev.clientY, k: edit.crop.slice() };
+            box.setPointerCapture(ev.pointerId); ev.preventDefault();
+        });
+        box.addEventListener('pointermove', function (ev) {
+            if (!drag) return;
+            var dx = (ev.clientX - drag.x) / view.w, dy = (ev.clientY - drag.y) / view.h, k = drag.k.slice(), h = drag.h;
+            if (h === 'move') { k[0] += dx; k[1] += dy; }
+            if (h.indexOf('w') >= 0) { k[0] += dx; k[2] -= dx; }
+            if (h.indexOf('e') >= 0) { k[2] += dx; }
+            if (h.indexOf('n') >= 0) { k[1] += dy; k[3] -= dy; }
+            if (h.indexOf('s') >= 0) { k[3] += dy; }
+            edit.crop = k; clampCrop(); placeBox();
+        });
+        box.addEventListener('pointerup', function () { drag = null; drawWork(); });
+        box.addEventListener('keydown', function (ev) {
+            var step = 0.01, k = edit.crop, map = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+            if (!map[ev.key]) return;
+            ev.preventDefault();
+            if (ev.shiftKey) { k[2] += map[ev.key][0]; k[3] += map[ev.key][1]; } else { k[0] += map[ev.key][0]; k[1] += map[ev.key][1]; }
+            clampCrop(); drawWork();
+        });
+
+        // ---------- screens ----------
+        var editorEl = document.getElementById('editor');
+        function openEditor() { edit = JSON.parse(JSON.stringify(saved)); editorEl.classList.remove('hidden'); drawWork(); box.focus(); }
+        function closeEditor() { editorEl.classList.add('hidden'); }
+        document.querySelectorAll('[data-cancel]').forEach(function (b) { b.onclick = closeEditor; });
+        document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && !editorEl.classList.contains('hidden')) closeEditor(); });
+        document.getElementById('save').onclick = function () { saved = JSON.parse(JSON.stringify(edit)); showOriginal = false; closeEditor(); refreshPage(); };
+        document.getElementById('toggle-original').onclick = function (ev) {
+            showOriginal = !showOriginal; ev.target.setAttribute('aria-pressed', String(showOriginal)); refreshPage();
+        };
+        document.getElementById('rerun').onclick = function () { document.getElementById('rerun-modal').classList.remove('hidden'); };
+        document.querySelectorAll('[data-close-rerun]').forEach(function (b) { b.onclick = function () { document.getElementById('rerun-modal').classList.add('hidden'); }; });
+
+        function show(name) {
+            closeEditor();
+            if (name === 'before') { saved = { quarter: 0, fine: 0, crop: [0, 0, 1, 1] }; refreshPage(); }
+            if (name === 'editor') openEditor();
+            if (name === 'after') { if (!isEdited(saved)) saved = { quarter: 0, fine: 4, crop: [0.36, 0.02, 0.28, 0.96] }; refreshPage(); }
+        }
+        document.querySelectorAll('[data-screen]').forEach(function (b) {
+            b.addEventListener('click', function (e) { e.preventDefault(); show(b.dataset.screen); });
+        });
+        document.getElementById('mock-theme').addEventListener('click', function () { document.documentElement.classList.toggle('dark'); });
+        refreshPage();
+    })();
+    </script>
+</body>
+</html>
