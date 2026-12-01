@@ -199,6 +199,7 @@ def _detail_context(request: AuthenticatedHttpRequest, receipt: Receipt) -> dict
             'edited': current.number in edited_pages,
             'json': edit_json(current) or '{}',
             'url': reverse('receipts:image-edit', args=[receipt.pk]),
+            'page_token': image_edit.page_token(current),
             'page_label': f'Page {current.number}' if len(pages) > 1 else 'The image',
         },
         'edited_note': image_edit.edited_note(edited_pages, len(pages)),
@@ -362,21 +363,25 @@ def _edit_data(post) -> dict:
 @require_POST
 def edit_image(request: AuthenticatedHttpRequest, receipt_id: str) -> HttpResponse:
     """Crop and rotate the image of page `page` (default 1) of the receipt (issue #385), from the
-    dialog on its page: `quarter`, `fine` and `crop_x`, `crop_y`, `crop_w`, `crop_h`. The stored
-    file never changes; the edit is how the page shows the image and what the AI reads
-    (`services.image_edit`). An edit that changes nothing removes the earlier one. Success
-    redirects back to the page with a flash message; a refusal goes to the dialog's slot.
+    dialog on its page: `quarter`, `fine` and `crop_x`, `crop_y`, `crop_w`, `crop_h`, with
+    `page_token` naming the file the person was looking at (refused when a merge or a split has
+    put another file at that page since). The stored file never changes; the edit is how the page
+    shows the image and what the AI reads (`services.image_edit`). An edit that changes nothing
+    removes the earlier one. Success redirects back to the page with a flash message; a refusal
+    goes to the dialog's slot.
 
     No rate limit, like the form's save: one owner-only write of one row."""
     receipt = owned_receipt(request, receipt_id)
     try:
-        number = max(int(request.POST.get('page', '1')), 1)
+        number = int(request.POST.get('page', '1'))
     except ValueError:
         raise Http404('There is no such page.') from None
-    page_file(receipt, number)  # a page the receipt has not is a 404
+    page_file(receipt, number)  # a page the receipt has not (0 and below too) is a 404
     back = reverse('receipts:detail', args=[receipt.pk]) + (f'?page={number}' if number > 1 else '')
     try:
-        edit = image_edit.save_edit(receipt, number, _edit_data(request.POST))
+        edit = image_edit.save_edit(
+            receipt, number, _edit_data(request.POST), request.POST.get('page_token', '')
+        )
     except ValidationError as exc:
         if is_htmx(request):
             return message_response(

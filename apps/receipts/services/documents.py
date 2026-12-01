@@ -101,10 +101,15 @@ JPEG_QUALITY = 85
 #: An image that has a crop or a rotation is shrunk to a longer side than `MAX_IMAGE_SIDE_PX`
 #: before it is turned and cut (`_work_side`: as long as a crop that small needs to still reach
 #: `MAX_IMAGE_SIDE_PX`, at most this), so a small crop of a big photo keeps its detail instead of
-#: being cut from an already shrunk picture, while the frame a tilt opens (up to about 1.4 times
-#: the side) stays small whatever the photo's size. The cut image is then shrunk to
-#: `MAX_IMAGE_SIDE_PX` as usual.
+#: being cut from an already shrunk picture. The work image is one bitmap of at most 6144 x 4608
+#: RGB (85 MB, next to the decoded source: well inside the 512 MB that passes the largest image
+#: the budget allows), and only the piece of it the crop needs is ever turned
+#: (`_apply_image_edit`), at most about 1.5 x `MAX_IMAGE_SIDE_PX` on a side, so a tilt never
+#: copies (or grows, by the 1.4 a 45 degree turn needs) the whole work image. The cut image is
+#: then shrunk to `MAX_IMAGE_SIDE_PX` as usual.
 EDIT_MAX_WORK_SIDE_PX = 3 * MAX_IMAGE_SIDE_PX
+#: Pixels kept around the piece that is turned, for the resampling filter to read from.
+_EDIT_PIECE_PADDING_PX = 2
 
 #: Images with more pixels than this are refused (the largest phone cameras write 48 MP).
 MAX_IMAGE_PIXELS = 50_000_000
@@ -280,27 +285,71 @@ def _clean_image_edit(
     return quarter, fine, (x, y, w, h)
 
 
+def _crop_box(frame_w: int, frame_h: int, crop: tuple[float, float, float, float]):
+    """The crop `(x, y, w, h)` (fractions of a frame) as pixel edges `(left, top, right, bottom)`
+    of a frame of `frame_w` x `frame_h` pixels, at least one pixel in each direction."""
+    x, y, w, h = crop
+    left = min(max(round(x * frame_w), 0), frame_w - 1)
+    top = min(max(round(y * frame_h), 0), frame_h - 1)
+    right = min(max(round((x + w) * frame_w), left + 1), frame_w)
+    bottom = min(max(round((y + h) * frame_h), top + 1), frame_h)
+    return left, top, right, bottom
+
+
 def _apply_image_edit(
     image: Image.Image, edit: tuple[int, float, tuple[float, float, float, float]]
 ) -> Image.Image:
     """Turn `image` (RGB) clockwise by `quarter * 90 + fine` degrees, growing the frame to hold it
     (what the tilt opens is white), then keep the crop `(x, y, w, h)`, fractions of that frame:
-    what the browser shows for the same edit. Pillow turns counter-clockwise, hence the sign."""
-    quarter, fine, (x, y, w, h) = edit
+    what the browser shows for the same edit. Pillow turns counter-clockwise, hence the sign.
+
+    The whole image is **never** turned: a 45 degree tilt of a big image would need a frame about
+    1.4 times its side in each direction. The crop's four corners are mapped back into `image`, the
+    padded bounding box of that region is cut out and only that piece is turned and cut. The result
+    is the one turning the whole image would give, up to the resampling at the piece's edges (the
+    piece has `_EDIT_PIECE_PADDING_PX` of margin for it), and since the caller shrank `image` so
+    that the crop comes out at `MAX_IMAGE_SIDE_PX`, the piece is at most about 1.5 times that."""
+    quarter, fine, crop = edit
     degrees = quarter * 90 + fine
-    if degrees % 360:
-        image = image.rotate(
-            -degrees,
-            resample=Image.Resampling.BICUBIC,
-            expand=True,
-            fillcolor=(255, 255, 255),
-        )
     width, height = image.size
-    left = min(max(round(x * width), 0), width - 1)
-    top = min(max(round(y * height), 0), height - 1)
-    right = min(max(round((x + w) * width), left + 1), width)
-    bottom = min(max(round((y + h) * height), top + 1), height)
-    return image.crop((left, top, right, bottom))
+    if not degrees % 360:
+        return image.crop(_crop_box(width, height, crop))
+    cos, sin = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+    # The frame turning the image opens (Pillow's expand: the bounding box of the turned corners).
+    frame_w = max(1, math.ceil(abs(width * cos) + abs(height * sin) - 1e-6))
+    frame_h = max(1, math.ceil(abs(width * sin) + abs(height * cos) - 1e-6))
+    left, top, right, bottom = _crop_box(frame_w, frame_h, crop)
+    out_size = (right - left, bottom - top)
+    # The crop's corners relative to the frame's centre, turned back (anticlockwise) into the
+    # image, relative to its centre, then to image coordinates.
+    us, vs = [], []
+    for corner_x, corner_y in ((left, top), (right, top), (right, bottom), (left, bottom)):
+        rel_x, rel_y = corner_x - frame_w / 2, corner_y - frame_h / 2
+        us.append(rel_x * cos + rel_y * sin + width / 2)
+        vs.append(-rel_x * sin + rel_y * cos + height / 2)
+    pad = _EDIT_PIECE_PADDING_PX
+    box_left = max(math.floor(min(us)) - pad, 0)
+    box_top = max(math.floor(min(vs)) - pad, 0)
+    box_right = min(math.ceil(max(us)) + pad, width)
+    box_bottom = min(math.ceil(max(vs)) + pad, height)
+    canvas = Image.new('RGB', out_size, (255, 255, 255))
+    if box_right <= box_left or box_bottom <= box_top:
+        return canvas  # the crop lies wholly in the white corners the tilt opened
+    piece = image.crop((box_left, box_top, box_right, box_bottom))
+    turned = piece.rotate(
+        -degrees, resample=Image.Resampling.BICUBIC, expand=True, fillcolor=(255, 255, 255)
+    )
+    del piece
+    # Where the piece's centre went, relative to the frame's centre: the piece was turned about
+    # its own centre, which the whole image's turn carried along.
+    off_x = (box_left + box_right) / 2 - width / 2
+    off_y = (box_top + box_bottom) / 2 - height / 2
+    moved_x = off_x * cos - off_y * sin
+    moved_y = off_x * sin + off_y * cos
+    origin_x = round(left - frame_w / 2 - moved_x + turned.width / 2)
+    origin_y = round(top - frame_h / 2 - moved_y + turned.height / 2)
+    canvas.paste(turned, (-origin_x, -origin_y))
+    return canvas
 
 
 def _work_side(edit: tuple[int, float, tuple[float, float, float, float]] | None) -> int:
@@ -542,12 +591,13 @@ def prepare_input(
     data: bytes, content_type: str, *, max_pdf_pages: int = 5, image_edit: dict | None = None
 ) -> PreparedInput:
     """Prepare `data` (of the detected `content_type`) for the AI. `image_edit` (a crop and a
-    rotation, `services.image_edit`) applies to an image and is ignored for any other type. See the module docstring: unless
-    `settings.RECEIPTS_DOCUMENT_SANDBOX` is off it runs in a child process under a memory, CPU and
-    time budget. Raises `UnreadableDocumentError` for a file that can't be read,
-    `DocumentTooComplexError` (a subclass) for one over the budget, `UnsupportedDocumentError` for
-    a type it doesn't handle and `DocumentChildError` when the failure says nothing about the file
-    (the caller retries)."""
+    rotation, `services.image_edit`) applies to an image and is ignored for any other type; an
+    edited image comes back with no `preview_jpeg` (the stored preview is the plain conversion,
+    never an edited one). See the module docstring: unless `settings.RECEIPTS_DOCUMENT_SANDBOX` is
+    off it runs in a child process under a memory, CPU and time budget. Raises
+    `UnreadableDocumentError` for a file that can't be read, `DocumentTooComplexError` (a
+    subclass) for one over the budget, `UnsupportedDocumentError` for a type it doesn't handle and
+    `DocumentChildError` when the failure says nothing about the file (the caller retries)."""
     if content_type not in _SUPPORTED_TYPES:
         raise UnsupportedDocumentError(f'Cannot read {content_type or "this file type"}.')
     from django.conf import settings
@@ -594,11 +644,9 @@ def _prepare_guarded(
     not the file's (`DocumentChildError`); any other unforeseen exception is taken to be the file's
     (`UnreadableDocumentError`)."""
     try:
-        if image_edit:
-            return _prepare_unsandboxed(
-                data, content_type, max_pdf_pages=max_pdf_pages, image_edit=image_edit
-            )
-        return _prepare_unsandboxed(data, content_type, max_pdf_pages=max_pdf_pages)
+        return _prepare_unsandboxed(
+            data, content_type, max_pdf_pages=max_pdf_pages, image_edit=image_edit
+        )
     except UnsupportedDocumentError, DocumentTooComplexError:
         raise
     except UnreadableDocumentError as exc:
@@ -619,11 +667,11 @@ def _prepare_unsandboxed(
     """The work of `prepare_input`, in this process and under no budget."""
     if content_type in IMAGE_TYPES:
         jpeg = _normalize_image(data, image_edit)
-        preview = None
-        if content_type == HEIC:
-            # The stored preview is what the page shows, and the page applies the edit itself:
-            # it is always the plain conversion, never the edited one.
-            preview = jpeg if _clean_image_edit(image_edit) is None else _normalize_image(data)
+        # The stored preview is what the page shows, and the page applies the edit itself: it is
+        # always the plain conversion. An edit is only possible once the preview is stored, so an
+        # edited image makes none (and so decodes the file once).
+        edited = _clean_image_edit(image_edit) is not None
+        preview = jpeg if content_type == HEIC and not edited else None
         return PreparedInput(images=[jpeg], preview_jpeg=preview)
 
     if content_type == PDF:

@@ -259,6 +259,42 @@ class TestStaysSeparate:
 
         assert Receipt.objects.filter(pk__in=[edited.pk, noted.pk, new.pk]).count() == 3
 
+    def test_a_receipt_whose_image_the_user_cropped_or_rotated_is_left_alone(
+        self, funded_user, fake_storage, fake_ai
+    ):
+        """They have looked at it (issue #385), like a field edited by hand."""
+        cropped = settled(
+            lambda **kw: create_receipt(funded_user, fake_storage, **kw),
+            vendor='Costco',
+            data=distinct_jpeg(1),
+            minutes_ago=3,
+            image_edit={'quarter': 1, 'fine': 0.0, 'crop': [0.0, 0.0, 1.0, 1.0]},
+        )
+        new = arrives(funded_user, fake_storage, 2)
+
+        read(new, fake_ai, vendor='Costco', amount=Decimal('9.00'))
+
+        assert Receipt.objects.filter(pk__in=[cropped.pk, new.pk]).count() == 2
+
+    def test_a_merged_receipt_with_an_edited_page_is_left_alone_too(
+        self, funded_user, fake_storage, fake_ai
+    ):
+        a = arrives(funded_user, fake_storage, 1, minutes_ago=6)
+        b = arrives(funded_user, fake_storage, 2, minutes_ago=5)
+        read(a, fake_ai, vendor='Costco', amount=None)
+        read(b, fake_ai, vendor='Costco', amount=Decimal('9.00'))
+        merged = Receipt.objects.get()
+        ReceiptPage.objects.filter(receipt=merged).update(
+            image_edit={'quarter': 1, 'fine': 0.0, 'crop': [0.0, 0.0, 1.0, 1.0]}
+        )
+        c = arrives(funded_user, fake_storage, 3)
+
+        read(c, fake_ai, vendor='Costco', amount=Decimal('9.00'))
+
+        assert Receipt.objects.count() == 2
+        merged.refresh_from_db()
+        assert merged.page_count == 2
+
     def test_a_receipt_that_was_split_is_never_merged_again(
         self, funded_user, fake_storage, fake_ai
     ):

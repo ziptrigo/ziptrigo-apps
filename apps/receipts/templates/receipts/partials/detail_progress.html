@@ -3,7 +3,7 @@
    the heading and banner, out of band) until it settles. {% endcomment %}
 {% load receipts_ui %}
 <div {% if poll_url %}hx-get="{{ poll_url }}" hx-trigger="every 3s" hx-target="#receipt-panel" hx-select="#receipt-panel"
-        hx-select-oob="#receipt-heading,#duplicate-banner,#receipt-added{% if preview.kind == 'none' %},#receipt-preview{% endif %}" hx-swap="outerHTML"{% endif %}
+        hx-select-oob="#receipt-heading,#duplicate-banner,#receipt-added{% if preview.kind == 'none' %},#receipt-preview,#receipt-image-tools,#receipt-image-note,#receipt-image-dialog{% endif %}" hx-swap="outerHTML"{% endif %}
      class="rounded-xl border border-gray-200 dark:border-gray-700 px-4 py-6">
     {% if receipt.status == 'waiting_for_credits' %}
     <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100"><i class="fas fa-coins mr-2 text-gray-400" aria-hidden="true"></i>Waiting for credits</h2>

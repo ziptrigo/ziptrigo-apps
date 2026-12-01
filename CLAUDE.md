@@ -4799,7 +4799,7 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     receipts with no vendor, and two different vendors, never merge; **(5) compatible amounts**: equal (in the same currency), or
     one has none; two different amounts never; **(6) nothing contradicts**: if both have a date it is the same, if both have a
     document number it is the same. **Siblings** (attachments of one email) are held to the same rule. `eligible(receipt)`: settled,
-    live, has its file, **not `merge_blocked`**, **no field edited by hand and no notes** (the user has looked at it), under 20 pages.
+    live, has its file, **not `merge_blocked`**, **no field edited by hand, no notes and no cropped or rotated image** (`image_edit`, on its own row or on one of its pages: the user has looked at it), under 20 pages.
     **Exactly one candidate** must match: with two it can't tell which receipt this is a part of and merges nothing (logged). The
     search looks at the `CANDIDATE_LIMIT` (50) nearest receipts in time and **stops at the second match**; with more than that nearby and
     a single match it can't be sure there is no second one past the cut, so it merges nothing either (`candidates` returns `(found, cut)`). The
@@ -4923,14 +4923,27 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     the EXIF turn and the flattening onto white and before the final downscale (`documents._encode_jpeg` -> `_apply_image_edit`: Pillow
     `rotate(-degrees, BICUBIC, expand=True, fillcolor=white)`, since Pillow turns counter-clockwise, then `crop`; the same direction the
     browser draws). A cut image is first shrunk to a *longer* side than `MAX_IMAGE_SIDE_PX` (`_work_side`: long enough that this crop can
-    still come out at 2048, at most `EDIT_MAX_WORK_SIDE_PX` = 3x) so a small crop of a big photo keeps its detail while the frame a tilt opens
-    stays small (the budget, `MAX_IMAGE_PIXELS` and the child's limits are unchanged). The child trusts nothing: `_clean_image_edit` ignores
-    an edit it cannot use. A HEIC's `preview_jpeg` is always the plain conversion. **`apps/w9/services/documents.py` is a copy of the same
+    still come out at 2048, at most `EDIT_MAX_WORK_SIDE_PX` = 3x, one bitmap of at most 6144 x 4608 RGB, 85 MB, next to the decoded source,
+    inside the 512 MB that passes the largest image the budget allows) so a small crop of a big photo keeps its detail. **The work image is
+    never turned whole** (a 45 degree tilt of it would open a frame about 1.4 times its side in each direction): `_apply_image_edit` computes
+    the frame the turn would open, maps the crop's four corners back into the image, cuts the padded (`_EDIT_PIECE_PADDING_PX`) bounding box
+    of that region and turns **only that piece**, then pastes it onto a white canvas of the crop's size, so the intermediate is at most about
+    1.5 x `MAX_IMAGE_SIDE_PX` on a side (the crop comes out at 2048 at most, and a turned square holds 1.41 of it) and the result is the one turning the whole
+    image gives, up to the resampling (`TestOnlyAPieceIsTurned` compares the two). The budget, `MAX_IMAGE_PIXELS` and the child's limits are
+    unchanged. The child trusts nothing: `_clean_image_edit` ignores
+    an edit it cannot use. A HEIC's `preview_jpeg` is always the plain conversion, and **an edited image makes none** (an edit exists only
+    once the preview is stored, so the file is decoded once; `processing._prepare_page` passes an edit only for a HEIC that has its
+    `preview_key`, else reads it plain, which stores the preview). `prepare_input` and `_prepare_guarded` take `image_edit` unconditionally
+    (`None` for none). **`apps/w9/services/documents.py` is a copy of the same
     runner**: `_prepare_in_child` and `_reply_for` (which `apps/w9/tests/test_documents_drift.py` compares as syntax trees) gained the same
     `image_edit` parameter there, and W-9's `_prepare_guarded` accepts and ignores it, so W-9 Tracker is unchanged in behaviour.
   - *The endpoint.* `POST /receipts/<id>/image-edit/` (`receipts:image-edit`, `login_required`, CSRF): `page` (default 1; a page the
     receipt has not, or a malformed one, is a **404**, another user's receipt too) and `quarter`, `fine`, `crop_x`, `crop_y`, `crop_w`,
-    `crop_h`. `services.image_edit.save_edit` locks the receipt's row (`select_for_update(of=('self',))`, which is what merge and split lock
+    `crop_h` and `page_token` (`image_edit.page_token(page)`: a keyed hash of the page's object key, in the dialog's hidden input, which says *which
+    file* the person was looking at: a merge or a split in another tab can put another file at that page number, and the token then no longer
+    matches: `This page changed since you opened it. Reload the page and try again.`, a 422, nothing stored; a post with no token is refused the
+    same way; the token follows a file through merges and splits since the object key does). `page` 0 or below is a 404 like any page the receipt has
+    not. `services.image_edit.save_edit` locks the receipt's row (`select_for_update(of=('self',))`, which is what merge and split lock
     before they move pages, so an edit can never land on a page that was moving; it reads the page again under that lock) and refuses a
     receipt in the Trash (`Restore the receipt before changing it.`) and a page that is not an editable image (`Only an image can be cropped and
     rotated.`; a HEIC needs its stored preview), then writes only `image_edit` (and `updated_at`). An edit that changes nothing removes the
@@ -4947,13 +4960,21 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     download and "Open full size" are always the original. The dialog (`#image-edit-dialog`, rendered closed with the saved edit in `data-edit`,
     one hidden-input form whose Save is an htmx submit) is plain script, no Alpine: Left / Right turn (the crop box turns with the picture),
     the slider, "Whole image", "Reset", a crop box with eight handles dragged by pointer (mouse, pen, touch; arrows move it by 1%, Shift with
-    the arrows resize it), a polite summary line, focus trapped inside, Escape and Cancel close it and give the focus back to the button.
+    the arrows resize it), a summary line (a separate screen-reader-only live region repeats it once the person pauses for 500 ms, not on
+    every slider step or key press), focus trapped inside, Escape and Cancel close it and give the focus back to the button. **Straightening
+    keeps the crop over the same part of the picture** (`straightened` in the script: the crop keeps its size in image pixels and its centre
+    is carried round the frame's centre by the change of angle, re-expressed as fractions of the new, larger frame and clamped; the server has
+    no rule for it, the stored crop is always fractions of the frame). **A HEIC whose preview is still being made** gets the button, note
+    and dialog without a reload: they sit in wrappers of their own (`#receipt-image-tools`, `#receipt-image-note`, `#receipt-image-dialog`,
+    always rendered, empty until the page can edit) that the progress panel's polling swaps in with `#receipt-preview`; the stylesheet is
+    always loaded.
     The "Re-run extraction" confirmation adds `edited_note` (`Page 2 is read as you cropped and rotated it.`) when any page is edited.
   - *Not done:* a crop or rotation through the API or CLI, a "Download edited" file, applying the edit to exports or to a file moved to
     W-9 Tracker.
   - *Tests:* `apps/receipts/tests/test_image_edit.py` (the rules, the service and its locks, the endpoint, the page, merge and split, what the AI is
     sent, that downloads and the zip stay the original), `test_documents_image_edit.py` (direction and place of a turn and a crop on coloured
-    quadrants, a tilt, the work size, HEIC, bad edits, the child's request and a real child), `apps/w9/tests/test_documents_drift.py`, the
+    quadrants, a tilt, the work size, only a piece being turned and agreeing with turning the whole image, HEIC, bad edits, the child's request
+    and a real child), `apps/w9/tests/test_documents.py` (a request with an `image_edit` gives the plain image), `apps/w9/tests/test_documents_drift.py`, the
     Playwright `tests_e2e/test_receipts_image_edit.py` (the dialog, a saved edit read back off the canvas, the toggle, Reset, the tilt direction
     against the server's); AI cases RCPT-86 to RCPT-89.
 - **Queue.** `TASKS['default']['QUEUES']` is `['default', 'receipts']`; every receipts task is

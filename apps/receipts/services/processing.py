@@ -282,16 +282,19 @@ def _prepare_page(
     # An image the user cropped or rotated (issue #385) is read as edited: the child turns and cuts
     # the full-size image before shrinking it. The stored file and a HEIC's stored preview are
     # never edited.
-    edit = image_edit.stored(page.image_edit) if content_type in documents.IMAGE_TYPES else {}
+    # A HEIC is edited only once its preview is stored (`image_edit.is_editable`); one without
+    # is read plain, which also stores that preview.
+    editable = content_type in documents.IMAGE_TYPES and (
+        content_type != documents.HEIC or bool(page.preview_key)
+    )
+    edit = image_edit.stored(page.image_edit) if editable else {}
     try:
-        if edit:
-            prepared = documents.prepare_input(
-                data, content_type, max_pdf_pages=config.max_pdf_pages_to_ai, image_edit=edit
-            )
-        else:
-            prepared = documents.prepare_input(
-                data, content_type, max_pdf_pages=config.max_pdf_pages_to_ai
-            )
+        prepared = documents.prepare_input(
+            data,
+            content_type,
+            max_pdf_pages=config.max_pdf_pages_to_ai,
+            image_edit=edit or None,
+        )
     except documents.UnsupportedDocumentError as exc:
         _fail(receipt.pk, attempt_id, FailureReason.UNSUPPORTED_TYPE, str(exc))
         return None

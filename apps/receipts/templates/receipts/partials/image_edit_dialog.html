@@ -12,6 +12,7 @@
           class="flex max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-xl bg-white dark:bg-gray-800 shadow-xl">
         {% csrf_token %}
         <input type="hidden" name="page" value="{{ page.number }}">
+        <input type="hidden" name="page_token" value="{{ image_edit.page_token }}">
         <input type="hidden" name="quarter" value="0">
         <input type="hidden" name="fine" value="0">
         <input type="hidden" name="crop_x" value="0">
@@ -64,7 +65,9 @@
 
         <div id="image-edit-msg" class="px-6 pt-3 text-sm" aria-live="polite"></div>
         <div class="flex flex-wrap items-center justify-between gap-2 border-t border-gray-200 dark:border-gray-700 px-6 py-4 text-sm">
-            <p id="image-edit-summary" class="text-gray-500 dark:text-gray-400" aria-live="polite">No changes yet.</p>
+            <p id="image-edit-summary" class="text-gray-500 dark:text-gray-400">No changes yet.</p>
+            {% comment %} What a screen reader hears: the summary above, but only once the person pauses (not on every slider step). {% endcomment %}
+            <p id="image-edit-summary-live" class="sr-only" aria-live="polite"></p>
             <div class="flex gap-2">
                 <button type="button" data-image-edit-cancel class="btn rounded-lg px-4 py-2 hover:bg-gray-100 dark:hover:bg-gray-700">Cancel</button>
                 <button type="submit" id="image-edit-save"

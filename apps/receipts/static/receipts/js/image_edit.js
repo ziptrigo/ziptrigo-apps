@@ -174,6 +174,17 @@
         return bits.length ? label + ' will be ' + bits.join(', ') + '.' : 'No changes yet.';
     }
 
+    var summaryTimer = null;
+
+    /** The summary line shows every change at once; a screen reader hears it only once the person pauses. */
+    function announceSummary(text) {
+        window.clearTimeout(summaryTimer);
+        summaryTimer = window.setTimeout(function () {
+            var live = dialog() && dialog().querySelector('#image-edit-summary-live');
+            if (live) live.textContent = text;
+        }, 500);
+    }
+
     function sync() {
         var edit = state.edit;
         var crop = roundedCrop(edit.crop);
@@ -214,7 +225,37 @@
         work.style.height = work.height + 'px';
         placeBox();
         sync();
-        dialog().querySelector('#image-edit-summary').textContent = summary(edit);
+        var text = summary(edit);
+        dialog().querySelector('#image-edit-summary').textContent = text;
+        announceSummary(text);
+    }
+
+    /**
+     * The edit after the straightening slider moved to `fine` (degrees): the crop box keeps its size
+     * in image pixels and stays over the same part of the picture (its centre is carried round the
+     * frame's centre by the change of angle), re-expressed as fractions of the new, differently
+     * sized frame and kept inside it. Without this the box, which is fractions of a frame that
+     * grows with the angle, would slide off what it was around.
+     */
+    function straightened(edit, fine) {
+        var iw = state.source.naturalWidth;
+        var ih = state.source.naturalHeight;
+        var before = frameSize(iw, ih, edit);
+        var next = { quarter: edit.quarter, fine: fine, crop: edit.crop };
+        var after = frameSize(iw, ih, next);
+        var delta = ((fine - edit.fine) * Math.PI) / 180;
+        var cos = Math.cos(delta);
+        var sin = Math.sin(delta);
+        var crop = edit.crop;
+        var cx = (crop[0] + crop[2] / 2) * before[0] - before[0] / 2;
+        var cy = (crop[1] + crop[3] / 2) * before[1] - before[1] / 2;
+        var nx = cx * cos - cy * sin + after[0] / 2;
+        var ny = cx * sin + cy * cos + after[1] / 2;
+        var w = clamp((crop[2] * before[0]) / after[0], MIN_CROP, 1);
+        var h = clamp((crop[3] * before[1]) / after[1], MIN_CROP, 1);
+        var x = clamp(nx / after[0] - w / 2, 0, 1 - w);
+        var y = clamp(ny / after[1] - h / 2, 0, 1 - h);
+        return { quarter: edit.quarter, fine: fine, crop: [x, y, w, h] };
     }
 
     function turn(direction) {
@@ -268,6 +309,7 @@
 
     function close() {
         if (!state) return;
+        window.clearTimeout(summaryTimer);
         var opener = state.opener;
         dialog().classList.add('hidden');
         document.documentElement.classList.remove('overflow-hidden');
@@ -325,7 +367,7 @@
 
     document.addEventListener('input', function (event) {
         if (!isOpen() || !(event.target instanceof Element) || event.target.id !== 'image-edit-straighten') return;
-        state.edit.fine = parseFloat(event.target.value) || 0;
+        state.edit = straightened(state.edit, parseFloat(event.target.value) || 0);
         draw();
     });
 

@@ -16,7 +16,7 @@ from PIL import Image
 
 from ..models import Receipt, ReceiptPage, ReceiptStatus
 from ..services import image_edit, merging, processing, trash
-from ..services.pages import list_pages
+from ..services.pages import list_pages, page_file
 from . import samples
 from .merge_support import distinct_jpeg, settled
 
@@ -30,7 +30,9 @@ def url(receipt) -> str:
     return reverse('receipts:image-edit', args=[receipt.pk])
 
 
-def post_data(edit: dict[str, Any] = EDIT, **extra) -> dict:
+def post_data(edit: dict[str, Any] = EDIT, receipt=None, **extra) -> dict:
+    """The dialog's form for `edit`. With `receipt`, `page_token` names the file that is now at
+    `page` (the dialog's hidden input); without, none is sent."""
     x, y, w, h = edit.get('crop', [0, 0, 1, 1])
     data = {
         'quarter': edit.get('quarter', 0),
@@ -40,6 +42,9 @@ def post_data(edit: dict[str, Any] = EDIT, **extra) -> dict:
         'crop_w': w,
         'crop_h': h,
     }
+    if receipt is not None:
+        number = int(extra.get('page', 1))
+        data['page_token'] = image_edit.page_token(page_file(receipt, number))
     return data | extra
 
 
@@ -246,6 +251,26 @@ class TestSaveEdit:
 
         with pytest.raises(ValidationError, match='Restore the receipt'):
             image_edit.save_edit(receipt, 1, EDIT)
+
+    def test_a_token_of_another_file_is_refused_and_the_right_one_accepted(
+        self, make_receipt, funded_user
+    ):
+        one = make_receipt(data=distinct_jpeg(1))
+        other = make_receipt(data=distinct_jpeg(2))
+
+        with pytest.raises(ValidationError, match='changed since you opened it'):
+            image_edit.save_edit(one, 1, EDIT, image_edit.page_token(page_file(other, 1)))
+        assert image_edit.save_edit(one, 1, EDIT, image_edit.page_token(page_file(one, 1))) == EDIT
+
+    def test_the_token_follows_a_file_through_a_merge_and_a_split(self, funded_user, make_receipt):
+        top = settled(make_receipt, vendor='Acme', data=distinct_jpeg(1), minutes_ago=5)
+        bottom = settled(make_receipt, amount='9.00', data=distinct_jpeg(2), minutes_ago=1)
+        before = image_edit.page_token(page_file(bottom, 1))
+
+        merged_receipt = merging.merge_receipts(funded_user, [top.pk, bottom.pk])
+
+        assert image_edit.page_token(page_file(merged_receipt, 2)) == before
+        assert image_edit.page_token(page_file(merged_receipt, 1)) != before
 
     def test_a_bad_edit_changes_nothing(self, make_receipt):
         receipt = make_receipt(image_edit=EDIT)
@@ -498,6 +523,34 @@ class TestThePage:
 
         assert 'data-image-edit-open' in content and 'data-edit-line' in content
 
+    def test_a_heic_still_being_converted_gets_the_editor_when_its_preview_arrives(
+        self, web, make_receipt
+    ):
+        """The progress panel polls and swaps the preview in; the button, the note and the dialog
+        come with it (they are in elements of their own that are swapped too)."""
+        receipt = make_receipt(
+            data=samples.heic_bytes(),
+            content_type='image/heic',
+            status=ReceiptStatus.RECEIVED,
+        )
+
+        waiting = web.get(reverse('receipts:detail', args=[receipt.pk])).content.decode()
+
+        assert 'data-image-edit-open' not in waiting
+        oob = re.search(r'hx-select-oob="([^"]*)"', waiting)
+        assert oob is not None
+        for wanted in ('#receipt-preview', '#receipt-image-tools', '#receipt-image-dialog'):
+            assert wanted in oob.group(1)
+        for wrapper in ('receipt-image-tools', 'receipt-image-note', 'receipt-image-dialog'):
+            assert f'id="{wrapper}"' in waiting  # there to be replaced, empty for now
+
+        Receipt.objects.filter(pk=receipt.pk).update(
+            status=ReceiptStatus.PROCESSED, preview_key='previews/x.jpg'
+        )
+        ready = web.get(reverse('receipts:detail', args=[receipt.pk])).content.decode()
+
+        assert 'data-image-edit-open' in ready and 'id="image-edit-dialog"' in ready
+
     def test_each_page_of_a_merged_receipt_has_its_own_edit(self, web, merged):
         image_edit.save_edit(merged, 2, EDIT)
         base = reverse('receipts:detail', args=[merged.pk])
@@ -533,7 +586,7 @@ class TestTheEndpoint:
     def test_it_saves_and_goes_back_with_a_message(self, web, make_receipt):
         receipt = make_receipt()
 
-        response = web.post(url(receipt), post_data())
+        response = web.post(url(receipt), post_data(receipt=receipt))
 
         assert response.status_code == 302
         assert response['Location'] == reverse('receipts:detail', args=[receipt.pk])
@@ -545,13 +598,13 @@ class TestTheEndpoint:
     def test_htmx_is_redirected_by_header(self, web, make_receipt):
         receipt = make_receipt()
 
-        response = web.post(url(receipt), post_data(), **HTMX)
+        response = web.post(url(receipt), post_data(receipt=receipt), **HTMX)
 
         assert response.status_code == 200
         assert response['HX-Redirect'] == reverse('receipts:detail', args=[receipt.pk])
 
     def test_a_page_after_the_first_goes_back_to_that_page(self, web, merged):
-        response = web.post(url(merged), post_data(page=2), **HTMX)
+        response = web.post(url(merged), post_data(receipt=merged, page=2), **HTMX)
 
         assert response['HX-Redirect'] == f'{reverse("receipts:detail", args=[merged.pk])}?page=2'
         assert ReceiptPage.objects.get(receipt=merged, number=2).image_edit == EDIT
@@ -561,7 +614,7 @@ class TestTheEndpoint:
     def test_an_edit_that_changes_nothing_removes_it(self, web, make_receipt):
         receipt = make_receipt(image_edit=EDIT)
 
-        response = web.post(url(receipt), post_data({}), **HTMX)
+        response = web.post(url(receipt), post_data({}, receipt=receipt), **HTMX)
 
         assert response.status_code == 200
         receipt.refresh_from_db()
@@ -572,7 +625,7 @@ class TestTheEndpoint:
     def test_a_refused_edit_is_a_422_into_the_dialogs_slot(self, web, make_receipt):
         receipt = make_receipt()
 
-        response = web.post(url(receipt), post_data(fine=80), **HTMX)
+        response = web.post(url(receipt), post_data(receipt=receipt, fine=80), **HTMX)
 
         assert response.status_code == 422
         assert response['HX-Retarget'] == '#image-edit-msg'
@@ -583,7 +636,7 @@ class TestTheEndpoint:
     def test_a_crop_outside_the_image_is_refused(self, web, make_receipt):
         receipt = make_receipt()
 
-        response = web.post(url(receipt), post_data(crop_w=1.5), **HTMX)
+        response = web.post(url(receipt), post_data(receipt=receipt, crop_w=1.5), **HTMX)
 
         assert response.status_code == 422
         assert 'The crop area must lie inside the image.' in response.content.decode()
@@ -591,7 +644,7 @@ class TestTheEndpoint:
     def test_without_htmx_a_refusal_is_a_flash_and_a_redirect(self, web, make_receipt):
         receipt = make_receipt()
 
-        response = web.post(url(receipt), post_data(fine=80))
+        response = web.post(url(receipt), post_data(receipt=receipt, fine=80))
 
         assert response.status_code == 302
         assert [str(m) for m in response.wsgi_request._messages][0].startswith('Straighten must be')
@@ -600,7 +653,7 @@ class TestTheEndpoint:
         receipt = make_receipt()
         trash(receipt)
 
-        response = web.post(url(receipt), post_data(), **HTMX)
+        response = web.post(url(receipt), post_data(receipt=receipt), **HTMX)
 
         assert response.status_code == 422
         assert 'Restore the receipt before changing it.' in response.content.decode()
@@ -608,7 +661,7 @@ class TestTheEndpoint:
     def test_a_file_that_is_not_an_image_is_refused(self, web, make_receipt):
         receipt = make_receipt(data=samples.text_pdf_bytes(), content_type='application/pdf')
 
-        response = web.post(url(receipt), post_data(), **HTMX)
+        response = web.post(url(receipt), post_data(receipt=receipt), **HTMX)
 
         assert response.status_code == 422
         assert image_edit.NOT_AN_IMAGE_MESSAGE in response.content.decode()
@@ -618,19 +671,59 @@ class TestTheEndpoint:
 
         theirs = create_receipt(other_user, fake_storage)
 
-        response = web.post(url(theirs), post_data(), **HTMX)
+        response = web.post(url(theirs), post_data(receipt=theirs), **HTMX)
 
         assert response.status_code == 404
         theirs.refresh_from_db()
         assert theirs.image_edit == {}
 
-    @pytest.mark.parametrize('page', ['2', '0x', 'abc'])
+    @pytest.mark.parametrize('page', ['2', '0', '-1', '0x', 'abc'])
     def test_a_page_the_receipt_does_not_have_is_a_404(self, web, make_receipt, page):
         receipt = make_receipt()
 
         response = web.post(url(receipt), post_data(page=page), **HTMX)
 
         assert response.status_code == 404
+
+    def test_a_page_that_became_another_file_since_the_dialog_opened_is_refused(
+        self, web, funded_user, make_receipt
+    ):
+        """Another tab split page 2 out: page 2 is now the file that was page 3."""
+        a = settled(make_receipt, vendor='Acme', data=distinct_jpeg(1), minutes_ago=9)
+        b = settled(make_receipt, amount='9.00', data=distinct_jpeg(2), minutes_ago=5)
+        c = settled(make_receipt, data=distinct_jpeg(3), minutes_ago=2)
+        three = merging.merge_receipts(funded_user, [a.pk, b.pk, c.pk])
+        opened_on_page_two = post_data(receipt=three, page=2)
+        merging.split_receipt(three, [2])
+        three.refresh_from_db()
+
+        response = web.post(url(three), opened_on_page_two, **HTMX)
+
+        assert response.status_code == 422
+        assert response['HX-Retarget'] == '#image-edit-msg'
+        assert image_edit.CHANGED_MESSAGE in response.content.decode()
+        assert ReceiptPage.objects.get(receipt=three, number=2).image_edit == {}
+        three.refresh_from_db()
+        assert three.image_edit == {}
+
+    def test_without_the_token_nothing_is_stored(self, web, make_receipt):
+        receipt = make_receipt()
+
+        response = web.post(url(receipt), post_data(), **HTMX)
+
+        assert response.status_code == 422
+        assert image_edit.CHANGED_MESSAGE in response.content.decode()
+        receipt.refresh_from_db()
+        assert receipt.image_edit == {}
+
+    def test_the_dialog_posts_the_token_of_the_file_it_shows(self, web, make_receipt):
+        receipt = make_receipt()
+
+        content = web.get(reverse('receipts:detail', args=[receipt.pk])).content.decode()
+
+        token = re.search(r'name="page_token" value="([0-9a-f]+)"', content)
+        assert token is not None
+        assert token.group(1) == image_edit.page_token(page_file(receipt, 1))
 
     def test_an_unknown_receipt_is_a_404(self, web):
         import uuid
@@ -642,7 +735,7 @@ class TestTheEndpoint:
 
         assert web.get(url(receipt)).status_code == 405
         client.logout()
-        response = client.post(url(receipt), post_data())
+        response = client.post(url(receipt), post_data(receipt=receipt))
         assert response.status_code == 302 and '/login' in response['Location']
 
     def test_it_needs_the_csrf_token(self, funded_user, make_receipt):
@@ -652,13 +745,13 @@ class TestTheEndpoint:
         strict = Client(enforce_csrf_checks=True)
         strict.force_login(funded_user)
 
-        assert strict.post(url(receipt), post_data()).status_code == 403
+        assert strict.post(url(receipt), post_data(receipt=receipt)).status_code == 403
 
     def test_the_other_fields_of_the_receipt_do_not_change(self, web, make_receipt, fake_storage):
         receipt = make_receipt(vendor='Acme', notes='keep me')
         data = fake_storage.objects[receipt.file_key]
 
-        web.post(url(receipt), post_data(), **HTMX)
+        web.post(url(receipt), post_data(receipt=receipt), **HTMX)
 
         receipt.refresh_from_db()
         assert (receipt.vendor, receipt.notes) == ('Acme', 'keep me')
@@ -712,9 +805,30 @@ class TestTheAIReadsTheEdit:
         # Page 1 turned (200 x 400), page 2 cut to its left half (150 x 100), page 3 as it is.
         assert self.sent_sizes(fake_ai) == [(200, 400), (150, 100), (120, 60)]
 
-    def test_a_heic_is_read_as_edited_and_its_stored_preview_is_the_plain_conversion(
+    def test_a_heic_is_read_as_edited_and_its_stored_preview_is_left_alone(
         self, make_receipt, fake_ai, fake_storage
     ):
+        """An edit exists only once the HEIC has its preview, which is never replaced."""
+        receipt = make_receipt(
+            data=samples.heic_bytes((200, 100)),
+            content_type='image/heic',
+            preview_key='previews/x.jpg',
+            image_edit={'quarter': 1, 'fine': 0.0, 'crop': [0, 0, 1, 1]},
+        )
+        fake_storage.objects['previews/x.jpg'] = b'the stored preview'
+
+        processing.process(str(receipt.pk))
+
+        receipt.refresh_from_db()
+        assert self.sent_sizes(fake_ai) == [(100, 200)]
+        assert receipt.preview_key == 'previews/x.jpg'
+        assert fake_storage.objects['previews/x.jpg'] == b'the stored preview'
+
+    def test_a_heic_with_an_edit_but_no_preview_is_read_plain_and_gets_its_preview(
+        self, make_receipt, fake_ai, fake_storage
+    ):
+        """Not reachable through `save_edit` (a HEIC needs its preview first); read plain so that
+        the preview the page needs is made."""
         receipt = make_receipt(
             data=samples.heic_bytes((200, 100)),
             content_type='image/heic',
@@ -724,9 +838,30 @@ class TestTheAIReadsTheEdit:
         processing.process(str(receipt.pk))
 
         receipt.refresh_from_db()
-        assert self.sent_sizes(fake_ai) == [(100, 200)]
+        assert self.sent_sizes(fake_ai) == [(200, 100)]
         preview = Image.open(io.BytesIO(fake_storage.objects[receipt.preview_key]))
         assert preview.size == (200, 100)
+
+    def test_an_edited_image_is_prepared_with_the_edit_and_a_plain_one_with_none(
+        self, make_receipt, fake_ai, monkeypatch
+    ):
+        from ..services import documents
+
+        seen = []
+        real = documents.prepare_input
+
+        def spy(*args, **kwargs):
+            seen.append(kwargs.get('image_edit'))
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(documents, 'prepare_input', spy)
+        plain = make_receipt(data=samples.jpeg_bytes((400, 200)))
+        edited = make_receipt(data=samples.jpeg_bytes((401, 200)), image_edit=EDIT)
+
+        processing.process(str(plain.pk))
+        processing.process(str(edited.pk))
+
+        assert seen == [None, EDIT]
 
     def test_the_stored_file_is_not_touched_by_reading_it_as_edited(
         self, make_receipt, fake_storage

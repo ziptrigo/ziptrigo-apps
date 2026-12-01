@@ -5,7 +5,8 @@
 {% load receipts_ui %}
 {% load filenames %}
 
-{% block extra_css %}{% if image_edit.can_edit %}<link rel="stylesheet" href="{% static 'receipts/css/image_edit.css' %}">{% endif %}{% endblock %}
+{# Always loaded: the editor can arrive later (a HEIC's preview shows up while the page polls). #}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'receipts/css/image_edit.css' %}">{% endblock %}
 
 {% block title %}{% firstof receipt.vendor receipt.original_filename 'Receipt' %} - ZipTrigo{% endblock %}
 {# Two columns (preview, form) need more room than the form pages' max-w-3xl. #}
@@ -57,21 +58,21 @@
                 <i class="fas fa-download mr-2" aria-hidden="true"></i>Download {% if page_total > 1 %}page {{ page.number }}{% else %}original{% endif %}
             </a>
             {% endif %}
-            {% if image_edit.can_edit %}
-            {% comment %} Crop and rotate (issue #385): hidden until `image_edit.js` runs, since the dialog needs it. {% endcomment %}
+            {% comment %} Crop and rotate (issue #385): the button is hidden until `image_edit.js` runs, since the dialog needs it. The wrapper is always there (and `display: contents`) so that a page that was still waiting for a HEIC's preview gets the button when the polling swaps it in. {% endcomment %}
+            <span id="receipt-image-tools" class="contents">{% if image_edit.can_edit %}
             <button type="button" data-image-edit-open aria-haspopup="dialog"
                     class="hidden btn inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700">
                 <i class="fas fa-crop-simple mr-2" aria-hidden="true"></i>{% if image_edit.edited %}Edit crop &amp; rotation{% else %}Crop &amp; rotate{% endif %}
             </button>
-            {% endif %}
+            {% endif %}</span>
             {% if preview.url and preview.kind != 'body' %}
             <a href="{{ preview.url }}" target="_blank" rel="noopener noreferrer"
                class="text-sm text-sage-600 dark:text-sage-300 hover:underline">Open full size</a>
             {% endif %}
         </div>
-        {% if image_edit.can_edit %}
+        <div id="receipt-image-note">{% if image_edit.can_edit %}
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{% if can_download %}&ldquo;Download {% if page_total > 1 %}page {{ page.number }}{% else %}original{% endif %}&rdquo; and {% endif %}&ldquo;Open full size&rdquo; {% if can_download %}are{% else %}is{% endif %} always the original file.</p>
-        {% endif %}
+        {% endif %}</div>
 
         <div class="mt-4 space-y-1 text-sm text-gray-500 dark:text-gray-400">
             <p>
@@ -143,7 +144,7 @@
 {# The "Re-run extraction" confirmation (design system 10.9); its buttons are in the panel partials. #}
 {% include 'core/partials/confirm_modal.html' %}
 
-{% if image_edit.can_edit %}{% include 'receipts/partials/image_edit_dialog.html' %}{% endif %}
+<div id="receipt-image-dialog">{% if image_edit.can_edit %}{% include 'receipts/partials/image_edit_dialog.html' %}{% endif %}</div>
 
 {# Where the vendor field's "Rename vendor..." dialog is loaded. #}
 <div id="vendor-modal"></div>

@@ -16,7 +16,8 @@ A receipt is **never** merged automatically when:
 * the owner turned it off (`ReceiptsSettings.auto_merge_enabled`);
 * the receipt is not settled (`processed` / `needs_review`: a failed one says nothing), is in the
   Trash, or has no file of its own yet;
-* the user edited it (a field by hand, or notes: they have looked at it and decided what it is);
+* the user edited it (a field by hand, notes, or the crop and rotation of one of its images
+  (issue #385): they have looked at it and decided what it is);
 * the user split pages out of it (`merge_blocked`: they said these are not one receipt);
 * it already has `MAX_PAGES` pages.
 
@@ -64,7 +65,9 @@ def eligible(receipt: Receipt) -> bool:
         and not receipt.merge_blocked
         and not receipt.user_edited_fields
         and not receipt.notes.strip()
+        and not receipt.image_edit
         and receipt.page_count < MAX_PAGES
+        and not (receipt.page_count > 1 and any(page.image_edit for page in receipt.pages.all()))
     )
 
 
@@ -91,6 +94,7 @@ def candidates(receipt: Receipt, window: timedelta) -> tuple[list[Receipt], bool
         )
         .exclude(pk=receipt.pk)
         .select_related('inbound_email', 'vendor_ref')
+        .prefetch_related('pages')
     )
     bounds = (when - window, when + window)
     in_window = nearby.filter(

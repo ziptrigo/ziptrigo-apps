@@ -181,6 +181,138 @@ class TestCutting:
         assert near(image.getpixel((2, 2)), WHITE, 10)
 
 
+def whole_image_reference(image: Image.Image, edit_args) -> Image.Image:
+    """What turning the **whole** image and then cutting the crop gives: what `_apply_image_edit`
+    must agree with while turning only a piece of it."""
+    quarter, fine, (x, y, w, h) = edit_args
+    turned = image.rotate(
+        -(quarter * 90 + fine),
+        resample=Image.Resampling.BICUBIC,
+        expand=True,
+        fillcolor=WHITE,
+    )
+    width, height = turned.size
+    left, top = round(x * width), round(y * height)
+    return turned.crop((left, top, round((x + w) * width), round((y + h) * height)))
+
+
+def smooth_picture(size=(400, 300)) -> Image.Image:
+    """A gradient, so that a one pixel difference in where a resampled piece sits is a small
+    difference in colour (a sharp pattern would make any 1 px shift a large one)."""
+    width, height = size
+    picture = Image.new('RGB', size)
+    pixels = picture.load()
+    assert pixels is not None
+    for y in range(height):
+        for x in range(width):
+            pixels[x, y] = (x * 255 // width, y * 255 // height, (x + y) * 255 // (width + height))
+    return picture
+
+
+def mean_difference(a: Image.Image, b: Image.Image) -> float:
+    from PIL import ImageChops, ImageStat
+
+    assert abs(a.width - b.width) <= 1 and abs(a.height - b.height) <= 1, (a.size, b.size)
+    size = (min(a.width, b.width), min(a.height, b.height))
+    diff = ImageChops.difference(a.crop((0, 0, *size)), b.crop((0, 0, *size)))
+    return sum(ImageStat.Stat(diff).mean) / 3
+
+
+class TestOnlyAPieceIsTurned:
+    """A tilt turns the piece of the image the crop needs, not the whole of it (the memory the
+    child may use is what `MAX_IMAGE_SIDE_PX` was sized for), with the same result."""
+
+    @pytest.mark.parametrize(
+        'edit_args',
+        [
+            (0, 12.5, (0.0, 0.0, 1.0, 1.0)),
+            (0, -30.0, (0.3, 0.2, 0.4, 0.5)),
+            (1, 7.0, (0.1, 0.1, 0.5, 0.6)),
+            (3, -44.5, (0.55, 0.0, 0.45, 0.4)),
+            (2, 45.0, (0.0, 0.0, 0.3, 0.3)),  # a corner the tilt left white
+            (0, 22.0, (0.35, 0.35, 0.3, 0.3)),
+            (1, 0.0, (0.2, 0.3, 0.5, 0.4)),  # a quarter turn alone
+            (0, 3.0, (0.7, 0.8, 0.3, 0.2)),
+        ],
+    )
+    def test_the_result_is_that_of_turning_the_whole_image(self, edit_args):
+        picture = smooth_picture()
+
+        piece_wise = documents._apply_image_edit(picture, edit_args)
+        reference = whole_image_reference(picture, edit_args)
+
+        assert mean_difference(piece_wise, reference) < 4
+
+    def test_the_corners_a_tilt_opens_are_white(self):
+        black = Image.new('RGB', (300, 300), (0, 0, 0))
+
+        corner = documents._apply_image_edit(black, (0, 45.0, (0.0, 0.0, 0.2, 0.2)))
+        middle = documents._apply_image_edit(black, (0, 45.0, (0.4, 0.4, 0.2, 0.2)))
+
+        assert near(corner.getpixel((2, 2)), WHITE, 10)
+        assert near(middle.getpixel((middle.width // 2, middle.height // 2)), (0, 0, 0), 10)
+
+    def test_a_small_crop_of_a_big_image_turns_a_small_piece(self, monkeypatch):
+        turned = []
+        original = Image.Image.rotate
+
+        def recording(self, *args, **kwargs):
+            result = original(self, *args, **kwargs)
+            turned.append((self.size, result.size))
+            return result
+
+        monkeypatch.setattr(Image.Image, 'rotate', recording)
+        big = Image.new('RGB', (4096, 3072), (10, 120, 200))
+
+        out = documents._apply_image_edit(big, (0, 45.0, (0.4, 0.4, 0.2, 0.2)))
+
+        [(piece, result)] = turned
+        # The crop is 1,000 pixels of the 5,069 pixel frame the whole picture would open at 45
+        # degrees: the piece (and its turned frame) is the crop's neighbourhood, not 5,000 pixels.
+        assert max(piece) < 1500 and max(result) < 2100, (piece, result)
+        assert 1000 <= out.size[0] <= 1030 and near(
+            out.getpixel((out.width // 2, out.height // 2)), (10, 120, 200), 10
+        )
+
+    def test_whatever_the_crop_the_turned_piece_is_bounded_by_the_output_size(self, monkeypatch):
+        """The caller shrinks the image so that the crop comes out at `MAX_IMAGE_SIDE_PX`: the
+        piece that is turned, and its turned frame, are then at most a bit more than that."""
+        turned = []
+        original = Image.Image.rotate
+
+        def recording(self, *args, **kwargs):
+            result = original(self, *args, **kwargs)
+            turned.append(result.size)
+            return result
+
+        monkeypatch.setattr(Image.Image, 'rotate', recording)
+        picture = Image.new('RGB', (2048, 1536), (10, 120, 200))
+
+        documents._apply_image_edit(picture, (0, 45.0, (0.0, 0.0, 1.0, 1.0)))
+        documents._apply_image_edit(picture, (0, 45.0, (0.2, 0.2, 0.6, 0.6)))
+
+        assert all(max(size) <= documents.MAX_IMAGE_SIDE_PX * 1.5 for size in turned), turned
+
+    def test_the_work_image_of_a_big_photo_is_bounded(self):
+        assert documents.EDIT_MAX_WORK_SIDE_PX == 3 * documents.MAX_IMAGE_SIDE_PX
+        small_crop = (0, 10.0, (0.1, 0.1, 0.1, 0.1))
+        assert documents._work_side(small_crop) == documents.EDIT_MAX_WORK_SIDE_PX
+        assert documents._work_side(None) == documents.MAX_IMAGE_SIDE_PX
+
+    def test_a_big_image_tilted_through_prepare_input_comes_out_cut_at_full_detail(self):
+        big = Image.new('RGB', (3000, 2000), (0, 0, 0))
+        out = io.BytesIO()
+        big.save(out, format='PNG')
+
+        prepared = documents.prepare_input(
+            out.getvalue(), documents.PNG, image_edit=edit(fine=30, crop=(0.3, 0.3, 0.2, 0.2))
+        )
+
+        image = decode(prepared.images[0])
+        assert max(image.size) <= documents.MAX_IMAGE_SIDE_PX
+        assert near(image.getpixel((image.width // 2, image.height // 2)), (0, 0, 0), 10)
+
+
 class TestWhatIsAndIsNotEdited:
     def test_a_webp_and_a_jpeg_are_edited_too(self):
         for fmt, content_type in (('WEBP', documents.WEBP), ('JPEG', documents.JPEG)):
@@ -194,8 +326,9 @@ class TestWhatIsAndIsNotEdited:
         )
 
         assert decode(prepared.images[0]).size == (100, 200)
-        assert prepared.preview_jpeg is not None
-        assert decode(prepared.preview_jpeg).size == (200, 100)  # the plain conversion
+        # The stored preview is the plain conversion, made when there was no edit yet: an edited
+        # image makes none, so the file is decoded once (an edit needs the preview to exist).
+        assert prepared.preview_jpeg is None
 
     def test_a_heic_without_an_edit_gives_the_image_as_its_preview(self):
         prepared = documents.prepare_input(quadrants((200, 100), 'HEIF'), documents.HEIC)

@@ -24,6 +24,7 @@ An edit that changes nothing is stored as `{}`, so "edited" is `bool(edit)`. A d
 reads as no edit (`stored`), never as an error: it is only ever written by `save_edit`.
 """
 
+import hmac
 import math
 from typing import Any
 
@@ -31,6 +32,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import Http404
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 
 from ..models import Receipt, ReceiptPage
 from .documents import HEIC, JPEG, PNG, WEBP
@@ -48,6 +50,7 @@ EDITABLE_TYPES = frozenset({JPEG, PNG, WEBP, HEIC})
 NOT_AN_IMAGE_MESSAGE = 'Only an image can be cropped and rotated.'
 TRASHED_MESSAGE = 'Restore the receipt before changing it.'
 NO_PAGE_MESSAGE = 'This page no longer exists. Reload the page and try again.'
+CHANGED_MESSAGE = 'This page changed since you opened it. Reload the page and try again.'
 
 _EPSILON = 1e-6
 
@@ -179,17 +182,30 @@ def is_editable(page: PageFile) -> bool:
     return page.content_type != HEIC or bool(page.preview_key)
 
 
-def save_edit(receipt: Receipt, number: int, data: Any) -> dict:
+def page_token(page: PageFile) -> str:
+    """Which file a page is, as an opaque value for the dialog to post back (`save_edit`): a keyed
+    hash of the stored object's key, which is what stays with a file when a merge or a split moves
+    it to another page number or receipt (the key itself is never shown)."""
+    return salted_hmac('receipts.image_edit.page', page.file_key, algorithm='sha256').hexdigest()[
+        :32
+    ]
+
+
+def save_edit(receipt: Receipt, number: int, data: Any, token: str | None = None) -> dict:
     """Store the edit `data` for page `number` of `receipt` (replacing the earlier one; `{}`, or
     an edit that changes nothing, removes it) and return what was stored.
 
     The receipt's row is locked first, which is what the merge and the split lock before they
     move pages, so an edit can never be written to a page that was moving: the page is read again
-    under the lock. Only the edit changes, never a file or a field of the receipt.
+    under the lock. `token` (`page_token` of the page the person was looking at; `None` skips the
+    check) says which file that was: if a merge or a split in another tab put another file at
+    `number` since, nothing is stored. Only the edit changes, never a file or a field of the
+    receipt.
 
     Raises:
         ValidationError: the receipt is in the Trash, the page is not an image (or a HEIC with no
-            JPEG to show), or `data` is not an acceptable edit.
+            JPEG to show), the page is no longer the file `token` names, or `data` is not an
+            acceptable edit.
         Http404: the receipt or the page no longer exists.
     """
     edit = clean_edit(data)
@@ -212,6 +228,10 @@ def save_edit(receipt: Receipt, number: int, data: Any) -> dict:
                 raise ValidationError(NO_PAGE_MESSAGE)
             row = found
             page_file = row_file(found)
+        if token is not None and not hmac.compare_digest(
+            token.encode(), page_token(page_file).encode()
+        ):
+            raise ValidationError(CHANGED_MESSAGE)
         if not is_editable(page_file):
             raise ValidationError(NOT_AN_IMAGE_MESSAGE)
         if row.image_edit != edit:
