@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('receipts', '0009_inbound_sender_authenticated'),
+        ('receipts', '0010_page_order'),
     ]
 
     operations = [

@@ -422,6 +422,100 @@ class TestMergeAndSplitCarryTheEdit:
         assert created.image_edit == {}
 
 
+class TestReorderingPagesKeepsEachEditWithItsFile:
+    """Putting the pages in another order (issue #383 follow-up) moves files between the receipt's
+    own columns (page 1) and the page rows: the edit and the page token move with the file."""
+
+    @staticmethod
+    def edits(receipt) -> list[dict]:
+        receipt.refresh_from_db()
+        return [image_edit.stored(page.image_edit) for page in list_pages(receipt)]
+
+    def test_each_edit_follows_its_file_to_the_front_and_back(self, merged):
+        from ..services import page_order
+
+        image_edit.save_edit(merged, 1, {'quarter': 1})
+        image_edit.save_edit(merged, 2, {'quarter': 3, 'fine': 5})
+        files = [page.file_key for page in list_pages(merged)]
+        tokens = [image_edit.page_token(page) for page in list_pages(merged)]
+
+        page_order.reorder_pages(merged, [2, 1])
+
+        merged.refresh_from_db()
+        assert [page.file_key for page in list_pages(merged)] == files[::-1]
+        assert self.edits(merged) == [
+            {'quarter': 3, 'fine': 5.0, 'crop': [0.0, 0.0, 1.0, 1.0]},
+            {'quarter': 1, 'fine': 0.0, 'crop': [0.0, 0.0, 1.0, 1.0]},
+        ]
+        assert [image_edit.page_token(page) for page in list_pages(merged)] == tokens[::-1]
+        page_order.reorder_pages(merged, [2, 1])
+        assert [e['quarter'] for e in self.edits(merged)] == [1, 3]
+
+    def test_a_file_with_no_edit_leaves_none_behind_in_the_place_it_left(self, merged):
+        from ..services import page_order
+
+        image_edit.save_edit(merged, 2, {'quarter': 2})
+
+        page_order.reorder_pages(merged, [2, 1])
+
+        assert [bool(e) for e in self.edits(merged)] == [True, False]
+        merged.refresh_from_db()
+        assert image_edit.stored(merged.image_edit)['quarter'] == 2  # page 1's own columns
+
+    def test_a_split_after_a_reorder_gives_each_file_its_edit(self, funded_user, merged):
+        from ..services import page_order
+
+        image_edit.save_edit(merged, 1, {'quarter': 1})
+        page_order.reorder_pages(merged, [2, 1])  # the edited file is now page 2
+
+        merging.split_receipt(merged, [2])
+        split = Receipt.objects.filter(user=funded_user).exclude(pk=merged.pk).get()
+
+        assert image_edit.stored(split.image_edit)['quarter'] == 1
+        merged.refresh_from_db()
+        assert merged.image_edit == {}
+
+    def test_a_token_from_before_the_reorder_is_refused_not_stored_on_another_file(
+        self, web, merged
+    ):
+        from ..services import page_order
+
+        before = post_data(receipt=merged, page=1)  # the dialog opened on the file at page 1
+        page_order.reorder_pages(merged, [2, 1])
+
+        response = web.post(url(merged), before, **HTMX)
+
+        assert response.status_code == 422
+        assert image_edit.CHANGED_MESSAGE in response.content.decode()
+        assert self.edits(merged) == [{}, {}]
+        merged.refresh_from_db()
+        # The file that was page 1 is page 2 now, and its token is accepted there.
+        moved = post_data(receipt=merged, page=2)
+        assert moved['page_token'] == before['page_token']
+        assert web.post(url(merged), moved, **HTMX).status_code == 200
+        assert [bool(e) for e in self.edits(merged)] == [False, True]
+
+    def test_the_order_and_the_edit_lock_the_receipt_row_first(self, merged, monkeypatch):
+        """Both take the receipt's own row before anything else, so they take turns."""
+        from django.db.models.query import QuerySet
+
+        from ..services import page_order
+
+        order = []
+        real = QuerySet.select_for_update
+
+        def spy(self, *args, **kwargs):
+            order.append(self.model.__name__)
+            return real(self, *args, **kwargs)
+
+        monkeypatch.setattr(QuerySet, 'select_for_update', spy)
+        page_order.reorder_pages(merged, [2, 1])
+        reordering, order[:] = list(order), []
+        image_edit.save_edit(merged, 1, EDIT)
+
+        assert reordering[0] == 'Receipt' and order[0] == 'Receipt'
+
+
 class TestThePage:
     def edited(self, make_receipt, **fields):
         return make_receipt(

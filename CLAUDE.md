@@ -4901,7 +4901,7 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     (every point of the rule), `test_auto_merge.py` (end to end through the pipeline), `test_views_merge.py`, `test_api_merge.py`,
     `test_merge_exports_files.py`, `admin/tests/test_receipts.py`, `test_inbound.py::TestSenderAuthenticated`; AI cases RCPT-79 to RCPT-85, ADM-78.
 - **Cutting and turning an image** (issue #385; `services/image_edit.py`, `static/receipts/js/image_edit.js` and `css/image_edit.css`,
-  `templates/receipts/partials/image_edit_dialog.html`, `views/detail.py::edit_image`, migration `0010_image_edit`; the mock is
+  `templates/receipts/partials/image_edit_dialog.html`, `views/detail.py::edit_image`, migration `0011_image_edit`; the mock is
   `docs/ui-design/mocks/receipts-image-edit.html`). The user can crop an **image** page (JPEG, PNG, WebP, and a HEIC through its stored
   JPEG preview; never a PDF or an email body) and turn it by quarter turns and by a little ("Straighten", -45 to 45 degrees in steps of
   0.5). **The stored file is never changed.** The edit is JSON on the page's row, one per page (`Receipt.image_edit` for page 1,
@@ -4951,6 +4951,10 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     `Crop and rotation removed.`, a refusal a 422 into `#image-edit-msg`; without htmx a flash and a redirect. **No rate limit** (one
     owner-only write of one row, like the form's save), **no JWT API, no CLI, no OpenAPI change.** Allowed whatever the receipt's status
     (an edit made while it waits for credits is applied when it is read).
+  - *Reordering pages* (`services/page_order.py`, issue #386): `image_edit` is one of the file columns it moves (`_FILE_FIELDS`), so each edit
+    goes with its file between the receipt's own columns (page 1) and the page rows, and `page_token` (a hash of the object key) goes with it;
+    a dialog opened before a reorder posts a token that no longer matches the file now at that page and is refused (`CHANGED_MESSAGE`), never
+    stored on another file. Reorder and `save_edit` both lock the receipt's row first. Tests: `TestReorderingPagesKeepsEachEditWithItsFile`.
   - *Merge and split.* The edit belongs to the file: a folded receipt's own `image_edit` is copied onto its new `ReceiptPage` (`merge_receipts`),
     the pages it already had keep theirs while moving, a page taken out brings its edit to the new receipt (`_receipt_from_page`), and
     the pages that stay keep theirs through the renumbering (the edit is on the row, which only changes its `number`).
