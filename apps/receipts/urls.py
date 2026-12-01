@@ -60,6 +60,7 @@ urlpatterns = [
     path('<uuid:receipt_id>/merge/', views.merge_pick, name='merge-pick'),
     path('<uuid:receipt_id>/merge/seen/', views.merge_seen, name='merge-seen'),
     path('<uuid:receipt_id>/split/', views.split, name='split'),
+    path('<uuid:receipt_id>/pages/reorder/', views.reorder, name='reorder-pages'),
     path('<uuid:receipt_id>/move/<slug:target>/', views.move_to_target, name='move'),
     path('<uuid:receipt_id>/rename/', views.rename_receipt_file, name='rename-file'),
     # The receipt page's vendor field (the Vendors pages are `apps.vendors`').

@@ -2576,3 +2576,49 @@ def test_split_refuses_page_one_before_any_request_and_says_no(token_file, monke
 
     assert first.exit_code == 1 and 'Page 1 stays' in first.output
     assert declined.exit_code == 1 and 'Cancelled' in declined.output and posts == []
+
+
+def test_reorder_posts_the_new_order_and_lists_the_pages(token_file, monkeypatch):
+    seen = {}
+
+    def fake_post(url, json=None, headers=None, **kwargs):
+        seen.update(url=url, json=json)
+        pages = [
+            {'number': 1, 'original_filename': 'b.jpg'},
+            {'number': 2, 'original_filename': 'a.jpg'},
+        ]
+        return FakeResponse(200, {**MERGED, 'pages': pages})
+
+    monkeypatch.setattr('requests.post', fake_post)
+
+    result = runner.invoke(receipts.app, ['reorder', 'local', str(MERGED['id']), '2', '1'])
+
+    assert result.exit_code == 0
+    assert seen['url'] == (
+        f'http://localhost:8000/api/receipts/receipts/{MERGED["id"]}/pages/reorder'
+    )
+    assert seen['json'] == {'order': [2, 1]}
+    assert 'Page 1: b.jpg' in result.output and 'Page 2: a.jpg' in result.output
+
+
+def test_reorder_refuses_a_bad_order_before_any_request(token_file, monkeypatch):
+    posts = []
+    monkeypatch.setattr('requests.post', lambda *a, **k: posts.append(a) or FakeResponse(200, {}))
+
+    repeated = runner.invoke(receipts.app, ['reorder', 'local', 'a', '1', '1'])
+    gap = runner.invoke(receipts.app, ['reorder', 'local', 'a', '1', '3'])
+    single = runner.invoke(receipts.app, ['reorder', 'local', 'a', '1'])
+
+    assert repeated.exit_code == gap.exit_code == single.exit_code == 1
+    assert 'exactly once' in repeated.output and posts == []
+
+
+def test_reorder_shows_the_servers_refusal(token_file, monkeypatch):
+    monkeypatch.setattr(
+        'requests.post',
+        lambda *a, **k: FakeResponse(400, {'detail': 'This receipt is being read.'}),
+    )
+
+    result = runner.invoke(receipts.app, ['reorder', 'local', 'a', '2', '1'])
+
+    assert result.exit_code == 1 and 'being read' in result.output

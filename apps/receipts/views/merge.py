@@ -9,6 +9,10 @@
 - `merge_pick` (`/receipts/<id>/merge/`): from a receipt's page, the list of receipts to merge it
   with (likely ones first, searchable).
 - `split` (`/receipts/<id>/split/`): GET the dialog, POST take the ticked pages out.
+- `reorder_pages` (`POST /receipts/<id>/pages/reorder/`): the thumbnails strip's drag and drop;
+  `order` holds the current page numbers in the new sequence, `current` the page the preview shows
+  (the answer is an `HX-Redirect` to the page, still showing that file at its new number). No
+  dialog.
 - `merge_seen`: dismiss the dashboard's notice of an automatic merge.
 
 Rules live in `services.merging`; a refusal is a 422 whose message goes to the dialog's slot, like
@@ -49,6 +53,7 @@ from ..services.merging import (
     preview,
     split_receipt,
 )
+from ..services.page_order import check_reorder, is_noop, reorder_pages
 from ..services.pages import list_pages
 from .common import message_response, owned_receipt
 
@@ -336,6 +341,41 @@ def _split_confirm(request: AuthenticatedHttpRequest, receipt: Receipt) -> HttpR
         else f'Split {count} pages into receipts of their own.',
     )
     return hx_redirect(request, reverse('receipts:detail', args=[receipt.pk]))
+
+
+@login_required
+@require_POST
+def reorder(request: AuthenticatedHttpRequest, receipt_id: str) -> HttpResponse:
+    """Put the pages in the order `order` (the current page numbers in the new sequence). A
+    refusal is a 422 into `#page-order-msg`, a change the page again with the file that was shown
+    still shown. Spends `RECEIPTS_REORDER_USER` after every refusal that needs no write."""
+    receipt = owned_receipt(request, receipt_id, trashed=False)
+    order = request.POST.getlist('order')
+    try:
+        numbers = check_reorder(receipt, order)
+    except ValidationError as exc:
+        if not is_htmx(request):
+            messages.error(request, exc.messages[0])
+            return redirect('receipts:detail', receipt_id=receipt.pk)
+        return message_response(request, message_lines(exc), retarget='#page-order-msg')
+    if not is_noop(numbers):
+        limited = ratelimit.hit_user(request.user, 'RECEIPTS_REORDER_USER')
+        if not limited.allowed:
+            return ratelimit.web_response(request, limited, retarget='#page-order-msg')
+        try:
+            reorder_pages(receipt, order)
+        except ValidationError as exc:
+            if not is_htmx(request):
+                messages.error(request, exc.messages[0])
+                return redirect('receipts:detail', receipt_id=receipt.pk)
+            return message_response(request, message_lines(exc), retarget='#page-order-msg')
+    try:
+        shown = int(request.POST.get('current', '1'))
+    except ValueError:
+        shown = 1
+    page = numbers.index(shown) + 1 if shown in numbers else 1
+    url = reverse('receipts:detail', args=[receipt.pk])
+    return hx_redirect(request, f'{url}?page={page}' if page > 1 else url)
 
 
 @login_required

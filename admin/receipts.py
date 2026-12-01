@@ -990,6 +990,41 @@ def receipts_split(
     _say(f'{result["receipt"]["id"]} now has {result["receipt"]["page_count"]} page(s).')
 
 
+@app.command(name='reorder')
+def receipts_reorder(
+    environment: EnvironmentAnnotation,
+    receipt_id: str,
+    pages: list[int] = typer.Argument(
+        ...,
+        help='The current page numbers in the new order, every page once: 2 1 3 makes the file '
+        'that is page 2 the first page.',
+    ),
+):
+    """
+    Put the pages of a merged receipt in another order. Nothing is read again or charged.
+
+    Example:
+        receipts reorder local 1b6e2f4a-... 2 1 3
+    """
+    select_environment(environment)
+    if len(pages) < 2 or sorted(pages) != list(range(1, len(pages) + 1)):
+        raise _fail(
+            'Give every page number from 1 to the number of pages exactly once, '
+            'in the order you want them (for example: 2 1 3).'
+        )
+    response = _request(
+        'post',
+        api_url(f'/receipts/receipts/{receipt_id}/pages/reorder'),
+        json={'order': pages},
+        headers=get_headers(CLI),
+    )
+    _raise_for_api_error(response)
+    receipt = response.json()
+    _say(f'{receipt["id"]} now has its pages in this order:')
+    for page in receipt['pages']:
+        _say(f'  Page {page["number"]}: {page["original_filename"] or "email body"}')
+
+
 @app.command(name='inbox')
 def receipts_inbox(environment: EnvironmentAnnotation):
     """

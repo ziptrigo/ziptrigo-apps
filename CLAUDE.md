@@ -149,6 +149,7 @@ inv receipts vendor-vet local <id>... [--unvet]
 inv receipts vendor-merge local <keep-id> <id>... [--yes]
 inv receipts merge local <id> <id>... [--keep <id> --read-again --yes]   # fold receipts into the first one as its pages (issue #383); --read-again asks the price first
 inv receipts split local <id> <page>... [--yes]  # take pages 2 and up out again, each a receipt of its own
+inv receipts reorder local <id> <page>...        # put the pages in another order, e.g. `2 1 3` (nothing is read or charged)
 inv receipts inbox local                        # the address receipts can be emailed to
 inv receipts regenerate local [--yes]           # retire the address and issue a new one
 inv shorturl login local <email>                # password: prompt, or SHORTURL_PASSWORD
@@ -2212,7 +2213,8 @@ web's, so the budgets are shared: `RECEIPTS_UPLOAD_USER` (`POST /uploads`),
 `RECEIPTS_REGENERATE_USER`, for `GET /reports` (issue #351, receipts by vendor or category: see
 "Receipts" > "Reports") `RECEIPTS_REPORT_USER` and, for `POST /receipts/merge` and `POST
 /receipts/{id}/split` (issue #383, see "Receipts" > "Merging receipts"), `RECEIPTS_MERGE_USER` (a
-merge that also reads the receipt again spends `RECEIPTS_REPROCESS_USER` too) and, for the read-only
+merge that also reads the receipt again spends `RECEIPTS_REPROCESS_USER` too), for `POST /receipts/{id}/pages/reorder`
+(putting the pages in another order, see "Merging receipts" > "Reordering the pages") `RECEIPTS_REORDER_USER` (120/min) and, for the read-only
 `POST /receipts/merge/quote` and the merge dialog's preview and picker fragments, `RECEIPTS_MERGE_VIEW_USER`
 (120/min, charged once the request is parsed). A receipt carries
 `page_count`, `pages` (`[{number, original_filename, content_type, size_bytes, sha256}]`, page 1
@@ -4762,8 +4764,9 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     `unsupported_type` or has no file; a folded receipt's failure stays in its page's `origin`, because a merged receipt is never
     `failed`, and N is the page's number in the merged receipt: `check_merge` counts the pages before it; `actions.reprocess` and the
     receipt page's Re-run button ask the same question of a merged receipt, so a re-read that would fail after charging is never
-    started. **Limit:** the first receipt of a merge keeps no failure of its own once merged, so a page 1 that was unreadable by
-    "too complex" only fails (and is refunded) when read again). **`check_merge`** makes every refusal with no write or lock (fewer
+    started; **page 1's own failure is kept in `Receipt.first_page_origin`**, so it is known wherever the file is moved to; a receipt
+    merged before that column existed has none, so a page 1 that was unreadable by "too complex" only fails (and is refunded) when
+    read again). **`check_merge`** makes every refusal with no write or lock (fewer
     than 2 receipts, more than 20, an id that isn't the caller's or never finished uploading -> `Http404`, one in the Trash or still
     being read, more than 20 pages in all, `keep` not among them) so a view or an endpoint runs it **before** it spends
     `RECEIPTS_MERGE_USER` (and `RECEIPTS_REPROCESS_USER` for a re-read, both *peeked* first: a request that does not fit
@@ -4854,12 +4857,47 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     CLI: `merge <id>... [--keep --read-again --yes]` (shows the pages, asks; `--read-again` asks the server for the price with `merge/quote` first, free or not,
     so nothing is merged before the question; it confirms with that `expected_cost` and, on a 409, stops with the `cost` of the body) and `split <id> <page>...`; `get` lists the pages and `list` marks merged
     receipts. Admin: `ReceiptAdmin` lists `page_count`, filters `merge_kind`, and shows a read-only `ReceiptPage` inline without keys.
-  - *Not done:* reordering pages of a receipt that is already merged (split and merge again), renaming a page other than page 1, a "Download all
+  - *Reordering the pages* (follow-up of #383; `services/page_order.py`, `views/merge.py::reorder`, `api/merging.py`, `static/receipts/js/merge.js`,
+    migration `0010_page_order`). On a merged receipt (not in the Trash, not being read) the thumbnails strip of its page is **sortable**:
+    each thumbnail has a drag handle (`.drag-handle`, a focusable `role="button"`), dragged with the mouse or moved with the arrow keys
+    on the focused handle (core's `initSortableList`, `horizontalKeys`, announcements; `core/partials/sortable_script.html` is
+    included only when `can_reorder`). `merge.js` posts `order` (the **current** page numbers in the new sequence, `[2, 1, 3]` = the file that
+    was page 2 is now page 1) and `current` (the page the preview shows) to `POST /receipts/<id>/pages/reorder/`
+    (`receipts:reorder-pages`, CSRF header from the cookie, `HX-Request`); success is an `HX-Redirect` to the page **showing the same file at its new
+    number** (`?page=N`), a refusal a 422 into `#page-order-msg` (and the thumbnails go back where they were); another user's or a trashed
+    receipt is a 404; without JavaScript there is no way to reorder (no handles act). **Rate limit `RECEIPTS_REORDER_USER`** (120/min per
+    user: one write of at most 20 rows, no storage call), charged after every refusal that needs no write, and **not at all for the order the
+    pages already have**. **How it works:** `check_reorder(receipt, order)` (no lock, no write: `ValidationError` for the Trash, being read,
+    one page, an `order` that is not each of 1..`page_count` exactly once) and `reorder_pages(receipt, order)` (one transaction: the receipt
+    row `select_for_update`, then its pages in pk order, the merge's order, everything re-checked under the lock; `CHANGED_MESSAGE` if the
+    pages changed). **No renumbering and no constraint juggling:** the `ReceiptPage` rows keep their number (2..N) and **the files move between
+    the rows**: for each position the row (or, for position 1, the `Receipt`) is rewritten with the file columns it now holds (name, type, keys,
+    sizes, checksums, `inbound_email`) together with what travels with the file: its **origin** (`ReceiptPage.origin` /
+    **`Receipt.first_page_origin`**, new: page 1's own "before the merge" snapshot, set by `merge_receipts` from `snapshot(survivor)` when
+    empty, never overwritten by a later merge, cleared when a split leaves one page **whose page 1 is the receipt's own file**: a foreign file in front keeps its origin and source) and its **source id** (`ReceiptPage.source_receipt_id` /
+    **`Receipt.first_page_source_id`**, new, `null` for the survivor's own file, whose id is the receipt's). `pages.folded_into` looks at both
+    columns, so an old id of a page now at the front still finds the merged receipt. **Merging a receipt R that was itself reordered** keeps
+    both ids findable: R's page 1 becomes a page with `origin = R.first_page_origin or snapshot(R)` and `source_receipt_id =
+    R.first_page_source_id or R.pk`, and each of R's own pages with no source (R's own file, moved off the front) gets `source_receipt_id =
+    R.pk` as it is moved, so `folded_into` resolves both the foreign file's id and R's. A
+    receipt merged before `first_page_origin` existed has none: the first time its page 1 moves off the front the receipt's current snapshot
+    (the merged details) is used as that file's origin (`page_order._front_origin`, which also records `unsupported_type` / `too_large` when the
+    file is missing, of a type the site doesn't read or over the size limit; a file that failed for another reason is not known: remaining
+    risk, a re-read is simply offered), and a reorder that leaves page 1 in place leaves it empty and writes only `updated_at` on the receipt.
+    `merge.js` shows a server message only for a 422/429 (anything else is "Could not save the new order.") and ignores input while a save is
+    in flight. Split after any reorder gives each
+    page back the details it had (the restored receipt keeps its old id when free). Nothing is read again, charged or refunded, no byte moves
+    (`stored_bytes` unchanged, no S3 call), the receipt's own details stay as they are, and exports, reading and downloads simply list the pages
+    in their new order. API: `POST /api/receipts/receipts/{id}/pages/reorder` (`ReceiptPageOrderSchema` `{order}`, 2 to 20 numbers,
+    `extra='forbid'`; answers the receipt; 400 a refusal, 404 another user's, 422 ninja's, 429; the order it already has is answered and spends
+    nothing; OpenAPI 2.28.0). CLI: `inv receipts reorder <env> <id> <page>...` (checks the permutation before any request, prints the pages
+    after). Tests: `tests/test_page_order.py`, `admin/tests/test_receipts.py`; AI case RCPT-85.
+  - *Not done:* renaming a page other than page 1, a "Download all
     pages" zip, the picker and the notice in the API, moving a merged receipt to another product, a Privacy Policy change (a page is a file the user
     already uploaded; the snapshot keeps the same fields; `TERMS_VERSION` not bumped).
   - *Tests:* `tests/test_merging.py` (merge, combine, refusals, locks, re-read, purge, split, candidates, the notice), `test_merge_rules.py`
     (every point of the rule), `test_auto_merge.py` (end to end through the pipeline), `test_views_merge.py`, `test_api_merge.py`,
-    `test_merge_exports_files.py`, `admin/tests/test_receipts.py`, `test_inbound.py::TestSenderAuthenticated`; AI cases RCPT-79 to RCPT-84, ADM-78.
+    `test_merge_exports_files.py`, `admin/tests/test_receipts.py`, `test_inbound.py::TestSenderAuthenticated`; AI cases RCPT-79 to RCPT-85, ADM-78.
 - **Queue.** `TASKS['default']['QUEUES']` is `['default', 'receipts']`; every receipts task is
   `@task(queue_name='receipts')`, served by its own `db_worker --queue-name receipts` process (see
   "Queue and scheduler" and "Docker"). Tests: `ImmediateBackend` runs a task inline at

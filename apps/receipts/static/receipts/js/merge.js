@@ -84,3 +84,104 @@ window.ztMergeMove = function (button, delta) {
     (again && !again.disabled ? again : button).focus();
     list.closest('form').dispatchEvent(new Event('change', { bubbles: true }));
 };
+
+/*
+ * The page thumbnails of a merged receipt (`partials/page_strip.html`, issue #383): drag one by its
+ * handle, or press the arrow keys on a focused handle, to change the page order (core's
+ * `initSortableList`, loaded deferred before DOMContentLoaded). The new order, as the pages' current
+ * numbers, is posted to the list's `data-reorder-url` with `current`, the page the preview shows;
+ * the answer is an `HX-Redirect` to the page showing that same file at its new number. A refusal
+ * (422) puts its message in #page-order-msg and the thumbnails go back where they were.
+ */
+(function () {
+    'use strict';
+
+    function cookie(name) {
+        const match = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
+        return match ? decodeURIComponent(match[1]) : '';
+    }
+
+    function wire(list) {
+        if (typeof window.initSortableList !== 'function') return;
+        const slot = document.getElementById('page-order-msg');
+        const numbers = function () {
+            return Array.from(list.querySelectorAll(':scope > [data-order-number]')).map(function (item) {
+                return item.dataset.orderNumber;
+            });
+        };
+        const saved = numbers();
+        let busy = false;
+        const problem = '<p class="text-red-600 dark:text-red-400" role="alert">Could not save the new order.</p>';
+
+        function restore() {
+            const byNumber = {};
+            list.querySelectorAll(':scope > [data-order-number]').forEach(function (item) {
+                byNumber[item.dataset.orderNumber] = item;
+            });
+            saved.forEach(function (number) {
+                if (byNumber[number]) list.appendChild(byNumber[number]);
+            });
+        }
+
+        function setBusy(on) {
+            busy = on;
+            // A drag or an arrow key while a save is in flight would be dropped: no input then.
+            list.style.pointerEvents = on ? 'none' : '';
+            list.setAttribute('aria-busy', on ? 'true' : 'false');
+        }
+
+        list.addEventListener('keydown', function (event) {
+            if (busy) { event.preventDefault(); event.stopPropagation(); }
+        }, true);
+
+        function fail(html) {
+            restore();
+            if (slot) slot.innerHTML = html || problem;
+            setBusy(false);
+        }
+
+        function save() {
+            const order = numbers();
+            if (busy || order.join() === saved.join()) return;
+            setBusy(true);
+            const body = new URLSearchParams();
+            order.forEach(function (number) { body.append('order', number); });
+            body.append('current', list.dataset.current || '1');
+            // `HX-Request` makes the view answer with its message partial and an `HX-Redirect`.
+            fetch(list.dataset.reorderUrl, {
+                method: 'POST',
+                headers: {
+                    'X-CSRFToken': cookie('csrftoken'),
+                    'HX-Request': 'true',
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                },
+                body: body,
+                credentials: 'same-origin',
+            }).then(function (response) {
+                const target = response.headers.get('HX-Redirect');
+                if (response.ok && target) {
+                    window.location.assign(target);
+                    return null;
+                }
+                // Only our own 422 / 429 message partials are shown; anything else is a generic line.
+                if (response.status === 422 || response.status === 429) {
+                    return response.text().then(fail);
+                }
+                fail('');
+                return null;
+            }).catch(function () { fail(''); });
+        }
+
+        window.initSortableList(list, {
+            handle: '.drag-handle',
+            item: '[data-order-number]',
+            horizontalKeys: true,
+            label: function (handle) { return handle.dataset.name || 'Page'; },
+            onReorder: save,
+        });
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        document.querySelectorAll('[data-page-order]').forEach(wire);
+    });
+})();
