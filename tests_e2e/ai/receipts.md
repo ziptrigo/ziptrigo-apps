@@ -22,7 +22,10 @@ an export's life (one at a time, paused storage, delete, expiry, other users' ex
 exports through the JWT API (`/api/receipts/exports`) and the `inv receipts` CLI (`export-files` and companions).
 RCPT-74 to RCPT-76: **Reports** (issue #351): receipts by vendor or by category in a period, the filters, the three
 downloads (XLSX, CSV, PDF) and `GET /api/receipts/reports`. RCPT-78: **Move to W-9 Tracker** (issue #360, phase 5f), a
-file that landed here moved into W-9 Tracker in one step.
+file that landed here moved into W-9 Tracker in one step. RCPT-79 to RCPT-84: **merging receipts** (issue #383): one
+receipt that came in several photos or emails, merged by hand from the dashboard or a receipt's page, split again, merged
+by itself (the automatic merge), what happens to its pages in the Trash and in "Download files", and the same through the
+JWT API and the CLI.
 
 Out of scope: inbound email through real SES (the shell steps feed `.eml` files to the real intake
 instead), the rest of the JWT API and the CLI (only the exports', RCPT-71 and RCPT-72), rate limits (off on this server), real AI extraction, and anything
@@ -54,6 +57,9 @@ listed under "Out of scope" at the end of this file.
   the wrapper `python tests_e2e/ai/manage.py [--port <port>] <manage.py arguments>`, from the repo
   root (`--port` only when your server is not on 8765). It uses the server's exact environment
   (database, S3 bucket, mail). Without a shell, mark the case **BLOCKED (needs-shell)**.
+- **The automatic merge of receipts is off on this server** (the seed sets `auto_merge_enabled` to false in `/admin/receipts/receiptssettings/`):
+  the fake model reads every file as the same Staples receipt, so with it on every upload would fold into the last one. RCPT-82
+  switches it on and back off.
 - `ReceiptsSettings` defaults apply: **1 credit per file** (`price_per_file`), max file size
   **15 MB**, trash kept **30 days**, 100 files per user per 24 h (RCPT-57 changes two of them and puts
   them back).
@@ -1458,6 +1464,111 @@ the fake W-9 reader reads it as Northwind Design LLC (W9-16).
 | 14 | Open a failed W-9 receipt in two tabs, click **Move to W-9 Tracker** and confirm in tab 1, then in tab 2 (still showing the old page) confirm too. | Tab 2 comes back with `This receipt was already moved or is in the Trash.`; exactly one W-9 was made and the balance went down once. |
 | 15 | (Console) From a receipt's page post to its move URL with **no** `confirm_cost` (`fetch(url, {method: 'POST', headers: {'X-CSRFToken': ...}})`) and follow the message. | `Confirm the cost to move this receipt.` (not "now costs"); nothing moved or charged. |
 
+### RCPT-79 Merging receipts by hand from the dashboard
+
+**Purpose:** a receipt too long for one photo, sent as two files, becomes one receipt with two pages (issue #383).
+**Preconditions:** `F` signed in with a balance `B0` of at least 5; the automatic merge is off (see "Preconditions"). Two receipts with
+different files and different details, made like this: upload `PNG_A`; open it, set **Vendor** `Trader Joe's`, clear **Amount**,
+set **Receipt date** to `11/28/2026`, **Save** (it becomes *Needs review*); upload `PNG_B`; open it, clear **Vendor** and **Receipt date**,
+set **Amount** `84.17` (USD), **Save**. **Record** both ids (`R1` for `PNG_A`, `R2` for `PNG_B`). Also upload `JPEG_A` (a third receipt, `R3`).
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Open `/receipts/` (Receipt date **All**). | Every row has a **checkbox** before the receipt (aria-label `Select <vendor>`). No selection bar yet. A receipt that is still being read has a disabled box (not reachable here). |
+| 2 | Tick `R1`'s box. | A bar appears above the list: `1 selected`, **Merge into one receipt** (disabled) with `Tick at least one more.`, **Clear**. |
+| 3 | Tick `R2`'s box too. | `2 selected` and **Merge into one receipt** is enabled. The two rows are shaded. |
+| 4 | Click **Merge into one receipt**. | A dialog **Merge 2 receipts into one**: "For one receipt that came in several photos or emails. The files become the pages of one receipt." **Pages, in order** lists both, **oldest first** (`R1` is page 1), each with its vendor, date and amount (`no amount`, `no date`), its file name and when it was added, a **Keep its details** radio (page 1's is on), and up and down arrows (the first one's up arrow and the last one's down arrow are disabled). **The merged receipt will read**: Vendor `Trader Joe's`, Receipt date `11/28/2026`, Amount `USD 84.17` with `(from page 2: the receipt whose details win had none)`, Category, Notes `none`. A box **Read the merged receipt again with AI, all pages together (1 credit)**, unticked. |
+| 5 | Move page 2 up with its up arrow. | The numbers swap (`R2` is now page 1) and the focus stays on that row's button; **The merged receipt will read** is refreshed: Vendor `Trader Joe's` `(from page 2)`, Amount `USD 84.17`. Put it back (down arrow). |
+| 6 | Choose **Keep its details** on page 2. | The block now reads Vendor `Trader Joe's` (from page 1, the only one with a vendor), Amount `USD 84.17`; nothing else changes. Choose page 1 again. |
+| 7 | Press Escape. | The dialog closes and the focus returns to the **Merge into one receipt** button; the selection is still there. Open it again. |
+| 8 | Click **Merge 2 receipts** (box unticked). | The page goes to `R1`'s page with the flash `Merged 2 receipts into one with 2 pages.` The balance is still `B0`. The heading is `Trader Joe's` with the date, **Processed** (vendor, amount and date are all there); a banner `Merged from 2 receipts.` with **Split**; a strip `Page 1 of 2` with two page buttons (`1`, `2`; the image pages show a small picture) and the preview of page 1; **Download page 1**; the form shows Amount `84.17`. |
+| 9 | Click page button `2`. | The URL gets `?page=2`; `Page 2 of 2`; the preview is `PNG_B`'s image; **Download page 2** saves the file (its own name); the **File:** line has no **Rename** on page 2 (it has on page 1). |
+| 10 | Go back to `/receipts/`. | `R2` is no longer listed; `R1`'s row has the chip `2 pages · merged`; there is no notice (you merged it yourself). Ticking `R3` and `R1` and merging again (**Merge 2 receipts**) makes a receipt of **3 pages** (`Page 1 of 3`...); `R3`'s file is page 3. Split page 3 off again (RCPT-81 step 2) before going on. |
+| 11 | Move `R3` to the Trash. From the browser console post to the dialog's URL with the CSRF token: `fetch('/receipts/merge/', {method: 'POST', headers: {'X-CSRFToken': <token>, 'HX-Request': 'true', 'Content-Type': 'application/x-www-form-urlencoded'}, body: 'ids=<R1>&ids=<R3>'})`. | `422`; the body is `<R3's name> is in the Trash. Restore it before merging it.` and nothing changes (a receipt in the Trash isn't on the dashboard to be ticked). Restore `R3`. |
+| 12 | As `qa.other`, request `/receipts/merge/?ids=<R1>&ids=<R2>` from the console with the `HX-Request: true` header. | **404**; nothing changes. |
+
+### RCPT-80 Merge with another receipt, from a receipt's page; reading it again
+
+**Purpose:** the picker lists the receipts that probably go with this one, and the merge can read all the pages again with the AI (the normal re-run price).
+**Preconditions:** RCPT-79 done; `F` has `R1` (merged, 2 pages), `R3` and a few other receipts of different vendors; the balance is `B0`.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Open `R3`'s page. | Next to **Re-run extraction** a button **Merge with another receipt...**. |
+| 2 | Click it. | A dialog **Merge <R3's name> with...** "Receipts added within 2 days of this one come first. Tick the ones to merge it with." with a search box and a list of the other receipts (a merged one shows `2 pages`); the ones that look related (same vendor or none, amounts that agree) and were added near it come first with a **Likely** tag; the first likely one is already ticked. **Next** and **Cancel**. |
+| 3 | Type `trader` in the search box. | After a moment the list narrows to receipts whose vendor, notes or amount match; pressing Enter in the box does **not** go on (only **Next** does). Clear the box: the full list again. |
+| 4 | Untick everything and click **Next**. | The merge dialog opens with this receipt alone: one page, the line `Choose at least two receipts to merge.` in red and the **Merge** button disabled. Cancel. |
+| 5 | Open the picker again, tick `R1` and click **Next**. | The merge dialog **Merge 2 receipts into one** (this receipt and `R1`, oldest first). Tick **Read the merged receipt again with AI, all pages together (1 credit)** and click **Merge 2 receipts**. |
+| 6 | Wait for the page. | The flash `Merged 2 receipts into one with 3 pages. Reading it again with all the pages.` The balance is `B0 - 1` after the reading finishes (the page says `Reading your receipt...` for a moment); the receipt is **Processed** again; `Page 1 of 3`. The fake model reads Staples / 42.10 for the merged receipt, but a field you edited by hand keeps your value. |
+| 7 | In a **second tab**, open the merge dialog for two other receipts and note the price (`1 credit`); in the admin set `ReceiptsSettings.price_per_file` to 2; back in the tab, tick the re-read box and click **Merge**. | The dialog comes back (422) with `Reading the merged receipt again now costs 2 credits. Confirm it to continue.` and the new price (2 credits); nothing was merged or charged. Set the price back to 1. |
+| 8 | Reduce the balance to 0 (an admin credit adjustment), tick the box and merge. | Red line `You don't have enough credits to read the merged receipt again.` with **Top up your credits**; nothing merged. Without the box, the merge works at 0 credits. Top up again. |
+
+### RCPT-81 Split a merged receipt
+
+**Purpose:** pages that were merged by mistake become receipts of their own again, with the details they had, and are not merged by themselves again.
+**Preconditions:** RCPT-79; a merged receipt `M` of 3 pages (merge `R1`'s receipt with two others if needed); on `/receipts/` the row says `3 pages · merged`.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Open `M` and click **Split** in the banner. | A dialog **Split <name>**: "Each page you tick becomes a receipt of its own again, with the details it had before the merge." Page 1's box is **disabled** (`Page 1 stays in this receipt`); pages 2 and 3 say `Page 2 becomes its own receipt` with the vendor and amount they had (`no amount` / `USD 84.17`) and their file name. |
+| 2 | Click **Split** with nothing ticked. | Red line `Choose at least one page to split off.`; nothing changes. |
+| 3 | Tick page 2 only and click **Split**. | The flash `Split 1 page into a receipt of its own.` The receipt now has **2 pages**; on `/receipts/` a new row appears with the details that page had **before** the merge (for the `PNG_B` page: no vendor, amount `84.17`, **Needs review**, its original *added* date) and the chip is gone from it. Its page opens with the correct file. The balance is unchanged and "Download files" would count each file once. |
+| 4 | Open `M`, **Split**, tick the last page, **Split**. | The receipt has one page again: no banner, no page strip, no chip in the list. |
+| 5 | Open `/receipts/<M's id>/?split=1` for a receipt with one page. | The page opens normally; no dialog. For a merged one the split dialog opens by itself. |
+| 6 | Merge the two split receipts again by hand (RCPT-79 steps 2-8). | It works (the split only stopped the *automatic* merge). |
+| 7 | As `qa.other`, post `pages=2` to `/receipts/<M's id>/split/` from the console. | **404**; nothing changes. |
+
+### RCPT-82 The automatic merge
+
+**Purpose:** two receipts that look like halves of one are merged by themselves when the second one has been read (issue #383).
+**Preconditions:** `qa.admin` can open `/admin/receipts/receiptssettings/`; no receipts of `F` added in the last 2 hours would match (use `qa.user` after moving every one of its receipts to the Trash and **Delete forever**, so none is near enough in time).
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Upload `PNG_A` and `PNG_B` (two files). | They are **two** receipts (the setting is off), both Staples 42.10, the second flagged as a possible duplicate. |
+| 2 | As `qa.admin`, open `/admin/receipts/receiptssettings/`: **Auto merge enabled** ticked, **Auto merge window minutes** `120`, save. As `F`, move both receipts to the Trash and **Delete forever**. | The two are gone. |
+| 3 | Upload `PNG_A`, wait for it to be read, then upload `PNG_B`. | `/receipts/` lists **one** receipt: Staples, 42.10, **Processed**, the chip `2 pages · merged`, and above the list a notice `Staples, 10/09/2026, came in 2 parts that looked like one receipt, so we merged them. Check it · Split it` with **Dismiss**. (They are the same store with the same amount, different files, from the same uploader, seconds apart.) |
+| 4 | Click **Check it**. | The receipt opens: banner `Merged automatically from 2 parts: they looked like one receipt (...)` with **Split**, `Page 1 of 2`. Back on the dashboard the notice is gone (opening it counts as having seen it). |
+| 5 | Upload `JPEG_A`. | It joins the merged receipt: **3 pages** (same store, amount, uploader, close in time; the merged receipt has exactly one candidate). A notice appears again for it. Click **Dismiss**: the notice goes. |
+| 6 | Split page 3 off (RCPT-81), then upload `WEBP_A`. | `WEBP_A` is its **own** receipt: neither the receipt nor the page you split is ever merged by itself again. |
+| 7 | Edit any field of the new `WEBP_A` receipt (set **Notes** `x`) and upload `HEIC_A`. | `HEIC_A` stays alone: a receipt you wrote on is never merged by itself. |
+| 8 | In the admin set **Auto merge window minutes** to `1`, wait two minutes (or move a receipt's `created_at` back with a shell step: `python tests_e2e/ai/manage.py shell -c "from apps.receipts.models import Receipt; ..."`), then upload `PNG_A` again (a fresh copy). | Not merged with the older receipts: too far apart in time. Put the window back to `120`. |
+| 9 | Email two receipts (shell step, RCPT-54's recipe) from `a@example.com` in two emails with the same two files, then a third from `b@example.com`. | The two from the same sender merge; the third stays alone (a different sender). |
+| 10 | Untick **Auto merge enabled** again and save (this server's default). | New receipts are never merged by themselves. |
+
+(What the fake model reads is the same for every file, so the "no amount" / "no vendor" halves of the rule, the contradictions and the
+ambiguity of two candidates are unit-tested: `apps/receipts/tests/test_merge_rules.py` and `test_auto_merge.py`.)
+
+### RCPT-83 A merged receipt in the Trash, deleted for good, and in "Download files"
+
+**Purpose:** every page follows the receipt: trash and restore, the purge and the exports (issue #383).
+**Preconditions:** a merged receipt `M` of 2 pages (RCPT-79) and one single receipt `S`; `B0` the balance; Receipts' storage in use `U` (a line in the admin: `/admin/receipts/receiptsaccount/`).
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Move `M` to the Trash from its page. | The Trash lists it once. Open it from there: `Page 1 of 2` and both pages preview and download (a trashed receipt can be looked at), no **Split** and no **Merge with another receipt...**. |
+| 2 | **Restore** it. | Back in the list with its chip; both pages still there. |
+| 3 | Account page > **Receipts** block > **Download files** (Receipt date **All**). | The dialog counts **3 files** (`M`'s two pages and `S`'s one) and costs `9 credits (3 per file)`. Confirm; when it is ready download the zip: the files are in `<year>/<vendor>/`; `M`'s are named `Page 1 - <name>` and `Page 2 - <name>`, `S`'s keep its name; `receipts.csv` has **one line per file** (3), each with the receipt's date, vendor, type and amount and its file's path. |
+| 4 | **Export CSV** (the account page). | One line per **receipt** (2 lines), with a last column `pages`: `2` for `M`, `1` for `S`. |
+| 5 | Move `M` to the Trash, open the Trash and **Delete forever**. | The receipt is gone; the balance is unchanged; Receipts' storage in use drops by **both** files' sizes (admin's `stored_bytes`). In the bucket neither file is left (shell step: `python tests_e2e/ai/manage.py shell -c "..."` listing `receipts/users/<F>/files/`). |
+| 6 | (Shell step) set `ReceiptsSettings.trash_days` to `0`, trash a merged receipt, run the purge job (`python tests_e2e/ai/manage.py shell -c "from apps.receipts.services import lifecycle..."`, or wait for the daily job). | Same as step 5; both objects are gone. Put `trash_days` back. |
+
+### RCPT-84 Merging through the API and the CLI
+
+**Purpose:** the same merge and split from a script (issue #383).
+**Preconditions:** a bearer token for `F` (`POST /api/auth/login`); three receipts `A`, `B`, `C` of `F` that finished reading, with the fake model's Staples details.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | `GET /api/receipts/receipts/<A>`. | The usual receipt, plus `page_count: 1`, `merge_kind: ""`, `merged_at: null` and `pages` with one entry (`number: 1`, `original_filename`, `content_type`, `size_bytes`, `sha256`). |
+| 2 | `POST /api/receipts/receipts/merge` with `{"ids": ["<A>", "<B>"]}`. | 200: the receipt `A` with `page_count: 2`, `merge_kind: "manual"`, `pages` listing both files in order; `GET /api/receipts/receipts/<B>` is a **404** now; the balance is unchanged. |
+| 3 | `GET /api/receipts/receipts/<A>/file?page=2` and `?page=2&disposition=inline`; then `?page=3`. | `{url, disposition, filename, expires_in}` for page 2's file (its own name); `?page=3` is a **404**. |
+| 4 | `POST .../merge` with `{"ids": ["<A>", "<C>"], "reread": true, "expected_cost": 7}`. | **409** `The cost changed: reading the merged receipt again now costs 1 credits. Send expected_cost=1 to confirm it.`; nothing merged or charged. Repeat with `expected_cost: 1`: 200 and the balance drops by 1 once it is read. |
+| 5 | `POST .../merge` with one id, with an id that is not yours, with 21 ids, and with `{"ids": [...], "keep": "<unknown>"}`. | 400 `Choose at least two receipts to merge.`; **404**; **422**; 400 `Choose which of these receipts keeps its details.`; nothing changes. |
+| 6 | `POST /api/receipts/receipts/<A>/split` with `{"pages": [2]}`; then with `{"pages": [1]}`, `{"pages": [9]}` and `{"pages": []}`. | 200 `{receipt, created}` (the receipt with one page less, and the new receipt with the details its page had, `needs_review` where it lacked vendor or date); 400 `Page 1 stays in this receipt: choose pages 2 and up to split off.`; 400 `This receipt has no such page.`; 422. |
+| 7 | `inv receipts merge local <A> <B> <C>`, answer `y`. | It lists `Page 1:`, `Page 2:`, `Page 3:` with each id, vendor, date and amount, asks `The receipts are folded into the first one. Merge?`, then `Merged into <A>: 3 pages, processed.`. `inv receipts get local <A>` shows `Pages: 3 (merged)` and a `Page N:` line per file; `inv receipts list local` shows `(3 pages)` after the vendor. |
+| 8 | `inv receipts split local <A> 2 3` (answer `y`), then `inv receipts merge local <A> <B> --read-again`. | `New receipt: <id>  ...` per page and `<A> now has 1 page(s).`; the second asks `The receipts are folded into the first one and it is read again for 1 credit. Merge?` and the balance drops by 1. `inv receipts split local <A> 1` says `Page 1 stays in the receipt: give pages 2 and up.` without a request. |
+
 ## Out of scope
 
 - **Watching a receipt being read.** Processing runs inline during the upload's `complete`, so the
@@ -1479,4 +1590,6 @@ the fake W-9 reader reads it as Northwind Design LLC (W9-16).
   simulated with the same entry interface the browser provides).
 - **The Vendors page's pagination** (50 per page) and the dashboard beyond two pages: they need far
   more vendors or receipts than a run creates.
-- The JWT API (`/api/receipts/`) and the `inv receipts` CLI (unit-tested).
+- The JWT API (`/api/receipts/`) and the `inv receipts` CLI (unit-tested), except the exports' (RCPT-71, RCPT-72) and merging's (RCPT-84).
+- The automatic merge's rule on real model output (a vendor-less half, differing amounts, ambiguity: unit-tested), and a merged
+  receipt's **Download all pages** (there is none: each page has its own download).

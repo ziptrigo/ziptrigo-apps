@@ -1,0 +1,20 @@
+{% load datetime_format %}
+{% comment %} "The merged receipt will read": what `services.merging.combine` gives for the order and the `keep` chosen. A field that comes
+   from another receipt says which. {% endcomment %}
+<div class="mb-1 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">The merged receipt will read</div>
+{% if preview %}
+<dl class="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
+    <dt class="text-gray-500 dark:text-gray-400">Vendor</dt>
+    <dd>{{ preview.values.vendor|default:'—' }}{% if preview.sources.vendor and preview.sources.vendor != preview.keep_position %} <span class="text-xs text-gray-500 dark:text-gray-400">(from page {{ preview.sources.vendor }})</span>{% endif %}</dd>
+    <dt class="text-gray-500 dark:text-gray-400">Receipt date</dt>
+    <dd>{{ preview.values.receipt_date|fdate|default:'—' }}{% if preview.sources.receipt_date and preview.sources.receipt_date != preview.keep_position %} <span class="text-xs text-gray-500 dark:text-gray-400">(from page {{ preview.sources.receipt_date }})</span>{% endif %}</dd>
+    <dt class="text-gray-500 dark:text-gray-400">Amount</dt>
+    <dd>{% if preview.values.amount is not None %}{{ preview.values.currency }} {{ preview.values.amount|floatformat:'2g' }}{% if preview.sources.amount != preview.keep_position %} <span class="text-xs text-gray-500 dark:text-gray-400">(from page {{ preview.sources.amount }}: the receipt whose details win had none)</span>{% endif %}{% else %}—{% endif %}</dd>
+    <dt class="text-gray-500 dark:text-gray-400">Category</dt>
+    <dd>{{ preview.values.category.name|default:'—' }}</dd>
+    <dt class="text-gray-500 dark:text-gray-400">Notes</dt>
+    <dd>{% if preview.notes_from > 1 %}the notes of {{ preview.notes_from }} receipts, one after the other{% elif preview.notes_from == 1 %}the notes of one receipt{% else %}none{% endif %}</dd>
+</dl>
+{% else %}
+<p class="text-sm text-red-600 dark:text-red-400" role="alert">{{ preview_error }}</p>
+{% endif %}

@@ -14,6 +14,7 @@ __all__ = [
     'ExportCostChangedError',
     'ExportInProgressError',
     'ExportPartMissingError',
+    'MergeCostChangedError',
 ]
 
 
@@ -28,3 +29,16 @@ class AccountFrozenError(Exception):
 
 class DailyLimitExceededError(ValidationError):
     """The user already added the maximum number of receipts in the last 24 hours."""
+
+
+class MergeCostChangedError(ValidationError):
+    """Reading a merged receipt again now costs `cost` credits, not what the user confirmed:
+    nothing was merged or charged, and the dialog asks again with the new total."""
+
+    def __init__(self, cost: int) -> None:
+        if cost:
+            text = f'Reading the merged receipt again now costs {cost} credit{"s" if cost != 1 else ""}.'
+        else:
+            text = 'Reading the merged receipt again is now free.'
+        super().__init__(f'{text} Confirm it to continue.')
+        self.cost = cost

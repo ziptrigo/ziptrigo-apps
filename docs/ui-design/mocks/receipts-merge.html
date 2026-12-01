@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Merge receipts - Receipts - ZipTrigo (mock)</title>
+    <link rel="icon" type="image/png" href="../../../apps/core/static/core/images/logo_32x32.png">
+    <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+    <script src="../reference/assets/reference.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <link rel="stylesheet" href="../../../apps/core/static/core/css/site.css">
+</head>
+<!--
+  MOCK for review (issue #383, merge receipts), not wired to anything. The data is made up.
+  The case: a store receipt too long for one photo, emailed in two (or more) emails. Each email made
+  its own receipt: the top half has the store and the date, the bottom half has the total.
+
+  A merged receipt is ONE receipt with SEVERAL FILES ("pages"), in order. Screens, switched with the
+  amber bar:
+    1. Dashboard: a receipt merged automatically (2 pages, "Merged" chip), and the selection bar to
+       merge receipts by hand (tick two or more rows, "Merge into one").
+    2. The merge dialog: which receipt is kept (its details win, empty ones are filled in from the
+       others), the order of the pages, what happens to the others.
+    3. A merged receipt's page: page thumbnails, "Merged from 2 emails" with Split, and
+       "Merge with another receipt..." for the page itself.
+    4. "Merge with another receipt..." from a receipt's page: likely candidates first.
+    5. Split: take pages back out into receipts of their own (undo a wrong merge).
+-->
+<body class="min-h-screen flex flex-col bg-white text-gray-900 dark:bg-gray-900 dark:text-gray-100 font-sans">
+
+    <div class="bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-100 text-sm">
+        <div class="container mx-auto px-4 py-2 flex flex-wrap items-center gap-3">
+            <span class="font-semibold"><i class="fas fa-flask mr-1"></i>Mock</span>
+            <button type="button" data-screen="dashboard" class="underline">1. Dashboard</button>
+            <button type="button" data-screen="merge" class="underline">2. Merge dialog</button>
+            <button type="button" data-screen="detail" class="underline">3. Merged receipt</button>
+            <button type="button" data-screen="pick" class="underline">4. Merge with...</button>
+            <button type="button" data-screen="split" class="underline">5. Split</button>
+            <button type="button" id="mock-theme" class="ml-auto underline">Toggle dark</button>
+        </div>
+    </div>
+
+    <header class="bg-gray-100 dark:bg-gray-800 shadow-sm border border-gray-200 dark:border-gray-700">
+        <nav class="container mx-auto px-4 py-4 flex justify-between items-center">
+            <div class="flex flex-wrap gap-x-6 gap-y-2">
+                <a href="#" class="text-lg font-semibold hover:text-sage-300"><img src="../../../apps/core/static/core/images/logo_32x32.png" alt="" class="inline h-6 w-6 mr-1 align-text-bottom">ZipTrigo</a>
+                <a href="#" class="text-lg hover:text-sage-300 hidden md:inline"><i class="fas fa-receipt mr-1"></i>Receipts</a>
+            </div>
+            <a href="#" class="text-lg hover:text-sage-300"><i class="fas fa-user-circle mr-1"></i>Account</a>
+        </nav>
+    </header>
+
+    <main class="flex-grow">
+    <div class="container mx-auto px-4 py-8 max-w-5xl">
+
+    <!-- ============================ 1. DASHBOARD ============================ -->
+    <section id="screen-dashboard" class="screen">
+        <div class="mb-6 flex flex-wrap items-center justify-between gap-4">
+            <h1 class="text-3xl font-semibold tracking-tight">Receipts</h1>
+            <div class="flex gap-2 text-sm">
+                <a href="#" class="px-3 py-2 rounded-lg bg-gray-100 dark:bg-gray-700">Reports</a>
+                <a href="#" class="px-3 py-2 rounded-lg bg-gray-100 dark:bg-gray-700">Vendors</a>
+                <a href="#" class="px-3 py-2 rounded-lg bg-gray-100 dark:bg-gray-700">Trash</a>
+                <a href="#" class="px-3 py-2 rounded-lg bg-brand-primary text-gray-900">Upload</a>
+            </div>
+        </div>
+
+        <div role="status" class="mb-4 rounded-lg border border-sage-200 bg-sage-50 dark:border-sage-700 dark:bg-sage-700/20 px-4 py-3 text-sm">
+            <i class="fas fa-object-group mr-1 text-sage-600 dark:text-sage-300" aria-hidden="true"></i>
+            <strong>Trader Joe's, 11/28/2026</strong> came in 2 emails 4 minutes apart and looked like one long receipt, so we merged them.
+            <a href="#" data-screen="detail" class="underline">Check it</a> · <a href="#" data-screen="split" class="underline">Split it</a>
+        </div>
+
+        <!-- Selection bar: shown while one or more rows are ticked -->
+        <div class="mb-3 flex flex-wrap items-center gap-3 rounded-lg bg-gray-100 dark:bg-gray-800 px-4 py-2 text-sm">
+            <span><strong>2</strong> selected</span>
+            <button type="button" data-screen="merge" class="btn inline-flex items-center px-3 py-1.5 rounded-lg bg-brand-primary text-gray-900 font-medium"><i class="fas fa-object-group mr-2" aria-hidden="true"></i>Merge into one receipt</button>
+            <button type="button" class="px-3 py-1.5 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-700">Move to trash</button>
+            <button type="button" class="ml-auto underline">Clear</button>
+        </div>
+
+        <div class="rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm overflow-hidden">
+            <table class="w-full text-sm">
+                <thead class="bg-gray-50 dark:bg-gray-800 text-left text-gray-600 dark:text-gray-300">
+                    <tr><th class="px-3 py-2 w-8"><span class="sr-only">Select</span></th><th class="px-3 py-2">Vendor</th><th class="px-3 py-2">Receipt date</th><th class="px-3 py-2 text-right">Amount</th><th class="px-3 py-2">Status</th><th class="px-3 py-2 hidden sm:table-cell">Added</th></tr>
+                </thead>
+                <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                    <tr>
+                        <td class="px-3 py-2"><input type="checkbox" aria-label="Select Trader Joe's"></td>
+                        <td class="px-3 py-2 font-medium"><a href="#" data-screen="detail" class="hover:underline">Trader Joe's</a>
+                            <span class="ml-1 rounded-full px-2 py-0.5 text-xs bg-sage-100 text-sage-700 dark:bg-sage-700/40 dark:text-sage-200"><i class="fas fa-object-group mr-1" aria-hidden="true"></i>2 pages · merged</span></td>
+                        <td class="px-3 py-2">11/28/2026</td><td class="px-3 py-2 text-right tabular-nums">$84.17</td>
+                        <td class="px-3 py-2"><span class="rounded-full px-2 py-0.5 text-xs bg-green-50 text-green-700 dark:bg-green-400/10 dark:text-green-300">Processed</span></td>
+                        <td class="px-3 py-2 hidden sm:table-cell text-gray-500">11/28</td>
+                    </tr>
+                    <tr class="bg-sage-50/60 dark:bg-sage-700/10">
+                        <td class="px-3 py-2"><input type="checkbox" checked aria-label="Select Costco"></td>
+                        <td class="px-3 py-2 font-medium"><a href="#" class="hover:underline">Costco</a></td>
+                        <td class="px-3 py-2">11/26/2026</td><td class="px-3 py-2 text-right tabular-nums text-amber-700 dark:text-amber-300">—</td>
+                        <td class="px-3 py-2"><span class="rounded-full px-2 py-0.5 text-xs bg-amber-50 text-amber-700 dark:bg-amber-400/10 dark:text-amber-300">Needs review</span></td>
+                        <td class="px-3 py-2 hidden sm:table-cell text-gray-500">11/26</td>
+                    </tr>
+                    <tr class="bg-sage-50/60 dark:bg-sage-700/10">
+                        <td class="px-3 py-2"><input type="checkbox" checked aria-label="Select no vendor"></td>
+                        <td class="px-3 py-2 font-medium text-gray-500"><a href="#" class="hover:underline">(no vendor)</a></td>
+                        <td class="px-3 py-2 text-gray-500">—</td><td class="px-3 py-2 text-right tabular-nums">$212.40</td>
+                        <td class="px-3 py-2"><span class="rounded-full px-2 py-0.5 text-xs bg-amber-50 text-amber-700 dark:bg-amber-400/10 dark:text-amber-300">Needs review</span></td>
+                        <td class="px-3 py-2 hidden sm:table-cell text-gray-500">11/26</td>
+                    </tr>
+                    <tr>
+                        <td class="px-3 py-2"><input type="checkbox" aria-label="Select Staples"></td>
+                        <td class="px-3 py-2 font-medium"><a href="#" class="hover:underline">Staples</a></td>
+                        <td class="px-3 py-2">11/20/2026</td><td class="px-3 py-2 text-right tabular-nums">$19.99</td>
+                        <td class="px-3 py-2"><span class="rounded-full px-2 py-0.5 text-xs bg-green-50 text-green-700 dark:bg-green-400/10 dark:text-green-300">Processed</span></td>
+                        <td class="px-3 py-2 hidden sm:table-cell text-gray-500">11/20</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+        <p class="mt-3 text-xs text-gray-500">The Costco rows were not merged automatically: the second one has no vendor. Ticking both and "Merge into one receipt" does it by hand.</p>
+    </section>
+
+    <!-- ============================ 2. MERGE DIALOG ============================ -->
+    <section id="screen-merge" class="screen hidden">
+        <div class="mx-auto max-w-2xl rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-lg" role="dialog" aria-labelledby="merge-title">
+            <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+                <h2 id="merge-title" class="text-lg font-semibold">Merge 2 receipts into one</h2>
+                <p class="text-sm text-gray-600 dark:text-gray-300">For one receipt that came in several photos or emails. The files become the pages of one receipt.</p>
+            </div>
+            <div class="px-6 py-4 space-y-5">
+                <fieldset>
+                    <legend class="text-sm font-medium mb-2">Pages, in order <span class="font-normal text-gray-500">(drag or use the arrows)</span></legend>
+                    <ol class="space-y-2">
+                        <li class="flex items-center gap-3 rounded-lg border border-gray-200 dark:border-gray-700 px-3 py-2">
+                            <span class="drag-handle text-gray-400"><i class="fas fa-grip-vertical"></i></span>
+                            <div class="h-12 w-9 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-xs">1</div>
+                            <div class="flex-1 text-sm"><div class="font-medium">Costco · 11/26/2026 · no amount</div><div class="text-gray-500">IMG_2041.jpg, emailed 11/26 6:02 PM</div></div>
+                            <label class="text-sm flex items-center gap-1"><input type="radio" name="keep" checked> Keep its details</label>
+                        </li>
+                        <li class="flex items-center gap-3 rounded-lg border border-gray-200 dark:border-gray-700 px-3 py-2">
+                            <span class="drag-handle text-gray-400"><i class="fas fa-grip-vertical"></i></span>
+                            <div class="h-12 w-9 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-xs">2</div>
+                            <div class="flex-1 text-sm"><div class="font-medium">(no vendor) · no date · $212.40</div><div class="text-gray-500">IMG_2042.jpg, emailed 11/26 6:03 PM</div></div>
+                            <label class="text-sm flex items-center gap-1"><input type="radio" name="keep"> Keep its details</label>
+                        </li>
+                    </ol>
+                </fieldset>
+                <div class="rounded-lg bg-gray-50 dark:bg-gray-900 px-4 py-3 text-sm">
+                    <div class="font-medium mb-1">The merged receipt will read</div>
+                    <dl class="grid grid-cols-[8rem_1fr] gap-y-1">
+                        <dt class="text-gray-500">Vendor</dt><dd>Costco</dd>
+                        <dt class="text-gray-500">Receipt date</dt><dd>11/26/2026</dd>
+                        <dt class="text-gray-500">Amount</dt><dd>$212.40 <span class="text-xs text-gray-500">(from page 2: page 1 had none)</span></dd>
+                        <dt class="text-gray-500">Category</dt><dd>Groceries</dd>
+                        <dt class="text-gray-500">Notes</dt><dd>both receipts' notes, one after the other</dd>
+                    </dl>
+                </div>
+                <label class="flex items-start gap-2 text-sm"><input type="checkbox" class="mt-1">
+                    <span>Read the merged receipt again with AI, all pages together <span class="text-gray-500">(1 credit)</span></span></label>
+                <p class="text-sm text-gray-600 dark:text-gray-300">The other receipt is folded into this one and stops being listed. Nothing is refunded. You can split the pages apart again later.</p>
+            </div>
+            <div class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex justify-end gap-2">
+                <button type="button" data-screen="dashboard" class="px-4 py-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700">Cancel</button>
+                <button type="button" data-screen="detail" class="btn px-4 py-2 rounded-lg bg-brand-primary text-gray-900 font-medium">Merge 2 receipts</button>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============================ 3. MERGED RECEIPT PAGE ============================ -->
+    <section id="screen-detail" class="screen hidden">
+        <a href="#" data-screen="dashboard" class="text-sm text-sage-600 dark:text-sage-300 hover:underline"><i class="fas fa-arrow-left mr-1"></i>Receipts</a>
+        <h1 class="mt-1 mb-2 text-3xl font-semibold tracking-tight">Trader Joe's <span class="text-base font-normal text-gray-500">11/28/2026</span></h1>
+        <div class="mb-5 rounded-lg border border-sage-200 bg-sage-50 dark:border-sage-700 dark:bg-sage-700/20 px-4 py-3 text-sm flex flex-wrap items-center gap-3">
+            <i class="fas fa-object-group text-sage-600 dark:text-sage-300" aria-hidden="true"></i>
+            <span>Merged automatically from 2 emails (6:02 PM and 6:06 PM): the same store and one of them had no amount.</span>
+            <button type="button" data-screen="split" class="ml-auto underline">Split</button>
+        </div>
+        <div class="grid gap-6 md:grid-cols-2">
+            <div>
+                <div class="aspect-[3/4] rounded-xl bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex items-center justify-center text-gray-400">Page 1 of 2 (top of the receipt)</div>
+                <div class="mt-3 flex items-center gap-2">
+                    <button class="h-16 w-12 rounded border-2 border-sage-400 bg-gray-100 dark:bg-gray-800 text-xs" aria-current="true">1</button>
+                    <button class="h-16 w-12 rounded border border-gray-300 dark:border-gray-600 bg-gray-100 dark:bg-gray-800 text-xs">2</button>
+                    <span class="ml-auto text-sm"><a href="#" class="underline">Download page</a> · <a href="#" class="underline">Download all</a></span>
+                </div>
+            </div>
+            <div class="space-y-3 text-sm">
+                <div><label class="block font-medium mb-1">Vendor *</label><input class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2" value="Trader Joe's"></div>
+                <div><label class="block font-medium mb-1">Receipt date *</label><input class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2" value="11/28/2026"></div>
+                <div><label class="block font-medium mb-1">Amount *</label><input class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2" value="84.17"></div>
+                <div class="flex flex-wrap gap-2 pt-2">
+                    <button class="btn px-4 py-2 rounded-lg bg-brand-primary text-gray-900 font-medium">Save</button>
+                    <button class="px-4 py-2 rounded-lg bg-gray-100 dark:bg-gray-700">Read again (1 credit)</button>
+                    <button data-screen="pick" class="px-4 py-2 rounded-lg bg-gray-100 dark:bg-gray-700"><i class="fas fa-object-group mr-1"></i>Merge with another receipt...</button>
+                    <button class="px-4 py-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700">Move to trash</button>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============================ 4. MERGE WITH... ============================ -->
+    <section id="screen-pick" class="screen hidden">
+        <div class="mx-auto max-w-2xl rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-lg" role="dialog" aria-labelledby="pick-title">
+            <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+                <h2 id="pick-title" class="text-lg font-semibold">Merge Costco, 11/26/2026 with...</h2>
+                <p class="text-sm text-gray-600 dark:text-gray-300">Receipts added within 2 days of this one come first.</p>
+            </div>
+            <div class="px-6 py-4">
+                <input type="search" placeholder="Search vendor, amount, notes" class="mb-3 w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm">
+                <ul class="divide-y divide-gray-100 dark:divide-gray-700 text-sm">
+                    <li class="py-2 flex items-center gap-3"><input type="checkbox" checked><span class="flex-1">(no vendor) · no date · $212.40 <span class="text-gray-500">— added 1 minute after</span></span><span class="rounded-full px-2 py-0.5 text-xs bg-sage-100 text-sage-700 dark:bg-sage-700/40 dark:text-sage-200">Likely</span></li>
+                    <li class="py-2 flex items-center gap-3"><input type="checkbox"><span class="flex-1">Costco · 11/12/2026 · $88.10 <span class="text-gray-500">— added 2 weeks before</span></span></li>
+                    <li class="py-2 flex items-center gap-3"><input type="checkbox"><span class="flex-1">Shell · 11/26/2026 · $41.00 <span class="text-gray-500">— added 3 hours before</span></span></li>
+                </ul>
+            </div>
+            <div class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex justify-end gap-2">
+                <button type="button" data-screen="detail" class="px-4 py-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700">Cancel</button>
+                <button type="button" data-screen="merge" class="btn px-4 py-2 rounded-lg bg-brand-primary text-gray-900 font-medium">Next</button>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============================ 5. SPLIT ============================ -->
+    <section id="screen-split" class="screen hidden">
+        <div class="mx-auto max-w-xl rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-lg" role="dialog" aria-labelledby="split-title">
+            <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+                <h2 id="split-title" class="text-lg font-semibold">Split Trader Joe's, 11/28/2026</h2>
+                <p class="text-sm text-gray-600 dark:text-gray-300">Each page you tick becomes a receipt of its own again, with the details it had before the merge.</p>
+            </div>
+            <ul class="px-6 py-4 space-y-2 text-sm">
+                <li class="flex items-center gap-3"><input type="checkbox" disabled><div class="h-12 w-9 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-xs">1</div><span>Page 1 stays in this receipt</span></li>
+                <li class="flex items-center gap-3"><input type="checkbox" checked><div class="h-12 w-9 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-xs">2</div><span>Page 2 becomes its own receipt ($84.17, no vendor)</span></li>
+            </ul>
+            <div class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex justify-end gap-2">
+                <button type="button" data-screen="detail" class="px-4 py-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700">Cancel</button>
+                <button type="button" data-screen="dashboard" class="btn px-4 py-2 rounded-lg bg-brand-primary text-gray-900 font-medium">Split</button>
+            </div>
+        </div>
+    </section>
+
+    </div>
+    </main>
+
+    <script>
+    (function () {
+        function show(name) {
+            document.querySelectorAll('.screen').forEach(function (s) { s.classList.toggle('hidden', s.id !== 'screen-' + name); });
+        }
+        document.querySelectorAll('[data-screen]').forEach(function (b) {
+            b.addEventListener('click', function (e) { e.preventDefault(); show(b.dataset.screen); });
+        });
+        document.getElementById('mock-theme').addEventListener('click', function () { document.documentElement.classList.toggle('dark'); });
+    })();
+    </script>
+</body>
+</html>

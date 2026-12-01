@@ -16,7 +16,11 @@ from .receipt import (
     CategoryRefSchema,
     FileUrlSchema,
     ReceiptListSchema,
+    ReceiptMergeSchema,
+    ReceiptPageSchema,
     ReceiptSchema,
+    ReceiptSplitResultSchema,
+    ReceiptSplitSchema,
     ReceiptUpdateSchema,
 )
 from .upload import UploadStartSchema, UploadTicketSchema
@@ -48,7 +52,11 @@ __all__ = [
     'ReceiptExportRequestSchema',
     'ReceiptExportSchema',
     'ReceiptListSchema',
+    'ReceiptMergeSchema',
+    'ReceiptPageSchema',
     'ReceiptSchema',
+    'ReceiptSplitResultSchema',
+    'ReceiptSplitSchema',
     'ReceiptUpdateSchema',
     'UploadStartSchema',
     'UploadTicketSchema',

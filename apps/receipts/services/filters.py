@@ -43,6 +43,7 @@ CSV_COLUMNS = (
     'added',
     'original_filename',
     'vendor_as_read',
+    'pages',
 )
 
 
@@ -247,6 +248,7 @@ def iter_csv(user: User, filters: ReceiptFilters | None = None) -> Iterator[str]
                 receipt.created_at.isoformat(),
                 receipt.original_filename,
                 receipt.vendor_extracted,
+                receipt.page_count,
             )
         )
         yield flush()

@@ -27,6 +27,7 @@ from .inbound import (
     InboundMessageStatus,
 )
 from .inbox_code import CODE_ALPHABET, CODE_LENGTH, InboxCode, generate_code
+from .page import MAX_PAGES, ReceiptPage
 from .receipt import (
     EXTRACTED_FIELDS,
     IN_PROGRESS_STATUSES,
@@ -35,6 +36,7 @@ from .receipt import (
     SETTLED_STATUSES,
     DocumentType,
     FailureReason,
+    MergeKind,
     Receipt,
     ReceiptSource,
     ReceiptStatus,
@@ -50,6 +52,7 @@ __all__ = [
     'IN_PROGRESS_STATUSES',
     'MAX_CATEGORY_NAME_LENGTH',
     'MAX_NOTES_LENGTH',
+    'MAX_PAGES',
     'MAX_VENDOR_NAME_LENGTH',
     'REQUIRED_FIELDS',
     'SETTLED_STATUSES',
@@ -62,11 +65,13 @@ __all__ = [
     'InboundMessage',
     'InboundMessageStatus',
     'InboxCode',
+    'MergeKind',
     'Receipt',
     'ReceiptCategory',
     'ReceiptExport',
     'ReceiptExportItem',
     'ReceiptExportPart',
+    'ReceiptPage',
     'ReceiptSource',
     'ReceiptStatus',
     'ReceiptsAccount',

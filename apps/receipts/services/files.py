@@ -17,6 +17,7 @@ from ..models import Receipt
 from .accounts import is_frozen
 from .documents import HEIC, JPEG
 from .errors import AccountFrozenError
+from .pages import PageFile, page_file
 from .storage import get_storage
 
 #: Largest email body (HTML or text) that `get_body_bytes` will load into memory.
@@ -36,54 +37,78 @@ def default_name_for(content_type: str) -> str:
     return {'text/html': 'email.html', 'text/plain': 'email.txt'}.get(content_type, 'receipt')
 
 
-def _default_name(receipt: Receipt) -> str:
-    return default_name_for(receipt.content_type)
-
-
-def file_name(receipt: Receipt) -> str:
+def file_name(receipt: Receipt, page: int = 1) -> str:
     """The name the original file is served under: its uploaded name, or for one that has none (an
-    email body) `_default_name`. Shared by `download_url` and the API's `.../file` answer, so the
-    name a client is told is the name in the download's `Content-Disposition`."""
-    return receipt.original_filename or _default_name(receipt)
+    email body) `default_name_for` its type. Shared by `download_url` and the API's `.../file`
+    answer, so the name a client is told is the name in the download's `Content-Disposition`.
+    `page` (1-based) picks a file of a merged receipt (issue #383); a page the receipt has not is
+    a 404."""
+    found = page_file(receipt, page)
+    return found.original_filename or default_name_for(found.content_type)
 
 
-def download_url(receipt: Receipt) -> str:
-    """A short-lived "Save As" URL for the original file."""
+def download_url(receipt: Receipt, page: int = 1) -> str:
+    """A short-lived "Save As" URL for the original file (page `page` of a merged receipt)."""
+    found = page_file(receipt, page)
     _require_available(receipt)
     return get_storage().presigned_get_url(
-        receipt.file_key,
-        file_name(receipt),
+        found.file_key,
+        found.original_filename or default_name_for(found.content_type),
         disposition='attachment',
     )
 
 
-def preview_url(receipt: Receipt) -> str:
+def preview_url(receipt: Receipt, page: int = 1) -> str:
     """A short-lived URL to show the receipt inline in the browser: the original for a PDF or a
-    JPEG/PNG/WebP image, the stored JPEG rendering for a HEIC one.
+    JPEG/PNG/WebP image, the stored JPEG rendering for a HEIC one (page `page` of a merged
+    receipt).
 
     Raises:
         ValidationError: there is nothing a browser can show inline (an HTML email body is shown
             by its own view, not through S3).
     """
+    found = page_file(receipt, page)
     _require_available(receipt)
-    if receipt.content_type == HEIC:
-        if not receipt.preview_key:
+    if found.content_type == HEIC:
+        if not found.preview_key:
             raise ValidationError('The preview is not ready yet.')
-        key, content_type = receipt.preview_key, JPEG
-    elif receipt.content_type in INLINE_CONTENT_TYPES:
-        key, content_type = receipt.file_key, receipt.content_type
+        key, content_type = found.preview_key, JPEG
+    elif found.content_type in INLINE_CONTENT_TYPES:
+        key, content_type = found.file_key, found.content_type
     else:
         raise ValidationError('This receipt has no inline preview.')
     disposition: Disposition = 'inline'
     return get_storage().presigned_get_url(
         key,
-        receipt.original_filename or 'receipt',
+        found.original_filename or 'receipt',
         disposition=disposition,
         content_type=content_type,
     )
 
 
-def get_body_bytes(receipt: Receipt) -> bytes:
+def thumbnail_url(page: PageFile) -> str | None:
+    """A short-lived inline URL to use as a small picture of `page`, or `None` when it is not an
+    image a browser shows (a PDF, an email body). Signing makes no request; the caller has already
+    checked that the account is not frozen."""
+    if page.content_type == HEIC:
+        key, content_type = page.preview_key, JPEG
+    elif page.content_type in INLINE_CONTENT_TYPES and page.content_type.startswith('image/'):
+        key, content_type = page.file_key, page.content_type
+    else:
+        return None
+    if not key:
+        return None
+    disposition: Disposition = 'inline'
+    return get_storage().presigned_get_url(
+        key,
+        page.original_filename or 'receipt',
+        disposition=disposition,
+        content_type=content_type,
+    )
+
+
+def get_body_bytes(receipt: Receipt, page: int = 1) -> bytes:
     """The stored bytes of an email-body receipt (HTML or text), for the CSP-locked body view."""
+    found = page_file(receipt, page)
     _require_available(receipt)
-    return get_storage().get_object_bytes(receipt.file_key, max_bytes=MAX_BODY_BYTES)
+    return get_storage().get_object_bytes(found.file_key, max_bytes=MAX_BODY_BYTES)

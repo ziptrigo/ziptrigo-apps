@@ -128,6 +128,27 @@ class ReceiptsSettings(models.Model):
         ),
     )
 
+    auto_merge_enabled = cast(
+        bool,
+        models.BooleanField(
+            default=True,
+            db_default=True,
+            help_text='Merge receipts that look like one receipt sent in several emails or '
+            'uploads (same sender, same store, the same amount or one without an amount, close in '
+            'time) into one receipt with several pages. Users can split them again.',
+        ),
+    )
+    auto_merge_window_minutes = cast(
+        int,
+        models.PositiveIntegerField(
+            default=120,
+            db_default=120,
+            validators=[MinValueValidator(1), MaxValueValidator(24 * 60)],
+            help_text='"Close in time" for the automatic merge: two receipts further apart than '
+            'this many minutes (when they were added) are never merged by themselves.',
+        ),
+    )
+
     export_price_per_file = cast(
         int,
         models.PositiveIntegerField(

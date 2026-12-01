@@ -25,7 +25,7 @@ import logging
 import zipfile
 from collections import Counter
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from uuid import UUID
 
@@ -65,6 +65,7 @@ from ..models import (
     ReceiptExport,
     ReceiptExportItem,
     ReceiptExportPart,
+    ReceiptPage,
     ReceiptsSettings,
     ReceiptStatus,
     Vendor,
@@ -172,7 +173,8 @@ def export_url_path(export_id: object) -> str:
 
 def select_rows(user: User, filters: ReceiptFilters | None) -> list[ExportRow]:
     """The files `filters` list: every live receipt with a stored file (the Trash and unfinished
-    uploads never)."""
+    uploads never). A merged receipt (issue #383) is one row per page, so every page is a file of
+    the export (and a line of its CSV)."""
     queryset = (
         filter_receipts(user, filters)
         .exclude(file_key='')
@@ -189,10 +191,26 @@ def select_rows(user: User, filters: ReceiptFilters | None) -> list[ExportRow]:
             'amount',
             'currency',
             'created_at',
+            'page_count',
         )
     )
-    return [
-        ExportRow(
+    rows: list[ExportRow] = []
+    merged: dict[UUID, ExportRow] = {}
+    for (
+        receipt_id,
+        file_key,
+        size_bytes,
+        original_filename,
+        content_type,
+        receipt_date,
+        vendor,
+        document_type,
+        amount,
+        currency,
+        created_at,
+        page_count,
+    ) in queryset.iterator(chunk_size=1000):
+        row = ExportRow(
             receipt_id=receipt_id,
             file_key=file_key,
             size_bytes=size_bytes,
@@ -203,21 +221,28 @@ def select_rows(user: User, filters: ReceiptFilters | None) -> list[ExportRow]:
             amount=amount,
             currency=currency,
             created_at=created_at,
+            page_total=page_count,
         )
-        for (
-            receipt_id,
-            file_key,
-            size_bytes,
-            original_filename,
-            content_type,
-            receipt_date,
-            vendor,
-            document_type,
-            amount,
-            currency,
-            created_at,
-        ) in queryset.iterator(chunk_size=1000)
-    ]
+        rows.append(row)
+        if page_count > 1:
+            merged[receipt_id] = row
+    ids = list(merged)
+    for start in range(0, len(ids), 500):
+        pages = ReceiptPage.objects.filter(receipt_id__in=ids[start : start + 500]).order_by(
+            'receipt_id', 'number'
+        )
+        for page in pages:
+            first = merged[page.receipt_id]
+            rows.append(
+                replace(
+                    first,
+                    file_key=page.file_key,
+                    size_bytes=page.size_bytes,
+                    file_name=page.original_filename or default_name_for(page.content_type),
+                    page_number=page.number,
+                )
+            )
+    return rows
 
 
 def clean_layout(layout: str) -> str:
@@ -373,7 +398,9 @@ def check_export(
 
 
 def _count_files(user: User, filters: ReceiptFilters | None) -> int:
-    return filter_receipts(user, filters).exclude(file_key='').order_by().count()
+    """How many files `select_rows` would list: the receipts' own and every extra page."""
+    receipts = filter_receipts(user, filters).exclude(file_key='').order_by()
+    return receipts.count() + ReceiptPage.objects.filter(receipt__in=receipts.values('pk')).count()
 
 
 def _recheck(

@@ -18,6 +18,7 @@ from .models import (
     Receipt,
     ReceiptExport,
     ReceiptExportPart,
+    ReceiptPage,
     ReceiptsAccount,
     ReceiptsSettings,
 )
@@ -42,6 +43,20 @@ class ReceiptsSettingsAdmin(SingletonSettingsAdmin):
     The storage price is on the Billing settings page, shared with file transfer."""
 
 
+class ReceiptPageInline(admin.TabularInline):
+    """The pages after the first of a merged receipt (issue #383), read-only. The storage keys and
+    the snapshot of the receipt the page came from are not shown."""
+
+    model = ReceiptPage
+    extra = 0
+    can_delete = False
+    fields = ['number', 'original_filename', 'content_type', 'size_bytes', 'merged_at']
+    readonly_fields = fields
+
+    def has_add_permission(self, request: HttpRequest, obj=None) -> bool:
+        return False
+
+
 class ReceiptAdmin(ReadOnlyModelAdmin):
     list_display = [
         'id',
@@ -55,10 +70,11 @@ class ReceiptAdmin(ReadOnlyModelAdmin):
         'failure_reason',
         'source',
         'size_bytes',
+        'page_count',
         'created_at',
         'deleted_at',
     ]
-    list_filter = ['status', 'failure_reason', 'source', 'created_at']
+    list_filter = ['status', 'failure_reason', 'source', 'merge_kind', 'created_at']
     search_fields = [
         'id',
         'user__email',
@@ -69,6 +85,7 @@ class ReceiptAdmin(ReadOnlyModelAdmin):
     ]
     list_select_related = ['user']
     date_hierarchy = 'created_at'
+    inlines = [ReceiptPageInline]
 
 
 class ReceiptExportPartInline(admin.TabularInline):

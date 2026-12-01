@@ -29,6 +29,16 @@ def status_pill(status: str) -> str:
     return pill_html(tone, label, icon=icon)
 
 
+@register.simple_tag
+def pages_chip(receipt) -> str:
+    """The "2 pages - merged" chip of a receipt that has several pages (issue #383); nothing for
+    one with a single page."""
+    pages = getattr(receipt, 'page_count', 1)
+    if pages <= 1:
+        return ''
+    return pill_html('blue', f'{pages} pages \u00b7 merged', icon='fas fa-layer-group')
+
+
 # Shared with every product's exports pages (`apps.core.templatetags.core_ui`); registered here too
 # so the Receipts templates keep loading it from `receipts_ui`.
 register.simple_tag(export_status_pill)

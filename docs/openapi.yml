@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: ZipTrigo API
-  version: 2.26.1
+  version: 2.27.0
   description: API for every ZipTrigo app. Authenticate with a JWT from `/api/auth/login`.
 paths:
   /api/account:
@@ -2082,6 +2082,69 @@ paths:
       - Receipts
       security:
       - JWTAuth: []
+  /api/receipts/receipts/merge:
+    post:
+      operationId: apps_receipts_api_merging_merge
+      summary: Merge
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceiptSchema'
+      description: 'Fold the receipts `ids` (in page order) into one receipt with several pages and return it.
+
+        See the body schema for what survives and what is combined. The receipts that are folded in
+
+        stop existing (their files are the new pages); `POST /receipts/{id}/split` takes pages out
+
+        again. 404 when an id isn''t yours, before anything is merged.'
+      tags:
+      - Receipts
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReceiptMergeSchema'
+        required: true
+      security:
+      - JWTAuth: []
+  /api/receipts/receipts/{receipt_id}/split:
+    post:
+      operationId: apps_receipts_api_merging_split
+      summary: Split
+      parameters:
+      - in: path
+        name: receipt_id
+        schema:
+          format: uuid
+          title: Receipt Id
+          type: string
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceiptSplitResultSchema'
+      description: 'Take pages 2 and up out of a merged receipt: each becomes a receipt of its own again, with
+
+        the details it had before the merge (and is never merged automatically again). The pages that
+
+        stay are numbered again without gaps; page 1 always stays.'
+      tags:
+      - Receipts
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReceiptSplitSchema'
+        required: true
+      security:
+      - JWTAuth: []
   /api/receipts/receipts:
     get:
       operationId: apps_receipts_api_receipts_list_receipts
@@ -2363,6 +2426,13 @@ paths:
           title: Disposition
           type: string
         required: false
+      - in: query
+        name: page
+        schema:
+          default: 1
+          title: Page
+          type: integer
+        required: false
       responses:
         '200':
           description: OK
@@ -2374,7 +2444,12 @@ paths:
 
         `inline` is for showing it in a browser (a PDF or image; a HEIC original is shown as its JPEG
 
-        rendering). 402 while the account is frozen. Never cache the URL; ask again.'
+        rendering). 402 while the account is frozen. Never cache the URL; ask again.
+
+
+        A merged receipt has several files: `page` (1-based, default 1) picks one (`pages` on the
+
+        receipt lists them); a page it does not have is a 404.'
       tags:
       - Receipts
       security:
@@ -11090,28 +11165,33 @@ components:
       - name
       title: CategoryRefSchema
       type: object
-    ReceiptListSchema:
+    ReceiptPageSchema:
+      description: 'One file (page) of a receipt: the receipt''s own is page 1, a merged receipt has more. Fetch
+
+        a page''s file with `GET /receipts/{id}/file?page=N`.'
       properties:
-        count:
-          title: Count
+        number:
+          title: Number
           type: integer
-        limit:
-          title: Limit
+        original_filename:
+          title: Original Filename
+          type: string
+        content_type:
+          title: Content Type
+          type: string
+        size_bytes:
+          title: Size Bytes
           type: integer
-        offset:
-          title: Offset
-          type: integer
-        results:
-          items:
-            $ref: '#/components/schemas/ReceiptSchema'
-          title: Results
-          type: array
+        sha256:
+          title: Sha256
+          type: string
       required:
-      - count
-      - limit
-      - offset
-      - results
-      title: ReceiptListSchema
+      - number
+      - original_filename
+      - content_type
+      - size_bytes
+      - sha256
+      title: ReceiptPageSchema
       type: object
     ReceiptSchema:
       description: 'One receipt, as every read and write endpoint returns it.
@@ -11124,6 +11204,17 @@ components:
         `possible_duplicate_of` is the id of the receipt this one may repeat (cleared once the user
 
         says it is not a duplicate: `duplicate_dismissed`).
+
+
+        A receipt has one or more files, its **pages** (`pages`, in order, page 1 first; `page_count`
+
+        is how many). More than one means receipts were merged (`POST /receipts/merge`, or by
+
+        themselves: `merge_kind` is `auto`, `manual`, or empty for a receipt never merged);
+
+        `original_filename`, `content_type`, `size_bytes` and `sha256` are page 1''s. `POST
+
+        /receipts/{id}/split` takes pages out again.
 
 
         `vendor` is the vendor''s name, as it has always been. `vendor_id` is the user''s vendor it is
@@ -11219,6 +11310,23 @@ components:
             type: string
           title: Missing Fields
           type: array
+        page_count:
+          title: Page Count
+          type: integer
+        pages:
+          items:
+            $ref: '#/components/schemas/ReceiptPageSchema'
+          title: Pages
+          type: array
+        merge_kind:
+          title: Merge Kind
+          type: string
+        merged_at:
+          anyOf:
+          - format: date-time
+            type: string
+          - type: 'null'
+          title: Merged At
         created_at:
           format: date-time
           title: Created At
@@ -11263,11 +11371,122 @@ components:
       - possible_duplicate_of
       - duplicate_dismissed
       - missing_fields
+      - page_count
+      - pages
+      - merge_kind
+      - merged_at
       - created_at
       - updated_at
       - processed_at
       - deleted_at
       title: ReceiptSchema
+      type: object
+    ReceiptMergeSchema:
+      additionalProperties: false
+      description: 'Body for `POST /receipts/merge`: the receipts to fold into one, in page order.
+
+
+        `ids` (2 to 20, a repeat counts once) are in the order the pages are to have; the first receipt
+
+        survives (it keeps its id and its file is page 1) and the others are folded into it and stop
+
+        existing. `keep` says whose details win (one of `ids`; the first by default): every field it
+
+        leaves empty is filled from the next receipt that has it, the notes are joined, and the
+
+        receipt is `processed` when vendor, amount and date are all set, else `needs_review`.
+
+
+        `reread: true` also reads the merged receipt again with the AI, all pages together: the same
+
+        price as `POST /receipts/{id}/reprocess` (402 when the balance can''t pay). `expected_cost` is
+
+        the price you confirmed for it (0 without `reread`): a different price is a 409 naming the real
+
+        one and nothing is merged or charged; left out, any price is accepted.'
+      properties:
+        ids:
+          items:
+            format: uuid
+            type: string
+          maxItems: 20
+          minItems: 2
+          title: Ids
+          type: array
+        keep:
+          anyOf:
+          - format: uuid
+            type: string
+          - type: 'null'
+          title: Keep
+        reread:
+          default: false
+          title: Reread
+          type: boolean
+        expected_cost:
+          anyOf:
+          - minimum: 0
+            type: integer
+          - type: 'null'
+          title: Expected Cost
+      required:
+      - ids
+      title: ReceiptMergeSchema
+      type: object
+    ReceiptSplitResultSchema:
+      description: 'What a split gave: the receipt (with the pages that stayed) and the receipts the pages
+
+        became, in page order, each with the details it had before the merge.'
+      properties:
+        receipt:
+          $ref: '#/components/schemas/ReceiptSchema'
+        created:
+          items:
+            $ref: '#/components/schemas/ReceiptSchema'
+          title: Created
+          type: array
+      required:
+      - receipt
+      - created
+      title: ReceiptSplitResultSchema
+      type: object
+    ReceiptSplitSchema:
+      additionalProperties: false
+      description: 'Body for `POST /receipts/{id}/split`: the pages to take out (2 and up; page 1 stays).'
+      properties:
+        pages:
+          items:
+            type: integer
+          maxItems: 20
+          minItems: 1
+          title: Pages
+          type: array
+      required:
+      - pages
+      title: ReceiptSplitSchema
+      type: object
+    ReceiptListSchema:
+      properties:
+        count:
+          title: Count
+          type: integer
+        limit:
+          title: Limit
+          type: integer
+        offset:
+          title: Offset
+          type: integer
+        results:
+          items:
+            $ref: '#/components/schemas/ReceiptSchema'
+          title: Results
+          type: array
+      required:
+      - count
+      - limit
+      - offset
+      - results
+      title: ReceiptListSchema
       type: object
     ReceiptUpdateSchema:
       additionalProperties: false

@@ -134,6 +134,9 @@ def refusal(receipt: Receipt) -> str | None:
         return "An email's text can't be moved."
     if receipt.status in _BUSY:
         return 'This receipt is being read. Try again in a moment.'
+    if receipt.page_count > 1:
+        # One file moves, not a receipt of several pages: split it first.
+        return 'This receipt has several pages. Split them apart to move one.'
     return None
 
 

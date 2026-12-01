@@ -6,8 +6,9 @@ Command line interface for the receipts JWT API (`/api/receipts/`, issue #98 pha
 of `admin/filetransfer.py`: log in, upload receipts and invoices (PDF, JPG, PNG, HEIC, WebP) with
 direct-to-S3 uploads, list and inspect them, export a CSV, download all their files as zip files
 (`export-files` and its companions, issue #315), look after the vendors the receipts are filed
-under (list, rename, vet, merge), and see or regenerate the inbox address receipts can be emailed
-to.
+under (list, rename, vet, merge), merge the receipts of one long receipt that came in several
+photos or emails into one with several pages, or split them again (`merge`, `split`, issue #383),
+and see or regenerate the inbox address receipts can be emailed to.
 """
 
 import base64
@@ -322,6 +323,17 @@ def _vendor_text(receipt: dict) -> str:
     return f'{name} ({"vetted" if receipt.get("vendor_vetted") else "not vetted"})'
 
 
+def _pages_summary(receipt: dict) -> str:
+    """`3 (merged automatically)` for a receipt of several pages, nothing for one page."""
+    count = receipt.get('page_count', 1)
+    if count <= 1:
+        return ''
+    how = {'auto': 'merged automatically', 'manual': 'merged'}.get(
+        receipt.get('merge_kind', ''), ''
+    )
+    return f'{count} ({how})' if how else str(count)
+
+
 def _same_name(a: str, b: str) -> bool:
     return ' '.join(a.casefold().split()) == ' '.join(b.casefold().split())
 
@@ -444,7 +456,8 @@ def receipts_list(
         table.add_row(
             receipt['id'],
             receipt['receipt_date'] or '',
-            receipt['vendor'] or receipt['original_filename'],
+            (receipt['vendor'] or receipt['original_filename'])
+            + (f' ({receipt["page_count"]} pages)' if receipt.get('page_count', 1) > 1 else ''),
             _amount(receipt),
             category_name,
             receipt['status'],
@@ -534,6 +547,7 @@ def receipts_get(environment: EnvironmentAnnotation, receipt_id: str):
         ('Possible duplicate of', receipt['possible_duplicate_of'] or ''),
         ('Source', receipt['source']),
         ('File', f'{receipt["original_filename"]} ({receipt["size_bytes"]} bytes)'),
+        ('Pages', _pages_summary(receipt)),
         ('Added', receipt['created_at']),
         ('Updated', receipt['updated_at']),
         ('Processed', receipt['processed_at'] or ''),
@@ -542,6 +556,13 @@ def receipts_get(environment: EnvironmentAnnotation, receipt_id: str):
     for label, value in rows:
         if value:
             console.print(f'[cyan]{label}:[/cyan] {value}', highlight=False)
+    if receipt.get('page_count', 1) > 1:
+        for page in receipt['pages']:
+            console.print(
+                f'  [cyan]Page {page["number"]}:[/cyan] {escape(page["original_filename"])} '
+                f'({page["content_type"]}, {page["size_bytes"]} bytes)',
+                highlight=False,
+            )
 
 
 @app.command(name='export')
@@ -827,6 +848,143 @@ def receipts_vendor_merge(
     )
     _raise_for_api_error(response)
     logger.info(f'Merged: {_vendor_summary(response.json())}.')
+
+
+# -- Merging receipts into one with several pages (issue #383) ------------------------------------
+
+
+def _cost_from_conflict(response) -> int | None:
+    """The cost a 409 of `POST /receipts/merge` names (`Send expected_cost=N to confirm it.`)."""
+    import re
+
+    match = re.search(r'expected_cost=(\d+)', _error_text(response, hints=False))
+    return int(match.group(1)) if response.status_code == 409 and match else None
+
+
+def _receipt_line(receipt: dict) -> str:
+    """One line to tell receipts apart: vendor, date, amount and how many pages it has."""
+    pages = f', {receipt["page_count"]} pages' if receipt.get('page_count', 1) > 1 else ''
+    return (
+        f'{receipt["id"]}  {receipt["vendor"] or "(no vendor)"}, '
+        f'{receipt["receipt_date"] or "no date"}, {_amount(receipt) or "no amount"}{pages}'
+    )
+
+
+@app.command(name='merge')
+def receipts_merge(
+    environment: EnvironmentAnnotation,
+    receipt_ids: list[str] = typer.Argument(
+        ..., help='The receipts to merge, in page order (at least two; the first one survives).'
+    ),
+    keep: str | None = typer.Option(
+        None, '--keep', help='The receipt whose details win (one of the ids; the first by default).'
+    ),
+    read_again: bool = typer.Option(
+        False,
+        '--read-again',
+        help='Also read the merged receipt again with AI, all pages together (the same price as '
+        'a re-run, which you confirm).',
+    ),
+    yes: bool = typer.Option(False, '--yes', '-y', help='Do not ask for confirmation.'),
+):
+    """
+    Merge receipts into one receipt with several pages: for a receipt that came in two or more
+    photos or emails. The first receipt keeps its id and its file becomes page 1; the others are
+    folded into it and stop being listed (their files become the next pages). What the merged
+    receipt reads is combined: the details of `--keep` win and every empty field is filled from the
+    others, the notes are joined. `receipts split` takes pages out again.
+
+    Example:
+        receipts merge local 1b6e2f4a-... 7c9d0e1b-...
+        receipts merge local <first> <second> <third> --keep <second> --read-again
+    """
+    select_environment(environment)
+    headers = get_headers(CLI)
+    ids = list(dict.fromkeys(receipt_ids))
+    if len(ids) < 2:
+        raise _fail('Give at least two receipts to merge.')
+    if keep is not None and keep not in ids:
+        raise _fail('--keep must be one of the receipts to merge.')
+
+    if not yes:
+        # Show what the ids are before asking (and fail on a wrong one before the question).
+        for number, receipt_id in enumerate(ids, start=1):
+            lookup = _request('get', api_url(f'/receipts/receipts/{receipt_id}'), headers=headers)
+            _raise_for_api_error(lookup)
+            _say(f'Page {number}: {_receipt_line(lookup.json())}')
+
+    body: dict = {'ids': ids, 'reread': read_again}
+    if keep is not None:
+        body['keep'] = keep
+    cost = 0
+    if read_again and not yes:
+        # Ask the server what the re-read costs: an `expected_cost` of 0 is refused (nothing done
+        # or charged) with the real price when it is not free.
+        probe = _request(
+            'post',
+            api_url('/receipts/receipts/merge'),
+            json={**body, 'expected_cost': 0},
+            headers=headers,
+        )
+        found = _cost_from_conflict(probe)
+        if found is None:
+            _raise_for_api_error(probe)
+            _say(f'Merged into {probe.json()["id"]}.')
+            return
+        cost = found
+    if not yes and not typer.confirm(
+        'The receipts are folded into the first one'
+        + (f' and it is read again for {_credits(cost)}' if cost else '')
+        + '. Merge?'
+    ):
+        logger.info('Cancelled.')
+        raise typer.Exit(1)
+    if read_again and not yes:
+        body['expected_cost'] = cost
+    response = _request('post', api_url('/receipts/receipts/merge'), json=body, headers=headers)
+    _raise_for_api_error(response)
+    merged = response.json()
+    _say(f'Merged into {merged["id"]}: {merged["page_count"]} pages, {merged["status"]}.')
+
+
+@app.command(name='split')
+def receipts_split(
+    environment: EnvironmentAnnotation,
+    receipt_id: str,
+    pages: list[int] = typer.Argument(
+        ..., help='The page numbers to take out (2 and up: page 1 stays).'
+    ),
+    yes: bool = typer.Option(False, '--yes', '-y', help='Do not ask for confirmation.'),
+):
+    """
+    Take pages out of a merged receipt: each becomes a receipt of its own again, with the details
+    it had before the merge (and is not merged automatically again).
+
+    Example:
+        receipts split local 1b6e2f4a-... 2
+        receipts split local 1b6e2f4a-... 2 3 --yes
+    """
+    select_environment(environment)
+    chosen = sorted(set(pages))
+    if 1 in chosen:
+        raise _fail('Page 1 stays in the receipt: give pages 2 and up.')
+    if not yes and not typer.confirm(
+        f'Page{"" if len(chosen) == 1 else "s"} {", ".join(map(str, chosen))} become receipts of '
+        'their own. Split?'
+    ):
+        logger.info('Cancelled.')
+        raise typer.Exit(1)
+    response = _request(
+        'post',
+        api_url(f'/receipts/receipts/{receipt_id}/split'),
+        json={'pages': chosen},
+        headers=get_headers(CLI),
+    )
+    _raise_for_api_error(response)
+    result = response.json()
+    for created in result['created']:
+        _say(f'New receipt: {_receipt_line(created)}')
+    _say(f'{result["receipt"]["id"]} now has {result["receipt"]["page_count"]} page(s).')
 
 
 @app.command(name='inbox')

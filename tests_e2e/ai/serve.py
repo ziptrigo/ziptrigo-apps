@@ -80,6 +80,14 @@ for email, name, confirmed, credits, superuser in {ACCOUNTS!r}:
         add_credits(user, credits, description='e2e seed', source='e2e')
 
 BillingSettings.objects.filter(pk=billing_settings.pk).update(welcome_credits=welcome_credits)
+
+# The fake AI reads every file as the same Staples receipt, so with the automatic merge of receipts
+# (issue #383) on, every receipt a case adds would fold into the last one. It is off here; RCPT-79
+# turns it on in the admin to test it.
+from apps.receipts.models import ReceiptsSettings
+
+ReceiptsSettings.load()
+ReceiptsSettings.objects.filter(pk=1).update(auto_merge_enabled=False)
 """
 
 POSTGRES_HELP = 'docker compose -f docker-compose.postgres.yml up -d'

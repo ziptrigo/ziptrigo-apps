@@ -317,6 +317,9 @@ class ExtractionRequest:
     categories: list[str]
     images: list[ImagePart] = field(default_factory=list)
     text: str = ''
+    #: More than 1 for a merged receipt (issue #383): the images and the text are its pages, in
+    #: order, and the model is told they are one receipt.
+    pages: int = 1
 
 
 class AIClient(Protocol):
@@ -330,6 +333,15 @@ def build_messages(request: ExtractionRequest) -> list[dict[str, Any]]:
     content: list[dict[str, Any]] = [
         {'type': 'text', 'text': f'Categories to choose from:\n{categories}'}
     ]
+    if request.pages > 1:
+        content.append(
+            {
+                'type': 'text',
+                'text': f'This receipt came in {request.pages} parts (photos, scans or emails), '
+                'in order: the pages below are consecutive parts of ONE receipt, so read them '
+                'together and report that single receipt (its total is usually on the last part).',
+            }
+        )
     if request.text:
         content.append({'type': 'text', 'text': f'Document text:\n---\n{request.text}\n---'})
     for image in request.images:

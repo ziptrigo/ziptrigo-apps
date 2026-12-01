@@ -16,19 +16,26 @@ def cost_section(user: User) -> CostSection:
             'per file',
             "Charged when a file is uploaded or emailed in. A file that can't be read is refunded.",
         ),
-        charge('Re-run a receipt', config.price_per_file, 'per run', 'You confirm the cost first.'),
+        charge(
+            'Re-run a receipt',
+            config.price_per_file,
+            'per run',
+            'You confirm the cost first. Also what reading a merged receipt again, all its pages '
+            'together, costs.',
+        ),
         charge(
             'Download all files as zip',
             config.export_price_per_file,
             'per file',
-            f'You confirm the cost first. Kept for {config.export_retention_days} days.',
+            f'You confirm the cost first. A merged receipt counts each page. Kept for '
+            f'{config.export_retention_days} days.',
         ),
         storage(
             'Store receipts',
             'Originals, previews and the emails they came in, receipts in the Trash included.',
             unit='per day',
         ),
-        free('Edit, search, export to CSV, vendors and categories'),
+        free('Edit, search, merge and split receipts, export to CSV, vendors and categories'),
     ]
 
     # Read only: opening the Costs page must not create a Receipts account.

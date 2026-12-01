@@ -7,6 +7,7 @@ validation and billing rules apply either way. See `common.py` for the status co
 
 from uuid import UUID
 
+from django.db.models import prefetch_related_objects
 from ninja.errors import HttpError
 
 from apps.core import ratelimit
@@ -67,12 +68,11 @@ def list_receipts(
     with mapped_errors():
         queryset = filter_receipts(request.auth, filters, trashed=trashed)
     queryset = queryset.select_related('category', 'vendor_ref')
-    return {
-        'count': queryset.count(),
-        'limit': limit,
-        'offset': offset,
-        'results': list(queryset[offset : offset + limit]),
-    }
+    results = list(queryset[offset : offset + limit])
+    # The pages of the merged receipts on the page, in one query for all of them; a page of
+    # receipts that were never merged needs none.
+    prefetch_related_objects([r for r in results if r.page_count > 1], 'pages')
+    return {'count': queryset.count(), 'limit': limit, 'offset': offset, 'results': results}
 
 
 @router.get('/receipts/{receipt_id}', response=ReceiptSchema)
@@ -128,22 +128,25 @@ def dismiss_duplicate(request, receipt_id: UUID):
 
 
 @router.get('/receipts/{receipt_id}/file', response=FileUrlSchema)
-def receipt_file(request, receipt_id: UUID, disposition: str = 'attachment'):
+def receipt_file(request, receipt_id: UUID, disposition: str = 'attachment', page: int = 1):
     """A short-lived presigned URL for the original file: `attachment` (default) downloads it,
     `inline` is for showing it in a browser (a PDF or image; a HEIC original is shown as its JPEG
-    rendering). 402 while the account is frozen. Never cache the URL; ask again."""
+    rendering). 402 while the account is frozen. Never cache the URL; ask again.
+
+    A merged receipt has several files: `page` (1-based, default 1) picks one (`pages` on the
+    receipt lists them); a page it does not have is a 404."""
     receipt = owned_receipt(request, receipt_id)
     if disposition not in ('inline', 'attachment'):
         raise HttpError(400, 'disposition must be inline or attachment.')
     with mapped_errors():
         url = (
-            services.preview_url(receipt)
+            services.preview_url(receipt, page)
             if disposition == 'inline'
-            else services.download_url(receipt)
+            else services.download_url(receipt, page)
         )
     return {
         'url': url,
         'disposition': disposition,
-        'filename': services.file_name(receipt),
+        'filename': services.file_name(receipt, page),
         'expires_in': GET_URL_EXPIRES_SECONDS,
     }

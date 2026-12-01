@@ -37,20 +37,22 @@
 </div>
 {% endif %}
 
+{% include 'receipts/partials/merge_banner.html' %}
 {% include 'receipts/partials/duplicate_banner.html' %}
 
 <div class="grid gap-6 md:grid-cols-2">
     <!-- Preview and source (stacked above the form on phones) -->
     <div class="min-w-0">
+        {% if pages %}{% include 'receipts/partials/page_strip.html' %}{% endif %}
         <div id="receipt-preview">
             {% include 'receipts/partials/detail_preview.html' %}
         </div>
 
         <div class="mt-4 flex flex-wrap items-center gap-3">
             {% if can_download %}
-            <a href="{% url 'receipts:download' receipt.pk %}"
+            <a href="{% url 'receipts:download' receipt.pk %}{% if page.number > 1 %}?page={{ page.number }}{% endif %}"
                class="btn inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700">
-                <i class="fas fa-download mr-2" aria-hidden="true"></i>Download original
+                <i class="fas fa-download mr-2" aria-hidden="true"></i>Download {% if page_total > 1 %}page {{ page.number }}{% else %}original{% endif %}
             </a>
             {% endif %}
             {% if preview.url and preview.kind != 'body' %}
@@ -70,19 +72,19 @@
                 Source: uploaded
                 {% endif %}
             </p>
-            {% if receipt.original_filename %}
+            {% if page.original_filename %}
             {% comment %} The file's name, renamed in place: the box holds the name without the extension, which is kept
                (`services.actions.rename_file`). A refusal goes to #receipt-file-msg. {% endcomment %}
             <div x-data="{ renaming: false }" id="receipt-file-name">
                 <p x-show="!renaming" class="flex flex-wrap items-baseline gap-x-2">
                     <span>File:</span>
-                    <span class="text-gray-700 dark:text-gray-300 break-all">{{ receipt.original_filename }}</span>
-                    {% if not receipt.deleted_at %}
+                    <span class="text-gray-700 dark:text-gray-300 break-all">{{ page.original_filename }}</span>
+                    {% if not receipt.deleted_at and page.number == 1 %}
                     <button type="button" @click="renaming = true" aria-label="Rename {{ receipt.original_filename }}"
                             class="text-sage-600 dark:text-sage-300 hover:underline">Rename</button>
                     {% endif %}
                 </p>
-                {% if not receipt.deleted_at %}
+                {% if not receipt.deleted_at and page.number == 1 %}
                 <form x-show="renaming" style="display: none" method="post" action="{% url 'receipts:rename-file' receipt.pk %}"
                       hx-post="{% url 'receipts:rename-file' receipt.pk %}" hx-disabled-elt="find button[type='submit']"
                       @keydown.escape="renaming = false; $el.reset(); document.getElementById('receipt-file-msg').replaceChildren()"
@@ -131,9 +133,12 @@
 
 {# Where the vendor field's "Rename vendor..." dialog is loaded. #}
 <div id="vendor-modal"></div>
+{# Where the merge picker and the split dialog are loaded (`?split=1`, from the dashboard's notice, opens the split dialog). #}
+<div id="merge-modal"{% if open_split and can_merge and receipt.page_count > 1 %} hx-get="{% url 'receipts:split' receipt.pk %}" hx-trigger="load" hx-target="this" hx-swap="innerHTML"{% endif %}></div>
 </div>
 {% endblock %}
 
 {% block receipts_js %}
 <script src="{% static 'vendors/js/vendor_combobox.js' %}"></script>
+<script src="{% static 'receipts/js/merge.js' %}"></script>
 {% endblock %}

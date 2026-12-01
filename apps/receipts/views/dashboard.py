@@ -36,6 +36,7 @@ from ..services import (
     iter_csv,
     vendor_counts,
 )
+from ..services.merging import unseen_auto_merges
 from .common import render_page
 
 #: Automatic refreshes of the list while something is still being processed (every 3 s, so about
@@ -169,6 +170,8 @@ def dashboard(request: AuthenticatedHttpRequest) -> HttpResponse:
             # The custom range's two fields are disabled (not sent) until "Custom" is picked.
             'dates_disabled': parsed.date_range != 'custom',
             'form_values': parsed.params,
+            # Receipts merged by themselves that the user has not looked at (issue #383).
+            'merge_notices': unseen_auto_merges(request.user),
         }
     )
     return render_page(request, 'receipts/dashboard.html', context)

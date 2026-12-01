@@ -1,0 +1,10 @@
+{% comment %} The "Merge into one receipt" dialog (issue #383), fetched into #merge-modal. The overlay is the `fragmentModal`
+   component (Escape, a click on the backdrop and Cancel close it); the form is its own partial, so that a changed
+   price can be swapped in place. {% endcomment %}
+<div x-data="fragmentModal" @keydown.escape.window="close()" @click.self="close()" data-merge-overlay
+     class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 dark:bg-black/70">
+    <div role="dialog" aria-modal="true" aria-labelledby="merge-modal-title"
+         class="max-h-[90vh] w-full max-w-2xl mx-4 overflow-y-auto rounded-2xl bg-white dark:bg-gray-800 shadow-2xl">
+        {% include 'receipts/partials/merge_form.html' %}
+    </div>
+</div>

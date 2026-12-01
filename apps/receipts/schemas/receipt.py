@@ -5,7 +5,7 @@ from datetime import date, datetime
 from uuid import UUID
 
 from ninja import Schema
-from pydantic import ConfigDict
+from pydantic import ConfigDict, Field
 
 
 class CategoryRefSchema(Schema):
@@ -15,6 +15,17 @@ class CategoryRefSchema(Schema):
     name: str
 
 
+class ReceiptPageSchema(Schema):
+    """One file (page) of a receipt: the receipt's own is page 1, a merged receipt has more. Fetch
+    a page's file with `GET /receipts/{id}/file?page=N`."""
+
+    number: int
+    original_filename: str
+    content_type: str
+    size_bytes: int
+    sha256: str
+
+
 class ReceiptSchema(Schema):
     """One receipt, as every read and write endpoint returns it.
 
@@ -22,6 +33,12 @@ class ReceiptSchema(Schema):
     (`"42.10"`), never a float, so no client rounds it; it is `null` until one is set.
     `possible_duplicate_of` is the id of the receipt this one may repeat (cleared once the user
     says it is not a duplicate: `duplicate_dismissed`).
+
+    A receipt has one or more files, its **pages** (`pages`, in order, page 1 first; `page_count`
+    is how many). More than one means receipts were merged (`POST /receipts/merge`, or by
+    themselves: `merge_kind` is `auto`, `manual`, or empty for a receipt never merged);
+    `original_filename`, `content_type`, `size_bytes` and `sha256` are page 1's. `POST
+    /receipts/{id}/split` takes pages out again.
 
     `vendor` is the vendor's name, as it has always been. `vendor_id` is the user's vendor it is
     filed under (`GET /vendors/{id}`; `null` while no vendor was read) and `vendor_vetted` whether
@@ -53,10 +70,29 @@ class ReceiptSchema(Schema):
     possible_duplicate_of: UUID | None
     duplicate_dismissed: bool
     missing_fields: list[str]
+    page_count: int
+    pages: list[ReceiptPageSchema]
+    merge_kind: str
+    merged_at: datetime | None
     created_at: datetime
     updated_at: datetime
     processed_at: datetime | None
     deleted_at: datetime | None
+
+    @staticmethod
+    def resolve_pages(obj) -> list[dict]:
+        from ..services.pages import list_pages
+
+        return [
+            {
+                'number': page.number,
+                'original_filename': page.original_filename,
+                'content_type': page.content_type,
+                'size_bytes': page.size_bytes,
+                'sha256': page.sha256,
+            }
+            for page in list_pages(obj)
+        ]
 
     @staticmethod
     def resolve_vendor_id(obj) -> int | None:
@@ -134,3 +170,42 @@ class FileUrlSchema(Schema):
     disposition: str
     filename: str
     expires_in: int
+
+
+class ReceiptMergeSchema(Schema):
+    """Body for `POST /receipts/merge`: the receipts to fold into one, in page order.
+
+    `ids` (2 to 20, a repeat counts once) are in the order the pages are to have; the first receipt
+    survives (it keeps its id and its file is page 1) and the others are folded into it and stop
+    existing. `keep` says whose details win (one of `ids`; the first by default): every field it
+    leaves empty is filled from the next receipt that has it, the notes are joined, and the
+    receipt is `processed` when vendor, amount and date are all set, else `needs_review`.
+
+    `reread: true` also reads the merged receipt again with the AI, all pages together: the same
+    price as `POST /receipts/{id}/reprocess` (402 when the balance can't pay). `expected_cost` is
+    the price you confirmed for it (0 without `reread`): a different price is a 409 naming the real
+    one and nothing is merged or charged; left out, any price is accepted.
+    """
+
+    model_config = ConfigDict(extra='forbid')
+
+    ids: list[UUID] = Field(min_length=2, max_length=20)
+    keep: UUID | None = None
+    reread: bool = False
+    expected_cost: int | None = Field(default=None, ge=0)
+
+
+class ReceiptSplitSchema(Schema):
+    """Body for `POST /receipts/{id}/split`: the pages to take out (2 and up; page 1 stays)."""
+
+    model_config = ConfigDict(extra='forbid')
+
+    pages: list[int] = Field(min_length=1, max_length=20)
+
+
+class ReceiptSplitResultSchema(Schema):
+    """What a split gave: the receipt (with the pages that stayed) and the receipts the pages
+    became, in page order, each with the details it had before the merge."""
+
+    receipt: ReceiptSchema
+    created: list[ReceiptSchema]

@@ -73,6 +73,7 @@ from .accounts import add_stored_bytes, get_account
 from .duplicates import refresh_duplicate
 from .emails import lock_inbound_email, queue_attention_email_if_settled
 from .marketplaces import detect as detect_marketplace
+from .pages import PageFile, list_pages
 from .storage import get_storage
 from .vendors import clean_name, drop_if_orphan, match_vendor
 
@@ -204,56 +205,18 @@ def _is_missing_object(exc: ClientError) -> bool:
 
 def _run(receipt: Receipt) -> None:
     config = ReceiptsSettings.load()
-    storage = get_storage()
     attempt_id = receipt.attempt_id
 
-    try:
-        data = storage.get_object_bytes(
-            receipt.file_key, max_bytes=max(config.max_file_bytes, receipt.size_bytes)
-        )
-    except ObjectTooLargeError:
-        _fail(receipt.pk, attempt_id, FailureReason.TOO_LARGE, 'The stored file is too large.')
-        return
-    except ClientError as exc:
-        if _is_missing_object(exc):
-            _fail(receipt.pk, attempt_id, FailureReason.UNREADABLE, 'The stored file is missing.')
-        else:
-            _transient_failure(receipt.pk, attempt_id, 'Could not read the stored file')
-        return
-    except BotoCoreError:
-        _transient_failure(receipt.pk, attempt_id, 'Could not read the stored file')
-        return
-
-    content_type = receipt.content_type or documents.sniff_content_type(data, allow_text=True) or ''
-    try:
-        prepared = documents.prepare_input(
-            data, content_type, max_pdf_pages=config.max_pdf_pages_to_ai
-        )
-    except documents.UnsupportedDocumentError as exc:
-        _fail(receipt.pk, attempt_id, FailureReason.UNSUPPORTED_TYPE, str(exc))
-        return
-    except documents.DocumentTooComplexError as exc:
-        # Over the memory/time budget of `documents.prepare_input` (or a hard size limit): reported
-        # as too large (nothing to retry, a smaller or simpler file is the way out) and refunded
-        # like any file that could not be read. Never log content, only who and why.
-        logger.warning('Receipt %s is too complex to read: %s', receipt.pk, exc)
-        _fail(receipt.pk, attempt_id, FailureReason.TOO_LARGE, str(exc))
-        return
-    except documents.UnreadableDocumentError as exc:
-        _fail(receipt.pk, attempt_id, FailureReason.UNREADABLE, str(exc))
-        return
-    except documents.DocumentChildError as exc:
-        # The child failed in a way that says nothing about the file (it crashed or timed out
-        # without hitting a limit, was signalled from outside, could not start, or is broken):
-        # not a permanent failure of this receipt. Retried like an AI outage, so a hostile file
-        # still ends after `max_ai_attempts` budgets and a mistake in the setup shows up as errors
-        # in the log, not as every receipt failed for good.
-        logger.error('Receipt %s: reading the file failed, will retry: %s', receipt.pk, exc)
-        _transient_failure(receipt.pk, attempt_id, str(exc))
-        return
-
-    if prepared.preview_jpeg and not receipt.preview_key:
-        _store_preview(receipt, prepared.preview_jpeg)
+    # A merged receipt (issue #383) is read as one: every page is prepared on its own (each file
+    # through the sandboxed child, under its own budget) and they go to the AI together.
+    pages = list_pages(receipt)
+    parts: list[documents.PreparedInput] = []
+    for page in pages:
+        prepared_page = _prepare_page(receipt, page, config)
+        if prepared_page is None:
+            return
+        parts.append(prepared_page)
+    prepared = _combine(parts)
 
     categories = list(
         ReceiptCategory.objects.filter(user_id=receipt.user_id).values_list('name', flat=True)
@@ -262,6 +225,7 @@ def _run(receipt: Receipt) -> None:
         categories=categories,
         images=[ai.ImagePart('image/jpeg', jpeg) for jpeg in prepared.images],
         text=prepared.text,
+        pages=len(pages),
     )
     try:
         extracted = ai.get_client().extract(request)
@@ -275,6 +239,94 @@ def _run(receipt: Receipt) -> None:
     _apply_result(
         receipt.pk, attempt_id, extracted, marketplace=_marketplace(receipt, prepared.text)
     )
+
+
+def _prepare_page(
+    receipt: Receipt, page: PageFile, config: ReceiptsSettings
+) -> documents.PreparedInput | None:
+    """Read one stored file of the receipt and prepare it for the AI (a HEIC original also gets its
+    JPEG preview stored). Returns `None` after failing the receipt (or scheduling a retry) when it
+    can't be done: the caller stops."""
+    attempt_id = receipt.attempt_id
+    which = f' of page {page.number}' if page.number > 1 else ''
+    try:
+        data = get_storage().get_object_bytes(
+            page.file_key, max_bytes=max(config.max_file_bytes, page.size_bytes)
+        )
+    except ObjectTooLargeError:
+        _fail(
+            receipt.pk,
+            attempt_id,
+            FailureReason.TOO_LARGE,
+            f'The stored file{which} is too large.',
+        )
+        return None
+    except ClientError as exc:
+        if _is_missing_object(exc):
+            _fail(
+                receipt.pk,
+                attempt_id,
+                FailureReason.UNREADABLE,
+                f'The stored file{which} is missing.',
+            )
+        else:
+            _transient_failure(receipt.pk, attempt_id, f'Could not read the stored file{which}')
+        return None
+    except BotoCoreError:
+        _transient_failure(receipt.pk, attempt_id, f'Could not read the stored file{which}')
+        return None
+
+    content_type = page.content_type or documents.sniff_content_type(data, allow_text=True) or ''
+    try:
+        prepared = documents.prepare_input(
+            data, content_type, max_pdf_pages=config.max_pdf_pages_to_ai
+        )
+    except documents.UnsupportedDocumentError as exc:
+        _fail(receipt.pk, attempt_id, FailureReason.UNSUPPORTED_TYPE, str(exc))
+        return None
+    except documents.DocumentTooComplexError as exc:
+        # Over the memory/time budget of `documents.prepare_input` (or a hard size limit): reported
+        # as too large (nothing to retry, a smaller or simpler file is the way out) and refunded
+        # like any file that could not be read. Never log content, only who and why.
+        logger.warning('Receipt %s is too complex to read: %s', receipt.pk, exc)
+        _fail(receipt.pk, attempt_id, FailureReason.TOO_LARGE, str(exc))
+        return None
+    except documents.UnreadableDocumentError as exc:
+        _fail(receipt.pk, attempt_id, FailureReason.UNREADABLE, str(exc))
+        return None
+    except documents.DocumentChildError as exc:
+        # The child failed in a way that says nothing about the file (it crashed or timed out
+        # without hitting a limit, was signalled from outside, could not start, or is broken):
+        # not a permanent failure of this receipt. Retried like an AI outage, so a hostile file
+        # still ends after `max_ai_attempts` budgets and a mistake in the setup shows up as errors
+        # in the log, not as every receipt failed for good.
+        logger.error('Receipt %s: reading the file failed, will retry: %s', receipt.pk, exc)
+        _transient_failure(receipt.pk, attempt_id, str(exc))
+        return None
+
+    if prepared.preview_jpeg and not page.preview_key:
+        if page.page_id is None:
+            _store_preview(receipt, prepared.preview_jpeg)
+        else:
+            _store_page_preview(receipt, page, prepared.preview_jpeg)
+    return prepared
+
+
+#: A merged receipt sends the AI at most this many page images in all (shared between its pages),
+#: and this much text.
+MAX_AI_IMAGES = 12
+MAX_AI_TEXT_CHARS = 60_000
+
+
+def _combine(parts: list[documents.PreparedInput]) -> documents.PreparedInput:
+    """The prepared pages as one input for the AI: the text of each page under a "[Page N]" line,
+    the images in page order (each page keeps its share of `MAX_AI_IMAGES`). One page is itself."""
+    if len(parts) == 1:
+        return parts[0]
+    share = max(1, MAX_AI_IMAGES // len(parts))
+    texts = [f'[Page {number}]\n{part.text}' for number, part in enumerate(parts, 1) if part.text]
+    images = [image for part in parts for image in part.images[:share]]
+    return documents.PreparedInput(text='\n\n'.join(texts)[:MAX_AI_TEXT_CHARS], images=images)
 
 
 def _marketplace(receipt: Receipt, text: str) -> str | None:
@@ -300,6 +352,25 @@ def _store_preview(receipt: Receipt, jpeg: bytes) -> None:
         # The receipt was purged (or its user deleted) while we were working: nothing references
         # the object we just wrote and nothing bills it, so remove it. (If instead a concurrent run
         # stored the same key first, the row references it and it must stay.)
+        try:
+            get_storage().delete_object(key)
+        except ClientError, BotoCoreError:
+            logger.exception('Could not delete the orphaned preview %s', key)
+
+
+def _store_page_preview(receipt: Receipt, page: PageFile, jpeg: bytes) -> None:
+    """`_store_preview` for a page after the first (a HEIC original in a merged receipt)."""
+    from ..models import ReceiptPage
+    from .storage import preview_key
+
+    key = preview_key(receipt.user_id, page.page_id)
+    get_storage().put_object(key, jpeg, content_type='image/jpeg')
+    stored = ReceiptPage.objects.filter(pk=page.page_id, preview_key='').update(
+        preview_key=key, preview_size_bytes=len(jpeg)
+    )
+    if stored:
+        add_stored_bytes(receipt.user_id, len(jpeg))
+    elif not ReceiptPage.objects.filter(pk=page.page_id, preview_key=key).exists():
         try:
             get_storage().delete_object(key)
         except ClientError, BotoCoreError:
@@ -332,6 +403,7 @@ def _apply_result(
     marketplace: str | None = None,
 ) -> None:
     now = timezone.now()
+    settled = False
     with transaction.atomic():
         receipt = _lock_current(receipt_id, attempt_id)
         if receipt is None:
@@ -362,6 +434,7 @@ def _apply_result(
                 receipt.status = ReceiptStatus.PROCESSED
                 receipt.processed_at = now
             receipt.failure_reason = ''
+            settled = True
             if receipt.deleted_at is None:
                 refresh_duplicate(receipt)
 
@@ -369,6 +442,12 @@ def _apply_result(
         # Only now: until the row is saved it still references the vendor a re-run moved it from.
         drop_if_orphan(left_vendor_id)
         queue_attention_email_if_settled(receipt)
+    if settled:
+        # After the commit, so whichever of two receipts settles last sees the other as settled
+        # (see `services.auto_merge`). Imported here: it imports `actions`, which imports us.
+        from . import auto_merge
+
+        auto_merge.attempt_safely(receipt_id)
 
 
 def _fill_fields(

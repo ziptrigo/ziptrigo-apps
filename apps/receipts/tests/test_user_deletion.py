@@ -171,3 +171,22 @@ def test_cleanup_gives_up_after_the_last_retry_and_says_where_the_objects_are(
     assert receipt.file_key in fake_storage.objects
     assert 'Giving up' in caplog.text
     assert user_prefix(funded_user.pk) in caplog.text
+
+
+def test_deleting_a_user_with_a_merged_receipt_deletes_its_pages_and_their_objects(
+    funded_user, fake_storage, make_receipt, django_capture_on_commit_callbacks
+):
+    from ..models import ReceiptPage
+    from ..services.merging import merge_receipts
+    from .merge_support import distinct_jpeg, settled
+
+    first = settled(make_receipt, vendor='A', data=distinct_jpeg(1))
+    second = settled(make_receipt, vendor='A', data=distinct_jpeg(2))
+    merged = merge_receipts(funded_user, [first.pk, second.pk])
+    page = ReceiptPage.objects.get(receipt=merged)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        funded_user.delete()
+
+    assert not ReceiptPage.objects.exists()
+    assert merged.file_key not in fake_storage.objects and page.file_key not in fake_storage.objects
