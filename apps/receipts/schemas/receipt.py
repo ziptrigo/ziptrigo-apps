@@ -38,7 +38,8 @@ class ReceiptSchema(Schema):
     is how many). More than one means receipts were merged (`POST /receipts/merge`, or by
     themselves: `merge_kind` is `auto`, `manual`, or empty for a receipt never merged);
     `original_filename`, `content_type`, `size_bytes` and `sha256` are page 1's. `POST
-    /receipts/{id}/split` takes pages out again.
+    /receipts/{id}/split` takes pages out again and `POST /receipts/{id}/pages/reorder` puts them in
+    another order.
 
     `vendor` is the vendor's name, as it has always been. `vendor_id` is the user's vendor it is
     filed under (`GET /vendors/{id}`; `null` while no vendor was read) and `vendor_vetted` whether
@@ -228,6 +229,16 @@ class ReceiptSplitSchema(Schema):
     model_config = ConfigDict(extra='forbid')
 
     pages: list[int] = Field(min_length=1, max_length=20)
+
+
+class ReceiptPageOrderSchema(Schema):
+    """Body for `POST /receipts/{id}/pages/reorder`: the receipt's **current** page numbers in the
+    order the pages are to have (`[2, 1, 3]` makes the file that was page 2 the first page). Every
+    page number from 1 to `page_count` exactly once."""
+
+    model_config = ConfigDict(extra='forbid')
+
+    order: list[int] = Field(min_length=2, max_length=20)
 
 
 class ReceiptSplitResultSchema(Schema):

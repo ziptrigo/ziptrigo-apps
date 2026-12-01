@@ -139,6 +139,7 @@
 {% endblock %}
 
 {% block receipts_js %}
+{% if can_reorder %}{% include 'core/partials/sortable_script.html' %}{% endif %}
 <script src="{% static 'vendors/js/vendor_combobox.js' %}"></script>
 <script src="{% static 'receipts/js/merge.js' %}"></script>
 {% endblock %}

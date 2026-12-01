@@ -415,6 +415,10 @@ def merge_receipts(
             raise ValidationError(CHANGED_MESSAGE)
 
         survivor, absorbed = ordered[0], ordered[1:]
+        if not survivor.first_page_origin:
+            # What page 1 was before this merge, kept with its file so that putting the pages in
+            # another order (`services.page_order`) and splitting still restore it.
+            survivor.first_page_origin = snapshot(survivor)
         keep = locked[plan.keep_id]
         precedence = [keep, *(r for r in ordered if r is not keep)]
         values = combine(precedence)
@@ -461,6 +465,7 @@ def merge_receipts(
         survivor.save(
             update_fields=[
                 *values.keys(),
+                'first_page_origin',
                 'failure_reason',
                 'status',
                 'processed_at',
@@ -582,7 +587,14 @@ def split_receipt(receipt: Receipt, numbers: list[Any]) -> SplitResult:
             locked.merged_at = None
             locked.merge_seen_at = None
             locked.last_page_at = None
-            update_fields += ['merge_kind', 'merged_at', 'merge_seen_at', 'last_page_at']
+            locked.first_page_origin = {}  # one page again: the next merge takes a new snapshot
+            update_fields += [
+                'merge_kind',
+                'merged_at',
+                'merge_seen_at',
+                'last_page_at',
+                'first_page_origin',
+            ]
         else:
             locked.merge_seen_at = locked.merge_seen_at or now
             update_fields.append('merge_seen_at')

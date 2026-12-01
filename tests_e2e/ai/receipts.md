@@ -25,7 +25,7 @@ downloads (XLSX, CSV, PDF) and `GET /api/receipts/reports`. RCPT-78: **Move to W
 file that landed here moved into W-9 Tracker in one step. RCPT-79 to RCPT-84: **merging receipts** (issue #383): one
 receipt that came in several photos or emails, merged by hand from the dashboard or a receipt's page, split again, merged
 by itself (the automatic merge), what happens to its pages in the Trash and in "Download files", and the same through the
-JWT API and the CLI.
+JWT API and the CLI. RCPT-85: putting the pages of a merged receipt in another order (drag and drop, keyboard, API, CLI).
 
 Out of scope: inbound email through real SES (the shell steps feed `.eml` files to the real intake
 instead), the rest of the JWT API and the CLI (only the exports', RCPT-71 and RCPT-72), rate limits (off on this server), real AI extraction, and anything
@@ -1568,6 +1568,25 @@ ambiguity of two candidates are unit-tested: `apps/receipts/tests/test_merge_rul
 | 6 | `POST /api/receipts/receipts/<A>/split` with `{"pages": [2]}`; then with `{"pages": [1]}`, `{"pages": [9]}` and `{"pages": []}`. | 200 `{receipt, created}` (the receipt with one page less, and the new receipt with the details its page had, `needs_review` where it lacked vendor or date); 400 `Page 1 stays in this receipt: choose pages 2 and up to split off.`; 400 `This receipt has no such page.`; 422. |
 | 7 | `inv receipts merge local <A> <B> <C>`, answer `y`. | It lists `Page 1:`, `Page 2:`, `Page 3:` with each id, vendor, date and amount, asks `The receipts are folded into the first one. Merge?`, then `Merged into <A>: 3 pages, processed.`. `inv receipts get local <A>` shows `Pages: 3 (merged)` and a `Page N:` line per file; `inv receipts list local` shows `(3 pages)` after the vendor. |
 | 8 | `inv receipts split local <A> 2 3` (answer `y`), then `inv receipts merge local <A> <B> --read-again`. | `New receipt: <id>  ...` per page and `<A> now has 1 page(s).`; the second first asks the server for the price (`POST .../merge/quote`), then asks `The receipts are folded into the first one and it is read again for 1 credit. Merge?` (**before** anything is written; with the re-read free in **Receipts settings** it still asks `The receipts are folded into the first one. Merge?`, and answering `n` merges nothing) and the balance drops by 1. `inv receipts split local <A> 1` says `Page 1 stays in the receipt: give pages 2 and up.` without a request. |
+
+### RCPT-85 Put the pages of a merged receipt in another order
+
+**Purpose:** the page thumbnails can be dragged into another order; the files, not the details, move (issue #383 follow-up).
+**Preconditions:** RCPT-79; a merged receipt `M` of 3 pages (`A` first, then `B`, then `C`, distinct images); a second receipt `S` with one page.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Open `M`. | Under "Page 1 of 3" the thumbnails 1, 2, 3 each have a small grip handle in a corner (`Move page N`). `S`'s page has no strip and no handles. |
+| 2 | Drag thumbnail 2 (by its handle) in front of thumbnail 1. | The page reloads at `?page=1` showing `B`'s image; "Page 1 of 3"; the thumbnails now show `B`, `A`, `C`. The vendor, amount and date of the receipt are unchanged and the balance too; no "Reading your receipt" panel appears. |
+| 3 | Open page 2 (`A`), then drag thumbnail 3 in front of thumbnail 2. | The page reloads on the file that was shown (`A`), now at `?page=3`, "Page 3 of 3". |
+| 4 | Focus a handle with Tab, press the right arrow key, wait a moment. | The thumbnail moves one place later (a polite announcement says where), one save is made after the burst, and the page reloads showing the same file at its new number. At the last place the arrow announces `already last.` |
+| 5 | **Download files** for the date range of `M`, open the zip. | `M`'s files are `Page 1 - ...`, `Page 2 - ...`, `Page 3 - ...` in the **new** order (and the `receipts.csv` lines too). |
+| 6 | **Split**, tick pages 2 and 3. | The two receipts restored have the details each file had **before the merge** (also the file that used to be page 1 of `M`), whichever place it was moved to; `M` keeps the file now at page 1. |
+| 7 | Open a link to an old receipt id of a file that was moved to the front (`/receipts/<B's old id>/`). | It redirects to `M`. |
+| 8 | In the console as `qa.other`, `fetch` `POST /receipts/<M>/pages/reorder/` with `order=2&order=1&order=3` and the CSRF header. | **404**; nothing changes. As `F`, post `order=1&order=1&order=3` (htmx header): a 422 `Send every page number from 1 to 3 exactly once.` and the thumbnails keep their order. |
+| 9 | Move `M` to the Trash, open it from the Trash. | The strip has no handles. |
+| 10 | `POST /api/receipts/receipts/<M>/pages/reorder` with `{"order": [3, 1, 2]}`; then `{"order": [1, 1, 2]}`, `{"order": [1]}`. | 200 with `pages` listing the files in the new order and `original_filename` of page 1 following it; 400 `Send every page number from 1 to 3 exactly once.`; 422. Posting the order the pages already have is a 200 and changes nothing. |
+| 11 | `inv receipts reorder local <M> 2 1 3`; then `inv receipts reorder local <M> 1 1 3`. | `<M> now has its pages in this order:` and a `Page N: <file>` line each; the second prints `Give every page number from 1 to the number of pages exactly once...` and sends no request. |
 
 ## Out of scope
 

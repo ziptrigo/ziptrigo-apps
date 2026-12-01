@@ -77,6 +77,20 @@ class TestZipExport:
             ("Trader Joe's", '84.17', "2026/Trader Joe's/Page 2 - bottom.jpg"),
         ]
 
+    def test_a_reordered_receipt_exports_its_pages_in_the_new_order(
+        self, funded_user, fake_storage, merged
+    ):
+        from ..services.page_order import reorder_pages
+
+        reorder_pages(merged, [2, 1])
+        export = svc.create_export(funded_user, None, 'year_vendor', expected_cost=6)
+
+        build_all(export)
+
+        archive = zip_of(fake_storage, export, 1)
+        assert archive.read("2026/Trader Joe's/Page 1 - bottom.jpg") == b'bottom-page-bytes'
+        assert archive.read("2026/Trader Joe's/Page 2 - top.jpg") == b'top-page-bytes'
+
     def test_the_page_count_is_checked_again_when_the_export_is_created(self, funded_user, merged):
         prepared = svc.prepare_export(funded_user)
         assert prepared.quote.file_count == 2

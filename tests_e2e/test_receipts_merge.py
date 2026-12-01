@@ -122,6 +122,21 @@ def test_merge_by_hand_look_at_the_pages_and_split(
         'img => img.complete && img.naturalWidth > 0'
     )
     expect(page.locator('#receipt-file-name-input')).to_have_count(0)  # rename is page 1's only
+    second_preview = page.locator('#receipt-preview img').get_attribute('src')
+
+    # The thumbnails can be put in another order: the arrow key on page 2's handle moves it to the
+    # front, the page reloads on the same file at its new number, and the same again moves it back.
+    page.locator('[data-page-order] li').nth(1).locator('.drag-handle').focus()
+    page.keyboard.press('ArrowLeft')
+    expect(page).to_have_url(f'{url}/receipts/{oldest}/')
+    expect(page.locator('[data-pages]')).to_contain_text('Page 1 of 2')
+    assert page.locator('#receipt-preview img').get_attribute('src') == second_preview
+    page.locator('[data-page-order] li').first.locator('.drag-handle').focus()
+    page.keyboard.press('ArrowRight')
+    expect(page).to_have_url(f'{url}/receipts/{oldest}/?page=2')
+    assert page.locator('#receipt-preview img').get_attribute('src') == second_preview
+    page.goto(f'{url}/receipts/{oldest}/')
+    assert page.locator('#receipt-preview img').get_attribute('src') == first_preview
 
     # On the dashboard it is one row, with the chip, and the folded receipt is gone.
     page.goto(f'{url}/receipts/?date_range=any')

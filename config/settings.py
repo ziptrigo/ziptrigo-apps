@@ -816,6 +816,10 @@ RATELIMIT_RULES: dict[str, tuple[int, int]] = {
     # call, but each is a deliberate action; a re-read on top of a merge also spends
     # `RECEIPTS_REPROCESS_USER`. Charged after every refusal that needs no write.
     'RECEIPTS_MERGE_USER': (60, 60 * 60),
+    # Putting the pages of a merged receipt in another order (the thumbnails' drag and drop, the
+    # API and the CLI): one write of at most 20 rows, no storage call; a person drags a few times.
+    # Charged after every refusal that needs no write; a no-op order spends nothing.
+    'RECEIPTS_REORDER_USER': (120, 60),
     # The merge dialog's "will read" block, the picker's list and the CLI's quote: read-only, one
     # indexed query or two. Loose, charged after the request is parsed.
     'RECEIPTS_MERGE_VIEW_USER': (120, 60),

@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: ZipTrigo API
-  version: 2.27.1
+  version: 2.28.0
   description: API for every ZipTrigo app. Authenticate with a JWT from `/api/auth/login`.
 paths:
   /api/account:
@@ -2179,6 +2179,46 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/ReceiptSplitSchema'
+        required: true
+      security:
+      - JWTAuth: []
+  /api/receipts/receipts/{receipt_id}/pages/reorder:
+    post:
+      operationId: apps_receipts_api_merging_reorder
+      summary: Reorder
+      parameters:
+      - in: path
+        name: receipt_id
+        schema:
+          format: uuid
+          title: Receipt Id
+          type: string
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceiptSchema'
+      description: 'Put the pages of a merged receipt in another order and return the receipt. `order` is the
+
+        current page numbers in the new sequence (every number from 1 to `page_count` once): `[2, 1,
+
+        3]` makes the file that was page 2 the first page. Nothing is read again or charged and the
+
+        receipt''s details stay as they are; splitting afterwards still gives each page back what it
+
+        was. The order it already has is answered and spends nothing. 400 for a receipt in the Trash,
+
+        being read or with one page, or an `order` that is not each page number once.'
+      tags:
+      - Receipts
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReceiptPageOrderSchema'
         required: true
       security:
       - JWTAuth: []
@@ -11338,7 +11378,9 @@ components:
 
         `original_filename`, `content_type`, `size_bytes` and `sha256` are page 1''s. `POST
 
-        /receipts/{id}/split` takes pages out again.
+        /receipts/{id}/split` takes pages out again and `POST /receipts/{id}/pages/reorder` puts them in
+
+        another order.
 
 
         `vendor` is the vendor''s name, as it has always been. `vendor_id` is the user''s vendor it is
@@ -11554,6 +11596,25 @@ components:
       required:
       - pages
       title: ReceiptSplitSchema
+      type: object
+    ReceiptPageOrderSchema:
+      additionalProperties: false
+      description: 'Body for `POST /receipts/{id}/pages/reorder`: the receipt''s **current** page numbers in the
+
+        order the pages are to have (`[2, 1, 3]` makes the file that was page 2 the first page). Every
+
+        page number from 1 to `page_count` exactly once.'
+      properties:
+        order:
+          items:
+            type: integer
+          maxItems: 20
+          minItems: 2
+          title: Order
+          type: array
+      required:
+      - order
+      title: ReceiptPageOrderSchema
       type: object
     ReceiptListSchema:
       properties:

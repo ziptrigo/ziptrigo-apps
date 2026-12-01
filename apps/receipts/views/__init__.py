@@ -25,7 +25,7 @@ from .exports import (
     export_part_download,
     exports_page,
 )
-from .merge import merge_new, merge_pick, merge_preview, merge_seen, split
+from .merge import merge_new, merge_pick, merge_preview, merge_seen, reorder, split
 from .move import move_to_target
 from .reports import report_csv, report_list, report_pdf, report_xlsx, reports_page
 from .trash import delete_receipt_forever, restore_receipt, trash_page
@@ -54,6 +54,7 @@ __all__ = [
     'merge_pick',
     'merge_preview',
     'merge_seen',
+    'reorder',
     'split',
     'move_to_target',
     'receipt_list',

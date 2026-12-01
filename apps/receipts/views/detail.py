@@ -183,6 +183,7 @@ def _detail_context(request: AuthenticatedHttpRequest, receipt: Receipt) -> dict
         'page_total': len(pages),
         'merge_banner': merge_banner(receipt),
         'can_merge': not trashed and not in_progress,
+        'can_reorder': not trashed and not in_progress and len(pages) > 1,
         'open_split': request.GET.get('split') == '1',
         'frozen': frozen,
         'trashed': trashed,

@@ -388,6 +388,32 @@ class Receipt(models.Model):
         ),
     )
 
+    first_page_origin = cast(
+        dict,
+        models.JSONField(
+            default=dict,
+            db_default={},
+            blank=True,
+            help_text='What the receipt that owns page 1 looked like before it was merged '
+            '(`services.merging.snapshot`), empty until the first merge. It travels with the file '
+            'when the pages are put in another order (`services.page_order`), like '
+            '`ReceiptPage.origin`.',
+        ),
+    )
+    first_page_source_id = cast(
+        'UUID | None',
+        models.UUIDField(
+            null=True,
+            blank=True,
+            db_default=None,
+            db_index=True,
+            help_text='The id of the receipt page 1 was before it was merged, when that is not '
+            'this receipt (a page moved to the front by reordering). Like '
+            '`ReceiptPage.source_receipt_id`: a link that still has it finds this receipt '
+            '(`services.pages.folded_into`).',
+        ),
+    )
+
     class Meta:
         indexes = [
             models.Index(fields=['user', 'status']),

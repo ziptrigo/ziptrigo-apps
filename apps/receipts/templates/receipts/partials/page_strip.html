@@ -1,17 +1,22 @@
-{# The page buttons of a merged receipt (issue #383): which page the preview shows, with a small picture where the page is an image. #}
+{# The page buttons of a merged receipt (issue #383): which page the preview shows, with a small picture where the page is an image. With `can_reorder` they can be dragged (or moved with the arrow keys on the handle) into another order: merge.js posts it to `reorder-pages`. #}
 <div class="mb-3" data-pages>
-    <p class="mb-2 text-sm text-gray-600 dark:text-gray-400">Page {{ page.number }} of {{ page_total }}</p>
-    <ul class="flex flex-wrap gap-2">
+    <p class="mb-2 text-sm text-gray-600 dark:text-gray-400">Page {{ page.number }} of {{ page_total }}{% if can_reorder %}<span class="sr-only"> Use the handle on a page to move it.</span>{% endif %}</p>
+    <ul class="flex flex-wrap gap-2"{% if can_reorder %} data-page-order data-reorder-url="{% url 'receipts:reorder-pages' receipt.pk %}" data-current="{{ page.number }}"{% endif %}>
         {% for entry in pages %}
-        <li>
+        <li class="relative" data-order-number="{{ entry.number }}">
             <a href="{{ entry.href }}" {% if entry.number == page.number %}aria-current="page"{% endif %}
                title="Page {{ entry.number }}: {{ entry.name }}"
                class="flex h-20 w-16 flex-col items-center justify-center overflow-hidden rounded-lg border-2 text-xs {% if entry.number == page.number %}border-sage-500 bg-sage-50 dark:bg-gray-800{% else %}border-gray-200 dark:border-gray-700 hover:border-sage-300{% endif %}">
-                {% if entry.thumbnail %}<img src="{{ entry.thumbnail }}" alt="" loading="lazy" class="h-14 w-full object-cover">
+                {% if entry.thumbnail %}<img src="{{ entry.thumbnail }}" alt="" loading="lazy" draggable="false" class="h-14 w-full object-cover">
                 {% else %}<i class="fas {% if entry.is_pdf %}fa-file-pdf{% else %}fa-file{% endif %} text-xl text-gray-400" aria-hidden="true"></i>{% endif %}
-                <span class="mt-0.5 font-semibold">{{ entry.number }}</span>
+                <span class="mt-0.5 font-semibold" data-page-label>{{ entry.number }}</span>
             </a>
+            {% if can_reorder %}
+            <span class="drag-handle absolute right-0.5 top-0.5 flex h-5 w-5 cursor-grab items-center justify-center rounded bg-white/90 dark:bg-gray-900/90 text-gray-500 dark:text-gray-400 shadow-sm"
+                  role="button" tabindex="0" data-name="Page {{ entry.number }}" aria-label="Move page {{ entry.number }}"><i class="fas fa-grip-vertical text-[10px]" aria-hidden="true"></i></span>
+            {% endif %}
         </li>
         {% endfor %}
     </ul>
+    {% if can_reorder %}<div id="page-order-msg" class="mt-2 text-sm" aria-live="polite"></div>{% endif %}
 </div>

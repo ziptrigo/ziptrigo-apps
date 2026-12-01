@@ -23,12 +23,14 @@ from ..schemas import (
     ReceiptMergeConflictSchema,
     ReceiptMergeQuoteSchema,
     ReceiptMergeSchema,
+    ReceiptPageOrderSchema,
     ReceiptSchema,
     ReceiptSplitResultSchema,
     ReceiptSplitSchema,
 )
 from ..services.errors import MergeCostChangedError
 from ..services.merging import check_merge, check_split, merge_receipts, split_receipt
+from ..services.page_order import check_reorder, is_noop, reorder_pages
 from .common import mapped_errors, merge_cost_text, owned_receipt
 from .router import router
 
@@ -86,3 +88,21 @@ def split(request, receipt_id: UUID, payload: ReceiptSplitSchema):
     with mapped_errors():
         result = split_receipt(receipt, list(payload.pages))
     return {'receipt': result.receipt, 'created': result.created}
+
+
+@router.post('/receipts/{receipt_id}/pages/reorder', response=ReceiptSchema)
+def reorder(request, receipt_id: UUID, payload: ReceiptPageOrderSchema):
+    """Put the pages of a merged receipt in another order and return the receipt. `order` is the
+    current page numbers in the new sequence (every number from 1 to `page_count` once): `[2, 1,
+    3]` makes the file that was page 2 the first page. Nothing is read again or charged and the
+    receipt's details stay as they are; splitting afterwards still gives each page back what it
+    was. The order it already has is answered and spends nothing. 400 for a receipt in the Trash,
+    being read or with one page, or an `order` that is not each page number once."""
+    receipt = owned_receipt(request, receipt_id)
+    with mapped_errors():
+        numbers = check_reorder(receipt, list(payload.order))
+    if is_noop(numbers):
+        return receipt
+    ratelimit.enforce(ratelimit.hit_user(request.auth, 'RECEIPTS_REORDER_USER'))
+    with mapped_errors():
+        return reorder_pages(receipt, list(payload.order))

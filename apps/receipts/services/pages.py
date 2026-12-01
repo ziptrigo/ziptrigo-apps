@@ -97,10 +97,19 @@ def folded_into(user, receipt_id: object) -> UUID | None:
     """The receipt that took the receipt `receipt_id` in as one of its pages (the id is the
     caller's: a link, a notification or an upload that was still finishing when the automatic merge
     folded it away), or `None` when no page of the user's came from it."""
-    return (
+    found = (
         ReceiptPage.objects.filter(receipt__user=user, source_receipt_id=receipt_id)
         .order_by('-merged_at')
         .values_list('receipt_id', flat=True)
+        .first()
+    )
+    if found is not None:
+        return found
+    # The file may have been moved to the front by reordering the pages: the receipt itself then
+    # remembers whose page 1 it is (`Receipt.first_page_source_id`).
+    return (
+        Receipt.objects.filter(user=user, first_page_source_id=receipt_id, uploaded=True)
+        .values_list('pk', flat=True)
         .first()
     )
 
@@ -109,12 +118,14 @@ def unreadable_page(receipt: Receipt, *, offset: int = 0) -> int | None:
     """The number of the first page of `receipt` that can never be read, or `None`: its own file
     failed as `unsupported_type` / `too_large` (or has no file left), or, for a page after the
     first, the receipt it was before the merge did (`ReceiptPage.origin` keeps that failure: a
-    merged receipt itself is never `failed`). Re-reading a receipt with such a page would fail it
+    merged receipt itself is never `failed`; page 1's own is `Receipt.first_page_origin`). Re-reading a receipt with such a page would fail it
     after charging, so every re-read asks first. `offset` shifts the numbers, for the receipts
     that come after others in a merge about to happen."""
     if receipt.failure_reason in UNREADABLE_REASONS or not receipt.file_key:
         return offset + 1
     if receipt.page_count > 1:
+        if (receipt.first_page_origin or {}).get('failure_reason') in UNREADABLE_REASONS:
+            return offset + 1
         for page in sorted(receipt.pages.all(), key=lambda page: page.number):
             failure = (page.origin or {}).get('failure_reason')
             if failure in UNREADABLE_REASONS or not page.file_key:
