@@ -32,7 +32,6 @@ from ..models import (
     MAX_CATEGORY_NAME_LENGTH,
     MAX_NOTES_LENGTH,
     DocumentType,
-    FailureReason,
     InboxCode,
     Receipt,
     ReceiptCategory,
@@ -47,6 +46,7 @@ from .ai import MAX_AMOUNT, mask_payment_method, parse_amount
 from .currencies import normalize_currency
 from .duplicates import refresh_duplicate
 from .errors import AccountFrozenError
+from .pages import UNREADABLE_REASONS, cannot_read_again_message, unreadable_page
 from .processing import enqueue_processing
 from .vendors import assign_vendor, clear_vendor, lock_vendor_for_assignment
 
@@ -56,7 +56,7 @@ EDITABLE_FIELDS = (*EXTRACTED_FIELDS, 'notes', 'vendor_id')
 
 MAX_CATEGORIES = 100
 
-NOT_REPROCESSABLE = (FailureReason.UNSUPPORTED_TYPE, FailureReason.TOO_LARGE)
+NOT_REPROCESSABLE = UNREADABLE_REASONS
 
 
 # -- Editing a receipt ----------------------------------------------------------------------------
@@ -307,6 +307,9 @@ def reprocess(receipt: Receipt) -> Receipt:
             raise ValidationError('This receipt is already being processed.')
         if locked.failure_reason in NOT_REPROCESSABLE or not locked.uploaded or not locked.file_key:
             raise ValidationError('This file cannot be processed again.')
+        unreadable = unreadable_page(locked)
+        if unreadable is not None:
+            raise ValidationError(cannot_read_again_message(unreadable))
         if is_frozen(locked.user):
             raise AccountFrozenError()
         price = ReceiptsSettings.load().price_per_file

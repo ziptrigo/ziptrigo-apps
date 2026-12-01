@@ -6,9 +6,12 @@ list). No database, no queries: the functions read the receipts they are given.
 **The strict rule** (`matches`), for two receipts that both finished reading (`processed` or
 `needs_review`), is conservative on purpose; every point must hold:
 
-1. *Same channel.* Both came in by email **from the same sender** (the same `InboundEmail` or the
-   same From / envelope-sender address; two emails from different senders are never merged), or
-   both were uploaded (website or API) by the same user. An email and an upload are never merged.
+1. *Same channel.* Both came in by email **from the same sender**: the same `InboundEmail`, or two
+   emails with the same From / envelope-sender address **that SES authenticated** (the `From` of
+   an email is whatever the sender wrote, so across two emails it only counts when
+   `InboundEmail.sender_authenticated` is true for both; two emails from different senders are
+   never merged), or both were uploaded (website or API) by the same user. An email and an
+   upload are never merged.
 2. *Close in time.* When they were added (`created_at`, or `last_page_at` for a receipt that
    already took pages in) is at most `ReceiptsSettings.auto_merge_window_minutes` (2 hours by
    default) apart.
@@ -56,13 +59,19 @@ def _senders(receipt: Receipt) -> set[str]:
 
 
 def same_channel(a: Receipt, b: Receipt) -> bool:
-    """Both came in the same way from the same sender: the same email or sender address, or both
-    uploaded (by the web or the API: they are the same person's, since the user is the same)."""
+    """Both came in the same way from the same sender: the same email, or two emails with the
+    same sender address that SES authenticated, or both uploaded (by the web or the API: they are
+    the same person's, since the user is the same)."""
     if a.source == ReceiptSource.EMAIL or b.source == ReceiptSource.EMAIL:
         if a.source != b.source:
             return False
         if a.inbound_email_id is not None and a.inbound_email_id == b.inbound_email_id:
             return True
+        first, second = a.inbound_email, b.inbound_email
+        if first is None or second is None:
+            return False
+        if not (first.sender_authenticated and second.sender_authenticated):
+            return False
         return bool(_senders(a) & _senders(b))
     return True
 

@@ -318,14 +318,34 @@ MAX_AI_IMAGES = 12
 MAX_AI_TEXT_CHARS = 60_000
 
 
+def _image_budget(counts: list[int]) -> list[int]:
+    """How many images each page may send when `counts[i]` is how many it has: the budget goes
+    out one image at a time to every page that still has one, in page order, so the pages share it
+    evenly and the total never passes `MAX_AI_IMAGES` (with more pages than that, the first ones
+    send one each)."""
+    taken = [0] * len(counts)
+    left = MAX_AI_IMAGES
+    while left > 0:
+        progressed = False
+        for index, available in enumerate(counts):
+            if left > 0 and taken[index] < available:
+                taken[index] += 1
+                left -= 1
+                progressed = True
+        if not progressed:
+            break
+    return taken
+
+
 def _combine(parts: list[documents.PreparedInput]) -> documents.PreparedInput:
     """The prepared pages as one input for the AI: the text of each page under a "[Page N]" line,
-    the images in page order (each page keeps its share of `MAX_AI_IMAGES`). One page is itself."""
+    the images in page order (the pages share `MAX_AI_IMAGES`, see `_image_budget`). One page is
+    itself."""
     if len(parts) == 1:
         return parts[0]
-    share = max(1, MAX_AI_IMAGES // len(parts))
+    budget = _image_budget([len(part.images) for part in parts])
     texts = [f'[Page {number}]\n{part.text}' for number, part in enumerate(parts, 1) if part.text]
-    images = [image for part in parts for image in part.images[:share]]
+    images = [image for part, take in zip(parts, budget) for image in part.images[:take]]
     return documents.PreparedInput(text='\n\n'.join(texts)[:MAX_AI_TEXT_CHARS], images=images)
 
 
@@ -558,11 +578,18 @@ def _transient_failure(receipt_id: object, attempt_id: UUID, detail: str) -> Non
             _retry_or_fail_locked(receipt, detail)
 
 
+#: What a merged receipt is given on top of the stuck limit for each page after the first: every
+#: page is prepared on its own in a child process (up to `RECEIPTS_DOCUMENT_TIMEOUT_SECONDS` each),
+#: one after the other, before the single AI call, so a long read is not a lost worker.
+STUCK_ALLOWANCE_PER_PAGE = timedelta(minutes=2)
+
+
 def requeue_stuck(receipt_id: object, older_than: timedelta) -> bool:
     """For `retry_due`: a receipt that has been `processing` for longer than `older_than` lost its
-    worker. Count it as a failed try (so an input that keeps killing the worker ends up failed
+    worker (a merged receipt is given `STUCK_ALLOWANCE_PER_PAGE` more for each page after the
+    first). Count it as a failed try (so an input that keeps killing the worker ends up failed
     instead of looping forever). Returns whether it was stuck."""
-    cutoff = timezone.now() - older_than
+    now = timezone.now()
     with transaction.atomic():
         receipt = (
             Receipt.objects.select_for_update(of=('self',))
@@ -570,11 +597,16 @@ def requeue_stuck(receipt_id: object, older_than: timedelta) -> bool:
             .filter(
                 pk=receipt_id,
                 status=ReceiptStatus.PROCESSING,
-                processing_started_at__lt=cutoff,
+                processing_started_at__lt=now - older_than,
             )
             .first()
         )
         if receipt is None:
+            return False
+        allowance = STUCK_ALLOWANCE_PER_PAGE * max(receipt.page_count - 1, 0)
+        if receipt.processing_started_at is None or (
+            receipt.processing_started_at >= now - older_than - allowance
+        ):
             return False
         lock_inbound_email(receipt.inbound_email_id)
         _retry_or_fail_locked(receipt, 'Processing timed out')

@@ -9,6 +9,7 @@ page's JSON endpoints (`apps.receipts.views.uploads`), sharing their rate limits
 
 from uuid import UUID
 
+from django.http import Http404
 from ninja.errors import HttpError
 
 from apps.core import ratelimit
@@ -16,6 +17,7 @@ from apps.core import ratelimit
 from .. import services
 from ..models import ReceiptSource
 from ..schemas import ReceiptSchema, UploadStartSchema, UploadTicketSchema
+from ..services.pages import folded_into
 from .common import mapped_errors, owned_receipt
 from .router import router
 
@@ -48,8 +50,16 @@ def start_upload(request, payload: UploadStartSchema):
 def complete_upload(request, receipt_id: UUID):
     """Finish an upload after the `PUT`. Idempotent. 400 if the object isn't there yet, or was
     rejected (wrong size, corrupted, or contents that aren't an allowed type: the receipt then
-    stays in the list as `failed`)."""
+    stays in the list as `failed`). When the automatic merge folded the receipt into another one
+    while this call was in flight (its first call finished the upload), the answer is **that
+    receipt**, the one that has the file now (its `id` differs from `receipt_id`)."""
     ratelimit.enforce(ratelimit.hit_user(request.auth, 'RECEIPTS_UPLOAD_COMPLETE_USER'))
-    receipt = owned_receipt(request, receipt_id, include_unfinished=True)
+    try:
+        receipt = owned_receipt(request, receipt_id, include_unfinished=True)
+    except Http404:
+        merged_into = folded_into(request.auth, receipt_id)
+        if merged_into is None:
+            raise
+        return owned_receipt(request, merged_into)
     with mapped_errors():
         return services.complete_upload(receipt)

@@ -8,7 +8,11 @@ from uuid import UUID
 
 from django.http import Http404
 
-from ..models import Receipt, ReceiptPage
+from ..models import FailureReason, Receipt, ReceiptPage
+
+#: The failures that read the file itself and can never change: a type the site doesn't read, a
+#: file over the limits of reading it. A file that failed so is never read again.
+UNREADABLE_REASONS = (FailureReason.UNSUPPORTED_TYPE, FailureReason.TOO_LARGE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,3 +103,24 @@ def folded_into(user, receipt_id: object) -> UUID | None:
         .values_list('receipt_id', flat=True)
         .first()
     )
+
+
+def unreadable_page(receipt: Receipt, *, offset: int = 0) -> int | None:
+    """The number of the first page of `receipt` that can never be read, or `None`: its own file
+    failed as `unsupported_type` / `too_large` (or has no file left), or, for a page after the
+    first, the receipt it was before the merge did (`ReceiptPage.origin` keeps that failure: a
+    merged receipt itself is never `failed`). Re-reading a receipt with such a page would fail it
+    after charging, so every re-read asks first. `offset` shifts the numbers, for the receipts
+    that come after others in a merge about to happen."""
+    if receipt.failure_reason in UNREADABLE_REASONS or not receipt.file_key:
+        return offset + 1
+    if receipt.page_count > 1:
+        for page in sorted(receipt.pages.all(), key=lambda page: page.number):
+            failure = (page.origin or {}).get('failure_reason')
+            if failure in UNREADABLE_REASONS or not page.file_key:
+                return offset + page.number
+    return None
+
+
+def cannot_read_again_message(page_number: int) -> str:
+    return f"Page {page_number} can't be read again."

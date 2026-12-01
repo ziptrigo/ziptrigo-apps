@@ -138,6 +138,17 @@ class InboundEmail(models.Model):
     recipient = cast(str, models.CharField(max_length=320))
     from_address = cast(str, models.CharField(max_length=320, blank=True, default=''))
     envelope_sender = cast(str, models.CharField(max_length=320, blank=True, default=''))
+    sender_authenticated = cast(
+        bool,
+        models.BooleanField(
+            default=False,
+            db_default=False,
+            help_text='Whether SES authenticated the From address (DMARC for its domain, else an '
+            'aligned DKIM signature, or SPF when it is also the envelope sender). Recorded '
+            'whatever the accepted-senders list says, which an empty one does not check. The '
+            'automatic merge joins receipts of two different emails only when both are.',
+        ),
+    )
     subject = cast(str, models.CharField(max_length=500, blank=True, default=''))
     received_at = cast(datetime | None, models.DateTimeField(null=True, blank=True))
     raw_key = cast(str, models.CharField(max_length=512, blank=True, default=''))

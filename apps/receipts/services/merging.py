@@ -44,6 +44,7 @@ from uuid import UUID
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.http import Http404
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -67,11 +68,12 @@ from ..models import (
     Vendor,
 )
 from .accounts import is_frozen
-from .actions import NOT_REPROCESSABLE, rearm
+from .actions import rearm
 from .duplicates import refresh_duplicate
 from .errors import AccountFrozenError, MergeCostChangedError
 from .filters import ReceiptFilters, filter_receipts
 from .merge_rules import NEAR_DAYS, look_related
+from .pages import cannot_read_again_message, unreadable_page
 from .vendors import drop_if_orphan
 
 #: At most this many receipts in one merge (a merged receipt cannot have more pages anyway).
@@ -145,7 +147,9 @@ def _origin_fields(user: User, origin: dict) -> dict[str, Any]:
         status = ReceiptStatus.NEEDS_REVIEW
     return {
         'source': origin.get('source') or 'upload',
-        'vendor': origin.get('vendor') or '',
+        # `Receipt.vendor` always equals its vendor's name: the vendor may have been renamed since
+        # the snapshot, and the snapshot's text is only what a vendor that is gone leaves.
+        'vendor': vendor.name if vendor is not None else origin.get('vendor') or '',
         'vendor_ref': vendor,
         'vendor_extracted': origin.get('vendor_extracted') or '',
         'amount': Decimal(amount) if amount not in (None, '') else None,
@@ -340,8 +344,12 @@ def check_merge(
     if reread:
         if is_frozen(user):
             raise AccountFrozenError()
-        if any(r.failure_reason in NOT_REPROCESSABLE for r in receipts):
-            raise ValidationError('One of these files cannot be read again.')
+        position = 0  # the page the next receipt's first file will have in the merged receipt
+        for receipt in receipts:
+            unreadable = unreadable_page(receipt, offset=position)
+            if unreadable is not None:
+                raise ValidationError(cannot_read_again_message(unreadable))
+            position += receipt.page_count
         cost = ReceiptsSettings.load().price_per_file
     if expected_cost is not None and expected_cost != cost:
         raise MergeCostChangedError(cost)
@@ -376,15 +384,27 @@ def merge_receipts(
     with transaction.atomic():
         for vendor_id in plan.vendor_ids:  # the vendors first: see "Lock order"
             lock_vendor(vendor_id)
-        locked = {
+        # Deleting the folded rows un-flags every receipt that points at one as a possible
+        # duplicate (`SET_NULL`), which would lock those rows in no particular order, while a
+        # receipt settling at the same moment holds its own lock and wants to point at a folded
+        # one: so the pointing rows are locked here, in the same primary-key order as the
+        # receipts, and un-flagged before anything is deleted (see "Lock order" in CLAUDE.md).
+        pointing = set(
+            Receipt.objects.filter(possible_duplicate_of_id__in=plan.ids[1:], user=user)
+            .exclude(pk__in=plan.ids)
+            .values_list('pk', flat=True)
+        )
+        rows = {
             receipt.pk: receipt
             for receipt in Receipt.objects.select_for_update(of=('self',))
             .select_related('user', 'category', 'vendor_ref', 'inbound_email')
-            .filter(pk__in=plan.ids, user=user, uploaded=True)
+            .filter(Q(pk__in=plan.ids, uploaded=True) | Q(pk__in=pointing), user=user)
             .order_by('pk')
         }
+        locked = {pk: rows[pk] for pk in plan.ids if pk in rows}
         if len(locked) != len(plan.ids):
             raise ValidationError(CHANGED_MESSAGE)
+        pointing = {pk for pk in rows if pk not in locked}
         ordered = [locked[pk] for pk in plan.ids]
         _refuse_state(ordered)
         if any(
@@ -456,7 +476,11 @@ def merge_receipts(
         # The other rows are folded in: deleting them un-flags whatever pointed at them as a
         # possible duplicate (`SET_NULL`); the survivor is checked again afterwards.
         left_vendor_ids = {r.vendor_ref_id for r in absorbed} - {survivor.vendor_ref_id, None}
-        Receipt.objects.filter(pk__in=[r.pk for r in absorbed]).delete()
+        absorbed_ids = [r.pk for r in absorbed]
+        Receipt.objects.filter(pk__in=pointing).update(possible_duplicate_of=None)
+        if survivor.possible_duplicate_of_id in absorbed_ids:
+            survivor.possible_duplicate_of = None  # the delete clears it in the database too
+        Receipt.objects.filter(pk__in=absorbed_ids).delete()
         if refresh_duplicate(survivor):
             survivor.save(update_fields=['possible_duplicate_of', 'updated_at'])
         for vendor_id in sorted(left_vendor_ids):

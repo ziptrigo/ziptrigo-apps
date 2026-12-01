@@ -120,6 +120,7 @@ class TestMerge:
             {'ids': ids(top, bottom), 'reread': True, 'expected_cost': 5},
         )
         assert wrong.status_code == 409 and 'expected_cost=1' in wrong.json()['detail']
+        assert wrong.json()['cost'] == 1  # a client keys on this, not on the wording
         assert Receipt.objects.filter(pk=bottom.pk).exists() and get_balance(funded_user) == 100
 
         with django_capture_on_commit_callbacks(execute=True):
@@ -130,6 +131,22 @@ class TestMerge:
                 {'ids': ids(top, bottom), 'reread': True, 'expected_cost': 1},
             )
         assert right.status_code == 200 and get_balance(funded_user) == 99
+
+    def test_a_changed_price_on_a_free_reread_is_the_structured_409_too(
+        self, client, auth, top, bottom
+    ):
+        from ..models import ReceiptsSettings
+
+        ReceiptsSettings.objects.update_or_create(pk=1, defaults={'price_per_file': 0})
+
+        response = post(
+            client,
+            '/receipts/merge',
+            auth,
+            {'ids': ids(top, bottom), 'reread': True, 'expected_cost': 4},
+        )
+
+        assert response.status_code == 409 and response.json()['cost'] == 0
 
     def test_a_price_that_is_not_confirmed_is_accepted(
         self, client, auth, top, bottom, django_capture_on_commit_callbacks
@@ -182,6 +199,126 @@ class TestMerge:
             ).status_code
             == 401
         )
+
+
+class TestQuote:
+    def test_it_quotes_the_reread_and_writes_nothing(self, client, auth, funded_user, top, bottom):
+        response = post(
+            client, '/receipts/merge/quote', auth, {'ids': ids(top, bottom), 'reread': True}
+        )
+
+        assert response.status_code == 200
+        assert response.json() == {'cost': 1, 'balance': 100}
+        assert Receipt.objects.filter(pk=bottom.pk).exists() and get_balance(funded_user) == 100
+
+    def test_without_a_reread_it_is_free_and_expected_cost_is_ignored(
+        self, client, auth, top, bottom
+    ):
+        response = post(
+            client, '/receipts/merge/quote', auth, {'ids': ids(top, bottom), 'expected_cost': 9}
+        )
+
+        assert response.status_code == 200 and response.json()['cost'] == 0
+        assert Receipt.objects.filter(pk=bottom.pk).exists()
+
+    def test_a_free_reread_is_quoted_as_free(self, client, auth, top, bottom):
+        from ..models import ReceiptsSettings
+
+        ReceiptsSettings.objects.update_or_create(pk=1, defaults={'price_per_file': 0})
+
+        response = post(
+            client, '/receipts/merge/quote', auth, {'ids': ids(top, bottom), 'reread': True}
+        )
+
+        assert response.json()['cost'] == 0 and Receipt.objects.filter(pk=bottom.pk).exists()
+
+    def test_it_has_the_refusals_of_a_merge(self, client, auth, funded_user, top, bottom, freeze):
+        assert (
+            post(
+                client, '/receipts/merge/quote', auth, {'ids': ids(top, bottom), 'reread': True}
+            ).status_code
+            == 402
+        )
+        Receipt.objects.filter(pk=bottom.pk).update(deleted_at=timezone.now())
+        assert (
+            post(client, '/receipts/merge/quote', auth, {'ids': ids(top, bottom)}).status_code
+            == 400
+        )
+        assert (
+            post(
+                client, '/receipts/merge/quote', auth, {'ids': [str(uuid4()), str(uuid4())]}
+            ).status_code
+            == 404
+        )
+
+    def test_it_spends_only_the_view_budget_after_the_checks(
+        self, client, auth, settings, top, bottom
+    ):
+        limit_rule(settings, 'RECEIPTS_MERGE_VIEW_USER', 1)
+        Receipt.objects.filter(pk=bottom.pk).update(deleted_at=timezone.now())
+        assert (
+            post(client, '/receipts/merge/quote', auth, {'ids': ids(top, bottom)}).status_code
+            == 400
+        )
+        Receipt.objects.filter(pk=bottom.pk).update(deleted_at=None)
+        assert (
+            post(client, '/receipts/merge/quote', auth, {'ids': ids(top, bottom)}).status_code
+            == 200
+        )
+
+        response = post(client, '/receipts/merge/quote', auth, {'ids': ids(top, bottom)})
+
+        assert response.status_code == 429
+        # ... and the merge itself has its own budget.
+        assert post(client, '/receipts/merge', auth, {'ids': ids(top, bottom)}).status_code == 200
+
+    def test_a_token_is_needed(self, client, top, bottom):
+        assert (
+            client.post(
+                '/api/receipts/receipts/merge/quote', data='{}', content_type='application/json'
+            ).status_code
+            == 401
+        )
+
+
+class TestFoldedIds:
+    def test_getting_a_folded_receipt_is_a_404_that_names_the_one_that_took_it(
+        self, client, auth, top, bottom
+    ):
+        merged = merging.merge_receipts(top.user, [top.pk, bottom.pk])
+
+        response = get(client, f'/receipts/{bottom.pk}', auth)
+
+        assert response.status_code == 404
+        assert response.json()['merged_into'] == str(merged.pk)
+        assert 'merged' in response.json()['detail']
+
+    def test_a_receipt_that_never_existed_is_a_plain_404(self, client, auth, top):
+        response = get(client, f'/receipts/{uuid4()}', auth)
+
+        assert response.status_code == 404 and 'merged_into' not in response.json()
+
+    def test_another_users_folded_id_is_a_plain_404(
+        self, client, other_auth, top, bottom, other_user
+    ):
+        merging.merge_receipts(top.user, [top.pk, bottom.pk])
+
+        response = get(client, f'/receipts/{bottom.pk}', other_auth)
+
+        assert response.status_code == 404 and 'merged_into' not in response.json()
+
+    def test_completing_an_upload_that_was_folded_answers_the_receipt_that_took_it(
+        self, client, auth, top, bottom
+    ):
+        merged = merging.merge_receipts(top.user, [top.pk, bottom.pk])
+
+        response = post(client, f'/uploads/{bottom.pk}/complete', auth)
+
+        assert response.status_code == 200
+        assert response.json()['id'] == str(merged.pk) and response.json()['page_count'] == 2
+
+    def test_completing_an_unknown_upload_is_still_a_404(self, client, auth, top):
+        assert post(client, f'/uploads/{uuid4()}/complete', auth).status_code == 404
 
 
 class TestSplit:

@@ -6,47 +6,72 @@ Both call the services the web dialogs call (`services.merging`), so the same ru
 there for what is combined and the lock order. Status codes are `common.py`'s: 400 a refusal (fewer
 than two receipts, one in the Trash or still being read, more than 20 pages, page 1 or a page the
 receipt has not in a split), 402 a re-read the balance can't pay (or a frozen account), 404 a
-receipt that isn't yours, 409 a changed `expected_cost`, 429 the rate limit. A refused request
-spends no rate-limit budget: `RECEIPTS_MERGE_USER` (and `RECEIPTS_REPROCESS_USER` for a re-read)
-is charged after the refusals that need no write.
+receipt that isn't yours, 409 a changed `expected_cost` (a body `{detail, cost}`: `cost` is the
+real price), 429 the rate limit. A refused request spends no rate-limit budget:
+`RECEIPTS_MERGE_USER` (and `RECEIPTS_REPROCESS_USER` for a re-read) is charged after the refusals
+that need no write. `POST /receipts/merge/quote` is the read-only price of the same body, so a
+client can confirm it before anything is written (an `expected_cost` of 0 on a free re-read would
+merge at once).
 """
 
 from uuid import UUID
 
+from apps.billing.services import get_balance
 from apps.core import ratelimit
 
 from ..schemas import (
+    ReceiptMergeConflictSchema,
+    ReceiptMergeQuoteSchema,
     ReceiptMergeSchema,
     ReceiptSchema,
     ReceiptSplitResultSchema,
     ReceiptSplitSchema,
 )
+from ..services.errors import MergeCostChangedError
 from ..services.merging import check_merge, check_split, merge_receipts, split_receipt
-from .common import mapped_errors, owned_receipt
+from .common import mapped_errors, merge_cost_text, owned_receipt
 from .router import router
 
 
-@router.post('/receipts/merge', response=ReceiptSchema)
+@router.post('/receipts/merge/quote', response=ReceiptMergeQuoteSchema)
+def merge_quote(request, payload: ReceiptMergeSchema):
+    """What `POST /receipts/merge` with the same body would cost, and your balance: the price of
+    reading the merged receipt again with `reread: true`, else 0. Writes and charges nothing; the
+    refusals of a merge (404, 400, 402) are the same, `expected_cost` is ignored. Spends
+    `RECEIPTS_MERGE_VIEW_USER` once the body is valid."""
+    with mapped_errors():
+        plan = check_merge(
+            request.auth, list(payload.ids), keep_id=payload.keep, reread=payload.reread
+        )
+    ratelimit.enforce(ratelimit.hit_user(request.auth, 'RECEIPTS_MERGE_VIEW_USER'))
+    return {'cost': plan.cost, 'balance': get_balance(request.auth)}
+
+
+@router.post('/receipts/merge', response={200: ReceiptSchema, 409: ReceiptMergeConflictSchema})
 def merge(request, payload: ReceiptMergeSchema):
     """Fold the receipts `ids` (in page order) into one receipt with several pages and return it.
     See the body schema for what survives and what is combined. The receipts that are folded in
     stop existing (their files are the new pages); `POST /receipts/{id}/split` takes pages out
-    again. 404 when an id isn't yours, before anything is merged."""
-    with mapped_errors():
-        plan = check_merge(
-            request.auth,
-            list(payload.ids),
-            keep_id=payload.keep,
-            reread=payload.reread,
-            expected_cost=payload.expected_cost,
-        )
+    again. 404 when an id isn't yours, before anything is merged. 409 `{detail, cost}` when
+    `expected_cost` is not the price of the re-read now (nothing merged or charged)."""
+    try:
+        with mapped_errors(keep=(MergeCostChangedError,)):
+            plan = check_merge(
+                request.auth,
+                list(payload.ids),
+                keep_id=payload.keep,
+                reread=payload.reread,
+                expected_cost=payload.expected_cost,
+            )
+    except MergeCostChangedError as exc:
+        return 409, {'detail': merge_cost_text(exc.cost), 'cost': exc.cost}
     rules = ['RECEIPTS_MERGE_USER', *(['RECEIPTS_REPROCESS_USER'] if plan.reread else [])]
     for rule in rules:  # a request that does not fit spends none of them
         ratelimit.enforce(ratelimit.peek_user(request.auth, rule))
     for rule in rules:
         ratelimit.enforce(ratelimit.hit_user(request.auth, rule))
     with mapped_errors():
-        return merge_receipts(request.auth, list(payload.ids), plan=plan)
+        return 200, merge_receipts(request.auth, list(payload.ids), plan=plan)
 
 
 @router.post('/receipts/{receipt_id}/split', response=ReceiptSplitResultSchema)

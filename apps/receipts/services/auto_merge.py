@@ -7,7 +7,9 @@ settled and does the merge). It finds the receipts of the same user that could b
 (`merge_rules.matches`, the strict rule written out there: same sender or both uploaded, close in
 time, the same store or one without a vendor, the same amount or one without, nothing that
 contradicts), and merges only when **exactly one** matches: with two candidates it can't tell
-which receipt this is a part of, and leaves them all alone.
+which receipt this is a part of, and leaves them all alone (it looks at the `CANDIDATE_LIMIT` (50)
+nearest in time and stops at the second match; with more than that nearby and a single match it
+can't be sure there is no second, so it does not merge either).
 
 A receipt is **never** merged automatically when:
 
@@ -66,8 +68,17 @@ def eligible(receipt: Receipt) -> bool:
     )
 
 
-def candidates(receipt: Receipt, window: timedelta) -> list[Receipt]:
-    """The receipts that could be `receipt`'s other half, by the strict rule."""
+#: How many nearby receipts are looked at for a match. A slice that is full and still has a single
+#: match is ambiguous (a second one could be past the cut), so nothing is merged then.
+CANDIDATE_LIMIT = 50
+
+
+def candidates(receipt: Receipt, window: timedelta) -> tuple[list[Receipt], bool]:
+    """The receipts that could be `receipt`'s other half, by the strict rule, and whether the
+    search was cut short: **at most two** are returned (two already say it can't be told which, so
+    the search stops there), and the flag is true when the nearby receipts were more than
+    `CANDIDATE_LIMIT` and fewer than two matched in the ones looked at (a second could be past the
+    cut: the caller treats that as ambiguous)."""
     when = effective_time(receipt)
     nearby = (
         Receipt.objects.filter(
@@ -85,11 +96,14 @@ def candidates(receipt: Receipt, window: timedelta) -> list[Receipt]:
     in_window = nearby.filter(
         Q(last_page_at__isnull=True, created_at__range=bounds) | Q(last_page_at__range=bounds)
     )
-    return [
-        other
-        for other in in_window.order_by('created_at', 'pk')[:50]
-        if eligible(other) and matches(receipt, other, window)
-    ]
+    rows = list(in_window.order_by('created_at', 'pk')[: CANDIDATE_LIMIT + 1])
+    found: list[Receipt] = []
+    for other in rows[:CANDIDATE_LIMIT]:
+        if eligible(other) and matches(receipt, other, window):
+            found.append(other)
+            if len(found) == 2:
+                return found, False
+    return found, len(rows) > CANDIDATE_LIMIT
 
 
 def attempt(receipt_id: object) -> Receipt | None:
@@ -108,10 +122,16 @@ def attempt(receipt_id: object) -> Receipt | None:
     if receipt is None or receipt.page_count > 1 or not eligible(receipt):
         return None
     window = timedelta(minutes=config.auto_merge_window_minutes)
-    found = candidates(receipt, window)
-    if len(found) != 1:
-        if len(found) > 1:
-            logger.info('Receipt %s fits %s receipts: not merged', receipt.pk, len(found))
+    found, cut = candidates(receipt, window)
+    if len(found) != 1 or cut:
+        if found:
+            logger.info(
+                'Receipt %s fits %s: not merged',
+                receipt.pk,
+                'several receipts'
+                if len(found) > 1
+                else 'a receipt, and too many are near it to be sure it is the only one',
+            )
         return None
     other = found[0]
     # The earlier one survives, the later one is its next page.

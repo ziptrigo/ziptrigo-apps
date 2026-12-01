@@ -195,6 +195,33 @@ class ReceiptMergeSchema(Schema):
     expected_cost: int | None = Field(default=None, ge=0)
 
 
+class ReceiptMergeQuoteSchema(Schema):
+    """What `POST /receipts/merge/quote` answers: what merging the same body would cost and
+    whether the balance covers it. Nothing was merged, charged or spent from a rate limit."""
+
+    cost: int
+    """Credits the merge would charge: the price of a re-read with `reread: true`, else 0."""
+    balance: int
+
+
+class ReceiptMergeConflictSchema(Schema):
+    """The body of the 409 of `POST /receipts/merge` when `expected_cost` is no longer what the
+    merge costs: `cost` is the real price in credits (send it as `expected_cost` to confirm it).
+    Nothing was merged or charged."""
+
+    detail: str
+    cost: int
+
+
+class ReceiptMergedIntoSchema(Schema):
+    """The body of the 404 of `GET /receipts/{id}` for a receipt that was folded into another by a
+    merge: `merged_into` is the receipt that has its file now (the id stays valid for
+    `POST /uploads/{id}/complete`, which answers that receipt)."""
+
+    detail: str
+    merged_into: UUID
+
+
 class ReceiptSplitSchema(Schema):
     """Body for `POST /receipts/{id}/split`: the pages to take out (2 and up; page 1 stays)."""
 

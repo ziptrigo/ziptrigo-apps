@@ -854,11 +854,15 @@ def receipts_vendor_merge(
 
 
 def _cost_from_conflict(response) -> int | None:
-    """The cost a 409 of `POST /receipts/merge` names (`Send expected_cost=N to confirm it.`)."""
-    import re
-
-    match = re.search(r'expected_cost=(\d+)', _error_text(response, hints=False))
-    return int(match.group(1)) if response.status_code == 409 and match else None
+    """The real cost a 409 of `POST /receipts/merge` names in its body (`{detail, cost}`), or
+    `None` for any other answer."""
+    if response.status_code != 409:
+        return None
+    try:
+        cost = response.json().get('cost')
+    except ValueError:
+        return None
+    return cost if isinstance(cost, int) else None
 
 
 def _receipt_line(receipt: dict) -> str:
@@ -918,20 +922,13 @@ def receipts_merge(
         body['keep'] = keep
     cost = 0
     if read_again and not yes:
-        # Ask the server what the re-read costs: an `expected_cost` of 0 is refused (nothing done
-        # or charged) with the real price when it is not free.
-        probe = _request(
-            'post',
-            api_url('/receipts/receipts/merge'),
-            json={**body, 'expected_cost': 0},
-            headers=headers,
+        # Ask what the re-read costs before anything is written (`expected_cost: 0` would merge
+        # at once when it is free): the quote changes and charges nothing.
+        quote = _request(
+            'post', api_url('/receipts/receipts/merge/quote'), json=dict(body), headers=headers
         )
-        found = _cost_from_conflict(probe)
-        if found is None:
-            _raise_for_api_error(probe)
-            _say(f'Merged into {probe.json()["id"]}.')
-            return
-        cost = found
+        _raise_for_api_error(quote)
+        cost = int(quote.json()['cost'])
     if not yes and not typer.confirm(
         'The receipts are folded into the first one'
         + (f' and it is read again for {_credits(cost)}' if cost else '')
@@ -942,6 +939,12 @@ def receipts_merge(
     if read_again and not yes:
         body['expected_cost'] = cost
     response = _request('post', api_url('/receipts/receipts/merge'), json=body, headers=headers)
+    changed = _cost_from_conflict(response)
+    if changed is not None:
+        raise _fail(
+            f'The cost changed: reading the merged receipt again now costs {_credits(changed)}. '
+            'Nothing was merged or charged; run the command again to confirm it.'
+        )
     _raise_for_api_error(response)
     merged = response.json()
     _say(f'Merged into {merged["id"]}: {merged["page_count"]} pages, {merged["status"]}.')

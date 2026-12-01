@@ -2465,19 +2465,14 @@ def test_merge_needs_two_receipts_and_a_keep_among_them(token_file):
     assert result.exit_code == 1 and '--keep must be one of' in result.output
 
 
-def test_merge_read_again_asks_the_price_then_confirms_it(token_file, monkeypatch):
+def test_merge_read_again_quotes_the_price_before_anything_is_written(token_file, monkeypatch):
     posts = []
     monkeypatch.setattr('requests.get', lambda *a, **k: FakeResponse(200, RECEIPT))
 
     def fake_post(url, json=None, **kwargs):
-        posts.append(json or {})
-        if (json or {}).get('expected_cost') == 0:
-            return FakeResponse(
-                409,
-                {
-                    'detail': 'The cost changed: reading it again now costs 3 credits. Send expected_cost=3 to confirm it.'
-                },
-            )
+        posts.append((url.rsplit('/api/receipts/receipts/', 1)[1], json or {}))
+        if url.endswith('/merge/quote'):
+            return FakeResponse(200, {'cost': 3, 'balance': 40})
         return FakeResponse(200, MERGED)
 
     monkeypatch.setattr('requests.post', fake_post)
@@ -2485,21 +2480,59 @@ def test_merge_read_again_asks_the_price_then_confirms_it(token_file, monkeypatc
     result = runner.invoke(receipts.app, ['merge', 'local', 'a', 'b', '--read-again'], input='y\n')
 
     assert result.exit_code == 0
-    assert posts[0]['expected_cost'] == 0 and posts[1]['expected_cost'] == 3
-    assert posts[1]['reread'] is True
+    assert [path for path, _ in posts] == ['merge/quote', 'merge']
+    assert 'expected_cost' not in posts[0][1]
+    assert posts[1][1]['expected_cost'] == 3 and posts[1][1]['reread'] is True
     assert 'read again for 3 credits' in result.output
 
 
-def test_merge_read_again_when_it_is_free_just_merges(token_file, monkeypatch):
+def test_merge_read_again_when_it_is_free_still_asks_before_merging(token_file, monkeypatch):
+    posts = []
+    monkeypatch.setattr('requests.get', lambda *a, **k: FakeResponse(200, RECEIPT))
+
+    def fake_post(url, json=None, **kwargs):
+        posts.append(url.rsplit('/', 1)[1])
+        if url.endswith('/merge/quote'):
+            return FakeResponse(200, {'cost': 0, 'balance': 40})
+        return FakeResponse(200, MERGED)
+
+    monkeypatch.setattr('requests.post', fake_post)
+
+    declined = runner.invoke(
+        receipts.app, ['merge', 'local', 'a', 'b', '--read-again'], input='n\n'
+    )
+    assert declined.exit_code == 1 and posts == ['quote']  # nothing was merged
+
+    posts.clear()
+    result = runner.invoke(receipts.app, ['merge', 'local', 'a', 'b', '--read-again'], input='y\n')
+    assert result.exit_code == 0 and posts == ['quote', 'merge'] and 'Merged into' in result.output
+
+
+def test_merge_stops_on_a_changed_price_with_the_cost_from_the_body(token_file, monkeypatch):
+    def fake_post(url, json=None, **kwargs):
+        if url.endswith('/merge/quote'):
+            return FakeResponse(200, {'cost': 3, 'balance': 40})
+        return FakeResponse(409, {'detail': 'The wording is not read.', 'cost': 5})
+
+    monkeypatch.setattr('requests.get', lambda *a, **k: FakeResponse(200, RECEIPT))
+    monkeypatch.setattr('requests.post', fake_post)
+
+    result = runner.invoke(receipts.app, ['merge', 'local', 'a', 'b', '--read-again'], input='y\n')
+
+    assert result.exit_code == 1
+    assert 'now costs 5 credits' in result.output and 'Merged into' not in result.output
+
+
+def test_merge_without_read_again_does_not_quote(token_file, monkeypatch):
     posts = []
     monkeypatch.setattr('requests.get', lambda *a, **k: FakeResponse(200, RECEIPT))
     monkeypatch.setattr(
-        'requests.post', lambda url, json=None, **k: posts.append(json) or FakeResponse(200, MERGED)
+        'requests.post', lambda url, **k: posts.append(url) or FakeResponse(200, MERGED)
     )
 
-    result = runner.invoke(receipts.app, ['merge', 'local', 'a', 'b', '--read-again'])
+    result = runner.invoke(receipts.app, ['merge', 'local', 'a', 'b'], input='y\n')
 
-    assert result.exit_code == 0 and len(posts) == 1 and 'Merged into' in result.output
+    assert result.exit_code == 0 and len(posts) == 1 and posts[0].endswith('/receipts/merge')
 
 
 def test_merge_shows_the_refusal(token_file, monkeypatch):

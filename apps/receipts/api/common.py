@@ -76,8 +76,10 @@ def validation_detail(exc: ValidationError) -> str:
 
 
 @contextmanager
-def mapped_errors() -> Generator[None]:
-    """Turn the services' exceptions into the API's statuses (400 / 402, see the module docs)."""
+def mapped_errors(*, keep: tuple[type[ValidationError], ...] = ()) -> Generator[None]:
+    """Turn the services' exceptions into the API's statuses (400 / 402, see the module docs).
+    `keep` lists `ValidationError` subclasses the caller answers itself (a 409 with a body of its
+    own): they pass through."""
     try:
         yield
     except AccountFrozenError as exc:
@@ -92,17 +94,25 @@ def mapped_errors() -> Generator[None]:
             f'Send expected_cost={exc.quote} to confirm it.',
         ) from exc
     except MergeCostChangedError as exc:
-        raise HttpError(
-            409,
-            f'The cost changed: reading the merged receipt again now costs {exc.cost} credits. '
-            f'Send expected_cost={exc.cost} to confirm it.',
-        ) from exc
+        if keep and isinstance(exc, keep):  # `POST /receipts/merge` answers it with the cost
+            raise
+        raise HttpError(409, merge_cost_text(exc.cost)) from exc
     except ExportInProgressError as exc:
         raise HttpError(409, exc.messages[0]) from exc
     except ExportPartMissingError as exc:
         raise HttpError(404, exc.messages[0]) from exc
     except ValidationError as exc:
+        if keep and isinstance(exc, keep):
+            raise
         raise HttpError(400, validation_detail(exc)) from exc
+
+
+def merge_cost_text(cost: int) -> str:
+    """The wording of the 409 for a changed price of the re-read of a merge."""
+    return (
+        f'The cost changed: reading the merged receipt again now costs {cost} credits. '
+        f'Send expected_cost={cost} to confirm it.'
+    )
 
 
 def owned_receipt(request, receipt_id, *, include_unfinished: bool = False) -> Receipt:

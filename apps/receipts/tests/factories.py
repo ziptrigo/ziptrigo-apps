@@ -49,7 +49,8 @@ def create_receipt(
 
 
 def create_inbound_email(user: User, **fields):
-    """An accepted `InboundEmail` (with its `InboundMessage`) for `user`."""
+    """An accepted `InboundEmail` (with its `InboundMessage`) for `user`; its sender is
+    authenticated unless `sender_authenticated=False` is given."""
     from ..models import InboundEmail, InboundMessage
 
     message = InboundMessage.objects.create(s3_key=f'receipts/inbound/{uuid.uuid4()}')
@@ -57,6 +58,7 @@ def create_inbound_email(user: User, **fields):
         'recipient': 'receipts+abcd2345@ziptrigo.com',
         'from_address': 'orders@staples.com',
         'subject': 'Fwd: October invoices',
+        'sender_authenticated': True,
     }
     defaults.update(fields)
     return InboundEmail.objects.create(user=user, message=message, **defaults)

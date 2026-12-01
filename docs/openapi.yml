@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: ZipTrigo API
-  version: 2.27.0
+  version: 2.27.1
   description: API for every ZipTrigo app. Authenticate with a JWT from `/api/auth/login`.
 paths:
   /api/account:
@@ -2082,6 +2082,35 @@ paths:
       - Receipts
       security:
       - JWTAuth: []
+  /api/receipts/receipts/merge/quote:
+    post:
+      operationId: apps_receipts_api_merging_merge_quote
+      summary: Merge Quote
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceiptMergeQuoteSchema'
+      description: 'What `POST /receipts/merge` with the same body would cost, and your balance: the price of
+
+        reading the merged receipt again with `reread: true`, else 0. Writes and charges nothing; the
+
+        refusals of a merge (404, 400, 402) are the same, `expected_cost` is ignored. Spends
+
+        `RECEIPTS_MERGE_VIEW_USER` once the body is valid.'
+      tags:
+      - Receipts
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReceiptMergeSchema'
+        required: true
+      security:
+      - JWTAuth: []
   /api/receipts/receipts/merge:
     post:
       operationId: apps_receipts_api_merging_merge
@@ -2094,13 +2123,21 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ReceiptSchema'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceiptMergeConflictSchema'
       description: 'Fold the receipts `ids` (in page order) into one receipt with several pages and return it.
 
         See the body schema for what survives and what is combined. The receipts that are folded in
 
         stop existing (their files are the new pages); `POST /receipts/{id}/split` takes pages out
 
-        again. 404 when an id isn''t yours, before anything is merged.'
+        again. 404 when an id isn''t yours, before anything is merged. 409 `{detail, cost}` when
+
+        `expected_cost` is not the price of the re-read now (nothing merged or charged).'
       tags:
       - Receipts
       requestBody:
@@ -2263,7 +2300,22 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ReceiptSchema'
-      description: One receipt, including one in the Trash (so it can be found again to restore).
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceiptMergedIntoSchema'
+      description: 'One receipt, including one in the Trash (so it can be found again to restore).
+
+
+        A receipt that was folded into another by a merge (`POST /receipts/merge`, or the automatic
+
+        merge) no longer exists: its id is a **404 whose body has `merged_into`**, the receipt that
+
+        has its file now (`{"detail": ..., "merged_into": "<id>"}`), so a client holding the old id
+
+        can follow it. Any other 404 has only `detail`.'
       tags:
       - Receipts
       security:
@@ -2574,7 +2626,11 @@ paths:
 
         rejected (wrong size, corrupted, or contents that aren''t an allowed type: the receipt then
 
-        stays in the list as `failed`).'
+        stays in the list as `failed`). When the automatic merge folded the receipt into another one
+
+        while this call was in flight (its first call finished the upload), the answer is **that
+
+        receipt**, the one that has the file now (its `id` differs from `receipt_id`).'
       tags:
       - Receipts
       security:
@@ -11151,6 +11207,74 @@ components:
           title: Default Currency
       title: InboxUpdateSchema
       type: object
+    ReceiptMergeQuoteSchema:
+      description: 'What `POST /receipts/merge/quote` answers: what merging the same body would cost and
+
+        whether the balance covers it. Nothing was merged, charged or spent from a rate limit.'
+      properties:
+        cost:
+          title: Cost
+          type: integer
+        balance:
+          title: Balance
+          type: integer
+      required:
+      - cost
+      - balance
+      title: ReceiptMergeQuoteSchema
+      type: object
+    ReceiptMergeSchema:
+      additionalProperties: false
+      description: 'Body for `POST /receipts/merge`: the receipts to fold into one, in page order.
+
+
+        `ids` (2 to 20, a repeat counts once) are in the order the pages are to have; the first receipt
+
+        survives (it keeps its id and its file is page 1) and the others are folded into it and stop
+
+        existing. `keep` says whose details win (one of `ids`; the first by default): every field it
+
+        leaves empty is filled from the next receipt that has it, the notes are joined, and the
+
+        receipt is `processed` when vendor, amount and date are all set, else `needs_review`.
+
+
+        `reread: true` also reads the merged receipt again with the AI, all pages together: the same
+
+        price as `POST /receipts/{id}/reprocess` (402 when the balance can''t pay). `expected_cost` is
+
+        the price you confirmed for it (0 without `reread`): a different price is a 409 naming the real
+
+        one and nothing is merged or charged; left out, any price is accepted.'
+      properties:
+        ids:
+          items:
+            format: uuid
+            type: string
+          maxItems: 20
+          minItems: 2
+          title: Ids
+          type: array
+        keep:
+          anyOf:
+          - format: uuid
+            type: string
+          - type: 'null'
+          title: Keep
+        reread:
+          default: false
+          title: Reread
+          type: boolean
+        expected_cost:
+          anyOf:
+          - minimum: 0
+            type: integer
+          - type: 'null'
+          title: Expected Cost
+      required:
+      - ids
+      title: ReceiptMergeSchema
+      type: object
     CategoryRefSchema:
       description: 'A receipt''s category: enough to show and to filter by, without the full category row.'
       properties:
@@ -11381,57 +11505,23 @@ components:
       - deleted_at
       title: ReceiptSchema
       type: object
-    ReceiptMergeSchema:
-      additionalProperties: false
-      description: 'Body for `POST /receipts/merge`: the receipts to fold into one, in page order.
+    ReceiptMergeConflictSchema:
+      description: 'The body of the 409 of `POST /receipts/merge` when `expected_cost` is no longer what the
 
+        merge costs: `cost` is the real price in credits (send it as `expected_cost` to confirm it).
 
-        `ids` (2 to 20, a repeat counts once) are in the order the pages are to have; the first receipt
-
-        survives (it keeps its id and its file is page 1) and the others are folded into it and stop
-
-        existing. `keep` says whose details win (one of `ids`; the first by default): every field it
-
-        leaves empty is filled from the next receipt that has it, the notes are joined, and the
-
-        receipt is `processed` when vendor, amount and date are all set, else `needs_review`.
-
-
-        `reread: true` also reads the merged receipt again with the AI, all pages together: the same
-
-        price as `POST /receipts/{id}/reprocess` (402 when the balance can''t pay). `expected_cost` is
-
-        the price you confirmed for it (0 without `reread`): a different price is a 409 naming the real
-
-        one and nothing is merged or charged; left out, any price is accepted.'
+        Nothing was merged or charged.'
       properties:
-        ids:
-          items:
-            format: uuid
-            type: string
-          maxItems: 20
-          minItems: 2
-          title: Ids
-          type: array
-        keep:
-          anyOf:
-          - format: uuid
-            type: string
-          - type: 'null'
-          title: Keep
-        reread:
-          default: false
-          title: Reread
-          type: boolean
-        expected_cost:
-          anyOf:
-          - minimum: 0
-            type: integer
-          - type: 'null'
-          title: Expected Cost
+        detail:
+          title: Detail
+          type: string
+        cost:
+          title: Cost
+          type: integer
       required:
-      - ids
-      title: ReceiptMergeSchema
+      - detail
+      - cost
+      title: ReceiptMergeConflictSchema
       type: object
     ReceiptSplitResultSchema:
       description: 'What a split gave: the receipt (with the pages that stayed) and the receipts the pages
@@ -11487,6 +11577,25 @@ components:
       - offset
       - results
       title: ReceiptListSchema
+      type: object
+    ReceiptMergedIntoSchema:
+      description: 'The body of the 404 of `GET /receipts/{id}` for a receipt that was folded into another by a
+
+        merge: `merged_into` is the receipt that has its file now (the id stays valid for
+
+        `POST /uploads/{id}/complete`, which answers that receipt).'
+      properties:
+        detail:
+          title: Detail
+          type: string
+        merged_into:
+          format: uuid
+          title: Merged Into
+          type: string
+      required:
+      - detail
+      - merged_into
+      title: ReceiptMergedIntoSchema
       type: object
     ReceiptUpdateSchema:
       additionalProperties: false

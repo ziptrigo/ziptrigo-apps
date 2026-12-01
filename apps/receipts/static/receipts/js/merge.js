@@ -32,8 +32,14 @@ document.addEventListener('alpine:init', function () {
                 this.restore();
             },
             restore() {
-                this.boxes().forEach((box) => {
-                    box.checked = this.selected.includes(box.value) && !box.disabled;
+                const boxes = this.boxes();
+                // A receipt that can't be merged now (it is being read again: its box is disabled)
+                // is no longer selected, so the count and "Merge" never include it. Receipts on
+                // other pages have no box here and stay selected.
+                const blocked = new Set(boxes.filter((box) => box.disabled).map((box) => box.value));
+                this.selected = this.selected.filter((id) => !blocked.has(id));
+                boxes.forEach((box) => {
+                    box.checked = this.selected.includes(box.value);
                 });
             },
             clear() {

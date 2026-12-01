@@ -14,7 +14,9 @@
 Rules live in `services.merging`; a refusal is a 422 whose message goes to the dialog's slot, like
 every htmx form here. Another user's receipt is a 404. Merging and splitting spend
 `RECEIPTS_MERGE_USER` (and a re-read also the re-run's `RECEIPTS_REPROCESS_USER`), charged after
-every refusal that needs no write, so a refused request spends none of it.
+every refusal that needs no write, so a refused request spends none of it. The two read-only
+fragments (`merge_preview`, `merge_pick`) spend the loose `RECEIPTS_MERGE_VIEW_USER`, charged once
+the ids are read.
 """
 
 import logging
@@ -72,9 +74,11 @@ def _ordered(
 ) -> list[Receipt]:
     """The requester's receipts `ids`, in that order (a repeat counts once), or oldest first (the
     order they came in: the dialog's first guess at the page order). A malformed or foreign id is
-    a 404; no ids, or more than can be merged, is an empty list."""
-    ordered = list(dict.fromkeys(_canonical(value) for value in ids))
-    if not ordered or len(ordered) > MAX_MERGE_RECEIPTS:
+    a 404; no ids is an empty list. More than can be merged are read up to `2 x MAX_MERGE_RECEIPTS`
+    (so a hand-made request reads a bounded number of rows) and `check_merge` refuses them with
+    its own message, which the dialog shows."""
+    ordered = list(dict.fromkeys(_canonical(value) for value in ids))[: 2 * MAX_MERGE_RECEIPTS]
+    if not ordered:
         return []
     found = {
         str(receipt.pk): receipt
@@ -165,6 +169,9 @@ def merge_preview(request: AuthenticatedHttpRequest) -> HttpResponse:
     receipts = _ordered(request, request.GET.getlist('ids'))
     if not receipts:
         raise Http404('Receipt not found')
+    limited = ratelimit.hit_user(request.user, 'RECEIPTS_MERGE_VIEW_USER')
+    if not limited.allowed:
+        return ratelimit.web_response(request, limited)
     context = {'rows': [], 'keep': request.GET.get('keep') or str(receipts[0].pk)}
     context.update(_preview_context(receipts, context['keep']))
     return render(request, 'receipts/partials/merge_preview.html', context)
@@ -260,6 +267,9 @@ def merge_pick(request: AuthenticatedHttpRequest, receipt_id: str) -> HttpRespon
     receipt = owned_receipt(request, receipt_id, trashed=False)
     if not is_htmx(request):
         return redirect('receipts:detail', receipt_id=receipt.pk)
+    limited = ratelimit.hit_user(request.user, 'RECEIPTS_MERGE_VIEW_USER')
+    if not limited.allowed:
+        return ratelimit.web_response(request, limited)
     query = request.GET.get('q', '').strip()[:200]
     context = {
         'receipt': receipt,

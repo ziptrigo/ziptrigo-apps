@@ -178,6 +178,42 @@ class TestChannel:
 
         assert matches(a, b, WINDOW)
 
+    @pytest.mark.parametrize(
+        ('first_ok', 'second_ok'), [(False, True), (True, False), (False, False)]
+    )
+    def test_two_emails_need_both_senders_authenticated(
+        self, funded_user, make_receipt, first_ok, second_ok
+    ):
+        one = self.email(funded_user, sender_authenticated=first_ok)
+        two = self.email(funded_user, sender_authenticated=second_ok)
+        a, b = pair_of(
+            make_receipt,
+            {'vendor': 'Costco', 'source': ReceiptSource.EMAIL, 'inbound_email': one},
+            {
+                'vendor': 'Costco',
+                'amount': '9.00',
+                'source': ReceiptSource.EMAIL,
+                'inbound_email': two,
+            },
+        )
+
+        assert not matches(a, b, WINDOW)
+
+    def test_the_same_email_needs_no_authentication(self, funded_user, make_receipt):
+        email = self.email(funded_user, sender_authenticated=False)
+        a, b = pair_of(
+            make_receipt,
+            {'vendor': 'Costco', 'source': ReceiptSource.EMAIL, 'inbound_email': email},
+            {
+                'vendor': 'Costco',
+                'amount': '9.00',
+                'source': ReceiptSource.EMAIL,
+                'inbound_email': email,
+            },
+        )
+
+        assert matches(a, b, WINDOW)
+
     def test_the_envelope_sender_counts_too(self, funded_user, make_receipt):
         one = self.email(funded_user, from_address='a@x.com', envelope_sender='bounce@me.com')
         two = self.email(funded_user, from_address='b@y.com', envelope_sender='bounce@me.com')

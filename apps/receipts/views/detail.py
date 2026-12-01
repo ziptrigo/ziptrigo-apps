@@ -58,7 +58,7 @@ from ..services.documents import HEIC, HTML, JPEG, PDF, PLAIN, PNG, WEBP
 from ..services.files import default_name_for, thumbnail_url
 from ..services.merging import acknowledge_merge
 from ..services.move import offers as move_offers
-from ..services.pages import PageFile, folded_into, list_pages, page_file
+from ..services.pages import PageFile, folded_into, list_pages, page_file, unreadable_page
 from ..services.vendors import clean_name
 from .common import form_error_lines, message_response, owned_receipt, render_page
 from .vendors import vendor_field_context
@@ -196,6 +196,7 @@ def _detail_context(request: AuthenticatedHttpRequest, receipt: Receipt) -> dict
             and not in_progress
             and bool(receipt.file_key)
             and receipt.failure_reason not in NOT_REPROCESSABLE
+            and unreadable_page(receipt) is None
         ),
         'price_per_file': price,
         # "Move to W-9 Tracker" and the like: one per place that takes this file (none for an email

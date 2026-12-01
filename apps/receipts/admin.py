@@ -169,7 +169,7 @@ class InboundMessageAdmin(ReadOnlyModelAdmin):
 
 class InboundEmailAdmin(ReadOnlyModelAdmin):
     list_display = ['recipient', 'user', 'from_address', 'subject', 'status', 'note', 'created_at']
-    list_filter = ['status', 'created_at']
+    list_filter = ['status', 'sender_authenticated', 'created_at']
     search_fields = ['recipient', 'from_address', 'envelope_sender', 'subject', 'user__email']
     list_select_related = ['user']
 

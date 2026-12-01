@@ -55,6 +55,13 @@ def merge_url(*ids, **extra):
     return f'{reverse("receipts:merge-new")}?{query}'
 
 
+def submit_button_attributes(content: str) -> str:
+    """The attributes of the dialog's submit button, without its (long) class list."""
+    tag = re.search(r'<button type="submit"[^>]*>', content)
+    assert tag is not None
+    return re.sub(r'class="[^"]*"', '', tag.group(0))
+
+
 def messages_of(response) -> list[str]:
     return [str(m) for m in get_messages(response.wsgi_request)]
 
@@ -142,7 +149,30 @@ class TestDialog:
         content = web.get(merge_url(top.pk, bottom.pk), **HTMX).content.decode()
 
         assert 'is in the Trash' in content
-        assert re.search(r'<button type="submit"\s+disabled', content)
+        # Refused, not "busy": `disabled` is what htmx sets while a request is in flight, and
+        # the spinner shows only then.
+        attributes = submit_button_attributes(content)
+        assert 'aria-disabled="true"' in attributes and 'disabled' not in attributes.split()
+
+    def test_an_allowed_merge_has_an_enabled_button(self, web, top, bottom):
+        content = web.get(merge_url(top.pk, bottom.pk), **HTMX).content.decode()
+
+        attributes = submit_button_attributes(content)
+        assert 'aria-disabled' not in attributes and 'disabled' not in attributes.split()
+
+    def test_more_receipts_than_can_be_merged_show_the_refusal_in_the_dialog(
+        self, web, funded_user, make_receipt
+    ):
+        many = [
+            settled(make_receipt, vendor='A', data=distinct_jpeg(number)) for number in range(21)
+        ]
+
+        response = web.get(merge_url(*(r.pk for r in many)), **HTMX)
+
+        assert response.status_code == 200
+        content = response.content.decode()
+        assert 'at most 20 receipts at a time' in content
+        assert 'aria-disabled="true"' in submit_button_attributes(content)
 
     def test_the_preview_follows_the_order_and_keep(self, web, make_receipt):
         a = settled(make_receipt, vendor='Costco', amount='10.00', data=distinct_jpeg(1))
@@ -206,6 +236,17 @@ class TestConfirm:
         assert 'now costs 1 credit' in response.content.decode()
         assert Receipt.objects.filter(pk=bottom.pk).exists() and get_balance(funded_user) == 100
 
+    def test_more_than_twenty_receipts_are_refused_in_the_dialogs_slot(self, web, make_receipt):
+        many = [
+            settled(make_receipt, vendor='A', data=distinct_jpeg(number)) for number in range(21)
+        ]
+
+        response = self.post(web, *(r.pk for r in many))
+
+        assert response.status_code == 422 and response['HX-Retarget'] == '#merge-msg'
+        assert 'at most 20 receipts at a time' in response.content.decode()
+        assert Receipt.objects.count() == 21
+
     def test_a_reread_without_a_confirmed_price_is_refused(self, web, top, bottom):
         response = self.post(web, top.pk, bottom.pk, reread='1')
 
@@ -262,6 +303,37 @@ class TestConfirm:
         theirs = create_receipt(other_user, fake_storage, status=ReceiptStatus.PROCESSED)
 
         assert self.post(web, top.pk, theirs.pk).status_code == 404
+
+
+class TestViewRateLimit:
+    """The preview and the picker are read-only: they spend only the loose view budget."""
+
+    @pytest.fixture
+    def limited(self, settings):
+        settings.RATELIMIT_ENABLE = True
+        settings.RATELIMIT_RULES = {**settings.RATELIMIT_RULES, 'RECEIPTS_MERGE_VIEW_USER': (2, 60)}
+
+    def test_the_preview(self, web, limited, top, bottom):
+        url = f'{reverse("receipts:merge-preview")}?ids={top.pk}&ids={bottom.pk}'
+
+        assert web.get(url, **HTMX).status_code == 200
+        assert web.get(url, **HTMX).status_code == 200
+        assert web.get(url, **HTMX).status_code == 429
+
+    def test_the_picker(self, web, limited, top):
+        url = reverse('receipts:merge-pick', args=[top.pk])
+
+        assert web.get(url, **HTMX).status_code == 200
+        assert web.get(url, **HTMX).status_code == 200
+        assert web.get(url, **HTMX).status_code == 429
+
+    def test_a_refused_request_spends_none_of_it(self, web, limited, top):
+        url = f'{reverse("receipts:merge-preview")}?ids=nope'
+
+        for _ in range(4):
+            assert web.get(url, **HTMX).status_code == 404
+
+        assert web.get(reverse('receipts:merge-pick', args=[top.pk]), **HTMX).status_code == 200
 
 
 class TestPicker:

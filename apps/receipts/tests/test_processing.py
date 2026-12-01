@@ -1113,6 +1113,22 @@ class TestStuckAndRequeue:
 
         assert processing.requeue_stuck(receipt.pk, timedelta(minutes=30)) is False
 
+    def test_a_merged_receipt_is_given_more_time_for_each_page(self, make_receipt):
+        receipt = make_receipt(
+            status=ReceiptStatus.PROCESSING,
+            processing_started_at=timezone.now() - timedelta(minutes=35),
+            page_count=4,  # 30 minutes + 3 x the allowance of a page
+        )
+
+        assert processing.requeue_stuck(receipt.pk, timedelta(minutes=30)) is False
+        receipt.refresh_from_db()
+        assert receipt.status == ReceiptStatus.PROCESSING and receipt.attempts == 0
+
+        Receipt.objects.filter(pk=receipt.pk).update(
+            processing_started_at=timezone.now() - timedelta(minutes=37)
+        )
+        assert processing.requeue_stuck(receipt.pk, timedelta(minutes=30)) is True
+
     def test_a_receipt_that_keeps_getting_stuck_ends_up_failed_and_refunded(
         self, make_receipt, funded_user
     ):

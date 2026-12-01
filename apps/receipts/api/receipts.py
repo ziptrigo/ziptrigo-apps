@@ -8,14 +8,22 @@ validation and billing rules apply either way. See `common.py` for the status co
 from uuid import UUID
 
 from django.db.models import prefetch_related_objects
+from django.http import Http404
 from ninja.errors import HttpError
 
 from apps.core import ratelimit
 from apps.core.services.storage import GET_URL_EXPIRES_SECONDS
 
 from .. import services
-from ..schemas import FileUrlSchema, ReceiptListSchema, ReceiptSchema, ReceiptUpdateSchema
+from ..schemas import (
+    FileUrlSchema,
+    ReceiptListSchema,
+    ReceiptMergedIntoSchema,
+    ReceiptSchema,
+    ReceiptUpdateSchema,
+)
 from ..services.filters import DEFAULT_SORT, filter_receipts
+from ..services.pages import folded_into
 from .common import (
     DEFAULT_LIMIT,
     clamp_page,
@@ -75,10 +83,24 @@ def list_receipts(
     return {'count': queryset.count(), 'limit': limit, 'offset': offset, 'results': results}
 
 
-@router.get('/receipts/{receipt_id}', response=ReceiptSchema)
+@router.get('/receipts/{receipt_id}', response={200: ReceiptSchema, 404: ReceiptMergedIntoSchema})
 def get_receipt(request, receipt_id: UUID):
-    """One receipt, including one in the Trash (so it can be found again to restore)."""
-    return owned_receipt(request, receipt_id)
+    """One receipt, including one in the Trash (so it can be found again to restore).
+
+    A receipt that was folded into another by a merge (`POST /receipts/merge`, or the automatic
+    merge) no longer exists: its id is a **404 whose body has `merged_into`**, the receipt that
+    has its file now (`{"detail": ..., "merged_into": "<id>"}`), so a client holding the old id
+    can follow it. Any other 404 has only `detail`."""
+    try:
+        return 200, owned_receipt(request, receipt_id)
+    except Http404:
+        merged_into = folded_into(request.auth, receipt_id)
+        if merged_into is None:
+            raise
+        return 404, {
+            'detail': 'This receipt was merged into another one.',
+            'merged_into': merged_into,
+        }
 
 
 @router.patch('/receipts/{receipt_id}', response=ReceiptSchema)

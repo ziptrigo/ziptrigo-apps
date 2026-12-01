@@ -69,7 +69,10 @@ class ReceiptPage(models.Model):
     )
     size_bytes = cast(int, models.PositiveBigIntegerField(default=0, db_default=0))
     preview_size_bytes = cast(int, models.PositiveBigIntegerField(default=0, db_default=0))
-    sha256 = cast(str, models.CharField(max_length=64, blank=True, default='', db_default=''))
+    sha256 = cast(
+        str,
+        models.CharField(max_length=64, blank=True, default='', db_default='', db_index=True),
+    )
     upload_checksum_sha256 = cast(
         str, models.CharField(max_length=64, blank=True, default='', db_default='')
     )

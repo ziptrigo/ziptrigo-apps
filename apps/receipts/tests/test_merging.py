@@ -443,8 +443,50 @@ class TestRereadAllPages:
             status=ReceiptStatus.FAILED, failure_reason='too_large'
         )
 
-        with pytest.raises(ValidationError, match='cannot be read again'):
+        with pytest.raises(ValidationError, match="Page 2 can't be read again"):
             merging.merge_receipts(funded_user, [top.pk, bottom.pk], reread=True)
+
+    def test_a_merged_receipt_with_an_unreadable_page_cannot_be_read_again(
+        self, funded_user, make_receipt
+    ):
+        good = settled(make_receipt, vendor='A', data=distinct_jpeg(1))
+        bad = settled(make_receipt, amount='9.00', data=distinct_jpeg(2))
+        Receipt.objects.filter(pk=bad.pk).update(
+            status=ReceiptStatus.FAILED, failure_reason='unsupported_type'
+        )
+        merged = merging.merge_receipts(funded_user, [good.pk, bad.pk])
+        merged.refresh_from_db()
+        assert merged.status != ReceiptStatus.FAILED and merged.failure_reason == ''
+        page = ReceiptPage.objects.get(receipt=merged)
+        assert page.origin['failure_reason'] == 'unsupported_type'  # kept in the page's origin
+
+        with pytest.raises(ValidationError, match="Page 2 can't be read again"):
+            actions.reprocess(merged)
+
+        merged.refresh_from_db()
+        assert merged.status != ReceiptStatus.RECEIVED and get_balance(funded_user) == 100
+        # ... and merging it into something else with a re-read says which page it will be.
+        third = settled(make_receipt, vendor='A', data=distinct_jpeg(3))
+        with pytest.raises(ValidationError, match="Page 2 can't be read again"):
+            merging.check_merge(funded_user, [merged.pk, third.pk], reread=True)
+        with pytest.raises(ValidationError, match="Page 3 can't be read again"):
+            merging.check_merge(funded_user, [third.pk, merged.pk], reread=True)
+        # Without a re-read it merges, and the page stays unreadable.
+        again = merging.merge_receipts(funded_user, [third.pk, merged.pk])
+        assert pages.unreadable_page(again) == 3
+
+    def test_the_position_in_the_message_counts_the_pages_before_it(
+        self, funded_user, make_receipt
+    ):
+        first = settled(make_receipt, vendor='A', data=distinct_jpeg(1))
+        second = settled(make_receipt, vendor='A', data=distinct_jpeg(2))
+        bad = settled(make_receipt, amount='9.00', data=distinct_jpeg(3))
+        Receipt.objects.filter(pk=bad.pk).update(
+            status=ReceiptStatus.FAILED, failure_reason='too_large'
+        )
+
+        with pytest.raises(ValidationError, match="Page 3 can't be read again"):
+            merging.check_merge(funded_user, [first.pk, second.pk, bad.pk], reread=True)
 
     def test_a_page_that_cannot_be_read_fails_the_receipt_and_refunds(
         self, funded_user, make_receipt, fake_storage
@@ -558,6 +600,20 @@ class TestSplit:
         restored = merging.split_receipt(merged, [2]).created[0]
 
         assert restored.vendor == 'Acme' and restored.vendor_ref_id is None
+
+    def test_a_renamed_vendor_is_restored_under_its_current_name(self, funded_user, make_receipt):
+        from apps.vendors.services import rename_vendor
+
+        vendor = create_vendor(funded_user, 'Acme', vetted=True)
+        first = settled(make_receipt, vendor='Other')
+        second = settled(make_receipt, vendor='Acme', vendor_ref=vendor, data=distinct_jpeg(2))
+        merged = merging.merge_receipts(funded_user, [first.pk, second.pk])
+        rename_vendor(vendor, 'Acme Corp')
+
+        restored = merging.split_receipt(merged, [2]).created[0]
+
+        assert restored.vendor_ref_id == vendor.pk
+        assert restored.vendor == 'Acme Corp'  # `Receipt.vendor` equals its vendor's name
 
     def test_refusals(self, funded_user, pair):
         top, bottom = pair
@@ -696,6 +752,31 @@ class TestReadingSeveralPages:
         single = documents.PreparedInput(text='only')
         assert processing._combine([single]) is single
 
+    def test_a_long_merged_receipt_never_sends_more_than_the_image_budget(self):
+        from ..services import documents, processing
+
+        parts = [
+            documents.PreparedInput(text=f't{n}', images=[bytes([n])] * 2) for n in range(1, 21)
+        ]
+
+        combined = processing._combine(parts)
+
+        assert len(combined.images) == processing.MAX_AI_IMAGES == 12
+        # Every page that has an image gets its share before any gets a second one.
+        assert [image[0] for image in combined.images] == list(range(1, 13))
+
+    def test_pages_without_images_leave_their_share_to_the_others(self):
+        from ..services import documents, processing
+
+        parts = [
+            documents.PreparedInput(text='text only'),
+            documents.PreparedInput(text='', images=[b'a'] * 20),
+        ]
+
+        combined = processing._combine(parts)
+
+        assert len(combined.images) == processing.MAX_AI_IMAGES
+
     def test_the_model_is_told_the_pages_are_one_receipt(self):
         from ..services import ai
 
@@ -709,3 +790,161 @@ class TestReadingSeveralPages:
         assert any('3 parts' in text and 'ONE receipt' in text for text in texts)
         single = ai.build_messages(ai.ExtractionRequest(categories=[], text='t'))[1]['content']
         assert not any('parts' in part.get('text', '') for part in single)
+
+
+class TestFlagsOfFoldedReceipts:
+    def test_the_receipts_pointing_at_a_folded_one_are_locked_with_the_others_and_unflagged_first(
+        self, funded_user, make_receipt
+    ):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        first = settled(make_receipt, vendor='A', amount='5.00', data=distinct_jpeg(1))
+        second = settled(make_receipt, vendor='A', amount='5.00', data=distinct_jpeg(2))
+        pointing = settled(
+            make_receipt,
+            vendor='Z',
+            amount='1.00',
+            possible_duplicate_of=second,
+            data=distinct_jpeg(3),
+        )
+
+        with CaptureQueriesContext(connection) as queries:
+            merging.merge_receipts(funded_user, [first.pk, second.pk])
+
+        sql = [q['sql'] for q in queries]
+        table = Receipt._meta.db_table  # ty: ignore[missing-attribute]
+        lock = next(
+            i
+            for i, text in enumerate(sql)
+            if text.startswith('SELECT') and 'ORDER BY' in text and pointing.pk.hex in text
+        )
+        # One ordered read of the receipts and of the rows pointing at them, then the unflagging,
+        # then the delete (the row locks themselves are `FOR UPDATE`, which SQLite drops).
+        assert first.pk.hex in sql[lock] and second.pk.hex in sql[lock]
+        unflag = next(i for i, text in enumerate(sql) if text.startswith(f'UPDATE "{table}"'))
+        delete = next(i for i, text in enumerate(sql) if text.startswith(f'DELETE FROM "{table}"'))
+        assert lock < unflag < delete
+        pointing.refresh_from_db()
+        assert pointing.possible_duplicate_of_id is None
+
+    def test_the_rows_pointing_at_a_folded_one_are_asked_for_in_the_one_locking_query(
+        self, funded_user, make_receipt, monkeypatch
+    ):
+        from django.db.models.query import QuerySet
+
+        first = settled(make_receipt, vendor='A', amount='5.00', data=distinct_jpeg(1))
+        second = settled(make_receipt, vendor='A', amount='5.00', data=distinct_jpeg(2))
+        settled(make_receipt, vendor='Z', possible_duplicate_of=second, data=distinct_jpeg(3))
+        real = QuerySet.select_for_update
+        locking: list[str] = []
+
+        def spy(self, *args, **kwargs):
+            if self.model is Receipt:
+                locking.append('receipts')
+            return real(self, *args, **kwargs)
+
+        monkeypatch.setattr(QuerySet, 'select_for_update', spy)
+
+        merging.merge_receipts(funded_user, [first.pk, second.pk])
+
+        assert locking == ['receipts']  # one query, in primary-key order, for all of them
+
+    def test_a_receipt_pointing_at_the_survivor_keeps_its_flag(self, funded_user, make_receipt):
+        first = settled(make_receipt, vendor='A', amount='5.00', data=distinct_jpeg(1))
+        second = settled(make_receipt, vendor='A', amount='5.00', data=distinct_jpeg(2))
+        other = settled(
+            make_receipt, vendor='Z', possible_duplicate_of=first, data=distinct_jpeg(3)
+        )
+
+        merging.merge_receipts(funded_user, [first.pk, second.pk])
+
+        other.refresh_from_db()
+        assert other.possible_duplicate_of_id == first.pk
+
+    def test_a_survivor_that_pointed_at_a_folded_receipt_is_checked_again(
+        self, funded_user, make_receipt
+    ):
+        old = settled(make_receipt, vendor='A', amount='5.00', data=distinct_jpeg(9), minutes_ago=9)
+        first = settled(make_receipt, vendor='B', data=distinct_jpeg(1), possible_duplicate_of=old)
+        second = settled(make_receipt, vendor='C', data=distinct_jpeg(2))
+        Receipt.objects.filter(pk=first.pk).update(possible_duplicate_of=second)
+
+        merged = merging.merge_receipts(funded_user, [first.pk, second.pk])
+
+        assert merged.possible_duplicate_of_id is None
+
+
+class TestDuplicatesAcrossPages:
+    @pytest.fixture
+    def halves(self, make_receipt):
+        """Two halves with file hashes (the factory leaves them empty)."""
+        top = settled(make_receipt, vendor='A', data=distinct_jpeg(1), sha256='a' * 64)
+        bottom = settled(make_receipt, amount='9.00', data=distinct_jpeg(2), sha256='b' * 64)
+        return top, bottom
+
+    def test_a_reupload_of_page_two_is_a_possible_duplicate_of_the_merged_receipt(
+        self, funded_user, make_receipt, halves
+    ):
+        from ..services.duplicates import find_duplicate
+
+        top, bottom = halves
+        merged = merging.merge_receipts(funded_user, [top.pk, bottom.pk])
+        again = settled(make_receipt, vendor='Elsewhere', data=distinct_jpeg(2), sha256='b' * 64)
+
+        assert find_duplicate(again) == merged
+
+    def test_a_merged_receipt_is_a_duplicate_of_a_receipt_with_the_same_file_as_a_page(
+        self, funded_user, make_receipt, halves
+    ):
+        from ..services.duplicates import find_duplicate
+
+        top, bottom = halves
+        copy = settled(
+            make_receipt,
+            vendor='Elsewhere',
+            data=distinct_jpeg(2),
+            sha256='b' * 64,
+            minutes_ago=30,
+        )
+        merged = merging.merge_receipts(funded_user, [top.pk, bottom.pk])
+
+        assert find_duplicate(merged) == copy
+
+    def test_another_users_page_is_never_a_match(
+        self, funded_user, other_user, make_receipt, fake_storage, halves
+    ):
+        from ..services.duplicates import find_duplicate
+        from .factories import create_receipt
+
+        top, bottom = halves
+        merging.merge_receipts(funded_user, [top.pk, bottom.pk])
+        theirs = create_receipt(other_user, fake_storage, data=distinct_jpeg(2), sha256='b' * 64)
+
+        assert find_duplicate(theirs) is None
+
+    def test_a_receipt_that_is_being_merged_away_is_not_pointed_at(
+        self, funded_user, make_receipt, monkeypatch
+    ):
+        from ..services import duplicates
+
+        original = settled(make_receipt, vendor='A', amount='5.00', data=distinct_jpeg(1))
+        copy = settled(make_receipt, vendor='A', amount='5.00', data=distinct_jpeg(2))
+        monkeypatch.setattr(duplicates, '_can_point_at', lambda match: False)
+
+        assert duplicates.refresh_duplicate(copy) is False
+        assert copy.possible_duplicate_of_id is None
+        assert original.pk  # (the match exists, it is only not pointed at)
+
+    def test_on_postgresql_a_missing_row_cannot_be_pointed_at(self, make_receipt):
+        from django.db import connection
+
+        from ..services import duplicates
+
+        if connection.vendor != 'postgresql':
+            pytest.skip('FOR KEY SHARE is a PostgreSQL lock')
+        real = settled(make_receipt, vendor='A', data=distinct_jpeg(1))
+        gone = Receipt(pk=uuid4())
+
+        assert duplicates._can_point_at(real) is True
+        assert duplicates._can_point_at(gone) is False

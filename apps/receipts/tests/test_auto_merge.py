@@ -195,6 +195,33 @@ class TestStaysSeparate:
 
         assert Receipt.objects.count() == 2
 
+    def test_two_emails_from_a_sender_ses_did_not_authenticate(
+        self, funded_user, fake_storage, fake_ai
+    ):
+        """A `From` that anyone can write is not enough to join receipts across two emails."""
+        a = arrives(
+            funded_user,
+            fake_storage,
+            1,
+            email=create_inbound_email(
+                funded_user, from_address='me@example.com', sender_authenticated=False
+            ),
+            minutes_ago=3,
+        )
+        b = arrives(
+            funded_user,
+            fake_storage,
+            2,
+            email=create_inbound_email(
+                funded_user, from_address='me@example.com', sender_authenticated=False
+            ),
+        )
+
+        read(a, fake_ai, vendor='Costco', amount=None)
+        read(b, fake_ai, vendor='Costco', amount=Decimal('9.00'))
+
+        assert Receipt.objects.count() == 2
+
     def test_another_users_receipt_is_never_a_candidate(
         self, funded_user, other_user, fake_storage, fake_ai
     ):
@@ -340,3 +367,63 @@ class TestAttempt:
         auto_merge.attempt_safely('x')
 
         assert 'automatic merge' in caplog.text
+
+
+class TestCandidateLimit:
+    @pytest.fixture
+    def nearby(self, funded_user, fake_storage):
+        """The target and, oldest first, three settled receipts near it: only the first fits."""
+        make = lambda **kw: create_receipt(funded_user, fake_storage, **kw)  # noqa: E731
+        fits = settled(make, vendor='Costco', data=distinct_jpeg(1), minutes_ago=30)
+        settled(make, vendor='Shell', amount='3.00', data=distinct_jpeg(2), minutes_ago=29)
+        settled(make, vendor='Ikea', amount='4.00', data=distinct_jpeg(3), minutes_ago=28)
+        target = settled(
+            make,
+            vendor='Costco',
+            amount='9.00',
+            data=distinct_jpeg(4),
+            minutes_ago=1,
+            status=ReceiptStatus.PROCESSED,
+        )
+        return target, fits
+
+    def window(self):
+        return timedelta(minutes=120)
+
+    def test_a_single_match_in_a_complete_look_is_merged(self, nearby):
+        target, fits = nearby
+
+        found, cut = auto_merge.candidates(target, self.window())
+
+        assert found == [fits] and cut is False
+        assert auto_merge.attempt(target.pk) is not None
+
+    def test_a_full_slice_with_one_match_is_ambiguous(self, nearby, monkeypatch):
+        target, fits = nearby
+        monkeypatch.setattr(auto_merge, 'CANDIDATE_LIMIT', 2)  # three are near, two are looked at
+
+        found, cut = auto_merge.candidates(target, self.window())
+
+        assert found == [fits] and cut is True
+        assert auto_merge.attempt(target.pk) is None
+        assert Receipt.objects.count() == 4  # nothing was merged
+
+    def test_the_search_stops_at_the_second_match(self, funded_user, fake_storage, monkeypatch):
+        make = lambda **kw: create_receipt(funded_user, fake_storage, **kw)  # noqa: E731
+        settled(make, vendor='Costco', data=distinct_jpeg(1), minutes_ago=30)
+        settled(make, vendor='Costco', data=distinct_jpeg(2), minutes_ago=29)
+        settled(make, vendor='Costco', data=distinct_jpeg(3), minutes_ago=28)
+        target = settled(
+            make,
+            vendor='Costco',
+            amount='9.00',
+            data=distinct_jpeg(4),
+            minutes_ago=1,
+            status=ReceiptStatus.PROCESSED,
+        )
+        monkeypatch.setattr(auto_merge, 'CANDIDATE_LIMIT', 2)
+
+        found, cut = auto_merge.candidates(target, self.window())
+
+        assert len(found) == 2 and cut is False
+        assert auto_merge.attempt(target.pk) is None
