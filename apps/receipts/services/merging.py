@@ -442,6 +442,7 @@ def merge_receipts(
                 # whose it was; its own file, if it is not in front, is one of its pages below.
                 origin=receipt.first_page_origin or snapshot(receipt),
                 image_edit=receipt.image_edit,  # the edit belongs to the file (issue #385)
+                auto_crop_checked=receipt.auto_crop_checked,  # and so does "tried" (issue #388)
                 inbound_email_id=receipt.inbound_email_id,
                 source_receipt_id=receipt.first_page_source_id or receipt.pk,
             )
@@ -637,6 +638,7 @@ def _receipt_from_page(user: User, page: ReceiptPage) -> Receipt:
         sha256=page.sha256,
         upload_checksum_sha256=page.upload_checksum_sha256,
         image_edit=page.image_edit,  # the edit belongs to the file (issue #385)
+        auto_crop_checked=page.auto_crop_checked,  # and so does "tried" (issue #388)
         uploaded=True,
         merge_blocked=True,
         duplicate_dismissed=True,

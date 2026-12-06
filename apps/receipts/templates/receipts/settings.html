@@ -53,6 +53,13 @@
         {% include 'receipts/partials/settings_inbox_form.html' %}
     </div>
 
+    {% if auto_crop_available %}
+    <!-- Crop photos to the receipt (issue #388) -->
+    <div id="auto-crop-settings">
+        {% include 'receipts/partials/settings_auto_crop_form.html' %}
+    </div>
+    {% endif %}
+
     <!-- Categories -->
     <section class="mb-8" aria-labelledby="categories-title">
         <div id="categories">

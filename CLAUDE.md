@@ -69,7 +69,8 @@ apps/receipts/        Receipts (issue #98): receipts and invoices in, extracted 
                       receipts that came in several photos or emails into one with several pages
                       (issue #383, see "Receipts" > "Merging receipts") and cropping and rotating an
                       image page for display and for the AI (issue #385, see "Receipts" > "Cutting
-                      and turning an image").
+                      and turning an image"), also done by itself for a photographed receipt
+                      (auto-crop, issue #388, see "Receipts" > "Auto-crop").
 apps/short_url/       Short URLs (issue #162): links with editable destinations, the public `/s/<code>`
                       redirect (root-mounted), click analytics, password and preview pages, abuse
                       tooling, one-off billing of its extras, dashboard/stats pages, the JWT API
@@ -139,7 +140,7 @@ inv filetransfer request-create local ["Wedding photos"] [--message ... --anyone
 inv filetransfer requests local [--filter active|ended|all] | request-get local <id> | request-edit local <id> [--title ... --to a@x --clear-max-files ...]
 inv filetransfer request-done local <id> | request-reopen local <id> | request-download local <id> --out ./photos [--force] | request-delete local <id> [--yes]
 inv receipts login local <email>                # password: prompt, or RECEIPTS_PASSWORD
-inv receipts upload local invoice.pdf ./scans   # files or folders; unsupported types are skipped
+inv receipts upload local invoice.pdf ./scans [--no-auto-crop]   # files or folders; unsupported types are skipped; --no-auto-crop: don't crop photos to the receipt (issue #388)
 inv receipts list local --status needs_review --from 2026-10-01 --to 2026-10-31 [--vendor <id>]
 inv receipts get local <receipt-id>              # also the vendor's vetted state and "read as" name
 inv receipts export local --out receipts.csv [--status ... --vendor ... --q ... --from ... --to ...]
@@ -2120,7 +2121,8 @@ idempotently), `POST /receipts/{id}/restore|reprocess|dismiss-duplicate`, `GET
 expires_in}` with a short-lived presigned URL -- never a redirect, never the S3 key; `filename` is
 `services.file_name`, the very name the URL downloads under, so an email body is
 `email.html`/`email.txt`, not empty), `POST /uploads` (`{filename, size, content_type?,
-checksum_sha256}` -> 201 `{receipt_id, url, headers, expires_in}`, the receipt's `source` being
+checksum_sha256, auto_crop?}`, `auto_crop` being whether a photo is cropped to the receipt before it is read, left out = the account's
+setting, issue #388, see "Receipts" > "Auto-crop" -> 201 `{receipt_id, url, headers, expires_in}`, the receipt's `source` being
 `api`) and `POST /uploads/{id}/complete` (idempotent; answers the receipt), `GET /export.csv` (same
 filters, a streamed `text/csv`; filters are validated before streaming starts so a bad one is a 400
 and not a broken download, and before `RECEIPTS_EXPORT_USER` is charged so it costs no budget -- the
@@ -4799,7 +4801,7 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     receipts with no vendor, and two different vendors, never merge; **(5) compatible amounts**: equal (in the same currency), or
     one has none; two different amounts never; **(6) nothing contradicts**: if both have a date it is the same, if both have a
     document number it is the same. **Siblings** (attachments of one email) are held to the same rule. `eligible(receipt)`: settled,
-    live, has its file, **not `merge_blocked`**, **no field edited by hand, no notes and no cropped or rotated image** (`image_edit`, on its own row or on one of its pages: the user has looked at it), under 20 pages.
+    live, has its file, **not `merge_blocked`**, **no field edited by hand, no notes and no cropped or rotated image** (`image_edit.is_user_edit`, on its own row or on one of its pages: the user has looked at it; **an automatic crop (issue #388, `"auto": true`) is not that**, nobody has looked at it yet, so a receipt auto-cropped to the paper is still merged by itself), under 20 pages.
     **Exactly one candidate** must match: with two it can't tell which receipt this is a part of and merges nothing (logged). The
     search looks at the `CANDIDATE_LIMIT` (50) nearest receipts in time and **stops at the second match**; with more than that nearby and
     a single match it can't be sure there is no second one past the cut, so it merges nothing either (`candidates` returns `(found, cut)`). The
@@ -4912,6 +4914,7 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
   the messages `The number of turns must be a whole number.`, `Straighten must be between -45 and 45 degrees, in steps of 0.5.` and
   `The crop area must lie inside the image.`), `stored` reads a stored value leniently (damaged = no edit, never an error), `describe` and
   `edited_note` write the sentences. `pages.PageFile.image_edit` carries it, so every reader of `list_pages` sees each page's edit.
+  An edit may also carry `"auto": true` when the AI made it (issue #388, see "Auto-crop" below).
   - *What it follows and what it doesn't.* It applies to the **big preview** and the **page strip's pictures** (the browser draws the
     edited image on a canvas next to the hidden `<img>`: one transform from the original, pixels are never read back, the presigned URL
     is cross-origin and that only allows drawing; "Show original" / "Show edited" flips between them, `aria-pressed`) and to **the image the
@@ -4972,7 +4975,7 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     and dialog without a reload: they sit in wrappers of their own (`#receipt-image-tools`, `#receipt-image-note`, `#receipt-image-dialog`,
     always rendered, empty until the page can edit) that the progress panel's polling swaps in with `#receipt-preview`; the stylesheet is
     always loaded.
-    The "Re-run extraction" confirmation adds `edited_note` (`Page 2 is read as you cropped and rotated it.`) when any page is edited.
+    The "Re-run extraction" confirmation adds `edited_note` (`Page 2 is read cropped and rotated.`) when any page is edited.
   - *Not done:* a crop or rotation through the API or CLI, a "Download edited" file, applying the edit to exports or to a file moved to
     W-9 Tracker.
   - *Tests:* `apps/receipts/tests/test_image_edit.py` (the rules, the service and its locks, the endpoint, the page, merge and split, what the AI is
@@ -4981,6 +4984,123 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     and a real child), `apps/w9/tests/test_documents.py` (a request with an `image_edit` gives the plain image), `apps/w9/tests/test_documents_drift.py`, the
     Playwright `tests_e2e/test_receipts_image_edit.py` (the dialog, a saved edit read back off the canvas, the toggle, Reset, the tilt direction
     against the server's); AI cases RCPT-86 to RCPT-89.
+- **Auto-crop** (issue #388; `services/autocrop.py`, `ai.locate`, `image_edit.edit_from_outline` / `save_auto_edit` / `charge_suggestion`,
+  `views/detail.py::auto_crop_image`, `management/commands/receipts_autocrop_try.py`, migration `0012_auto_crop`). A photographed receipt
+  usually shows a table, a car seat, a second receipt: the AI finds the **receipt's outline** and the page gets a crop and rotation that leave
+  only the paper. It reuses #385's edit model: **the stored file is never changed**; auto-crop only writes the page's `image_edit`, now with an
+  optional `"auto": true` (`clean_edit` / `_canonical` keep it only as a boolean `true`; an edit that changes nothing is still `{}`), so Show
+  original, Reset, downloads, exports and the duplicate check behave as for a manual crop. `image_edit.is_auto` / `is_user_edit` tell them
+  apart; the page says **`Cropped automatically. The original file is unchanged.`** for an automatic edit (`preview.edit_auto`,
+  `data-shown-text`) and `Shown cropped and rotated...` once the person changed it, and `edited_note` (the Re-run question) counts automatic edits
+  too (`The image is read cropped and rotated.`). **Costs 1 credit** (`ReceiptsSettings.auto_crop_price`, default 1, 0 = free, `db_default`
+  too; on the singleton page, read live by the Costs page's "Auto-crop a photo" line) **per page it crops, at intake and from the button,
+  on top of the reading**; **only for a crop that is stored or suggested, so there is never a refund**. **On by default, no site-wide switch:**
+  auto-crop is available while the AI is configured (`ai.autocrop_available()`: a key and model, or an installed client in tests and e2e).
+  **Decided (the owner), for existing accounts too:** `auto_crop_on_upload` is on at deploy for every Receipts account, existing ones included, so
+  from then on each photo they upload or email costs one more credit unless they turn it off (Settings > Photos, or the upload page's checkbox);
+  API clients that don't send `auto_crop` (the Android app, older `inv receipts` builds) follow the account setting. **Nothing already stored is
+  cropped or charged**: receipts uploaded before the deploy stay as they are and can be auto-cropped from Crop & rotate at the credit price.
+  **The crop credit is kept when the reading that follows fails** (only the reading's own charge is refunded; the crop was made and stored; the
+  Costs page's line says so, and `image_edit.save_auto_edit`'s docstring).
+  - *The AI returns geometry, not an image* (`ai.AIClient.locate(LocateRequest) -> ReceiptOutline | None`, beside `extract`; `LocateRequest` is one
+    `ImagePart` and the image's width and height). The prompt (`ai.LOCATE_PROMPT`) and the strict `json_schema` (`ai.LOCATE_SCHEMA`: `found`,
+    `corners` (4 x `{x, y}`), `orientation` (0/90/180/270), `touches_edge`, `confidence`) are in the module; the reply is unwrapped like
+    `parse_response`'s (fence, one-item list, JSON string) and validated by `ReceiptOutline`: every corner finite and within `[-0.02, 1.02]`
+    (then clamped to `[0, 1]`), four corners that form a **convex quadrilateral listed clockwise on screen** (top-left, top-right,
+    bottom-right, bottom-left: a bow tie, a dent or a mirrored list is refused) covering at least `MIN_OUTLINE_AREA` (3%) of the image,
+    and `confidence >= MIN_CONFIDENCE` (**0.6**) else `None`. **Every failure is `None`** (a timeout, an SDK error, a refusal, a reply that fails
+    validation: logged by length and a short SHA-256, **never its text**). `OpenAIReceiptClient.locate` uses a second client with
+    `RECEIPTS_CROP_AI_TIMEOUT_SECONDS` (15) and **no retries** (`LocateRequest.timeout` overrides it per call, for the button), and `ai.crop_model()`
+    (`OPENAI_RECEIPTS_CROP_MODEL`, else the reading model: **that fallback lives only there**, the setting is the raw value, empty by default).
+    `MIN_CONFIDENCE` and `image_edit.CROP_MARGIN` (**0.01**) are the two numbers to tune after `receipts_autocrop_try` on real photos.
+  - *The image the model sees* is `documents.prepare_input(data, type, locate=True)`: the same sandboxed child and budget, the request carrying
+    `locate: true`; the JPEG is EXIF-oriented, flattened on white, **never edited**, at most `LOCATE_MAX_SIDE_PX` (1600) on a side, no
+    `preview_jpeg`; its size (`documents.image_dimensions`, header only) is the frame the corners are fractions of. A HEIC is located from its
+    stored JPEG preview (the same oriented picture). `_reply_for` / `_prepare_in_child` gained `locate` in **both** copies of the runner
+    (`apps/w9/services/documents.py`, whose `_prepare_guarded` ignores it; the drift test still compares them).
+  - *Corners to an edit* (`image_edit.edit_from_outline(width, height, outline, margin=CROP_MARGIN) -> dict | None`, pure). The top edge
+    (TL to TR) gives the **total clockwise turn** `-atan2(dy, dx)`; `quarter = round(total / 90) % 4` and `fine` is the rest, rounded to
+    `FINE_STEP` and clamped to `MAX_FINE`; the model's `orientation` is a cross-check (more than 45 degrees apart: `None`). The four corners
+    are turned into the **rotated frame** by `documents.frame_size` / `documents.to_frame` -- **the one rotated-frame helper, used by
+    `documents._apply_image_edit` too** (which now calls `frame_size` and `_from_frame`, so mapping and applying can't drift;
+    `test_image_edit_auto.py` renders a coloured receipt at a known angle, maps it and applies the edit through `documents` and checks the
+    paper is whole, upright and tight, and that the helpers match Pillow's own `rotate(expand=True)`) -- and their bounding box, widened by
+    `margin` x the receipt's width on every side, **but at least `floor` (= `CROP_MARGIN`, 1%) of the photo's longer side** so a narrow
+    receipt still gets a usable margin (rounded **outwards** to 4 places), clamped to the frame and to `MIN_CROP`, is the crop; the
+    result goes through `clean_edit` with `"auto": true`. `{}` means the receipt fills the photo (nothing to crop, nothing charged), `None` an
+    unusable outline. **Perspective is not corrected** (a trapezoid is covered by its bounding box: a little background beats a clipped receipt);
+    a `corners` field in the edit model and a warp are the follow-up.
+  - *At intake* (`processing._prepare_page`, after the reading's claim and charge, so a balance that covers only the reading pays for the reading):
+    when `Receipt.auto_crop_requested`, the AI is available, the page is **the receipt's own original upload at the front** (`page.number == 1` **and** `Receipt.first_page_source_id is None`: a file a merge
+    brought in is never cropped by the receipt's request, not even after a reorder puts it first or a re-read) and an
+    image with no edit and `auto_crop_checked` false, `autocrop.crop_page` locates it **outside any transaction**, then
+    `image_edit.save_auto_edit(receipt, number, edit, file_key)` -- one transaction, the receipt's row locked (what `save_edit` locks) --
+    marks the file tried and, only if the page still holds the same file with **no edit** and is editable, the receipt is not in the Trash and
+    the account is not paused, **spends `auto_crop_price`** (`Receipts: auto-crop: <file name cut to 60>`, source `receipts`) and stores the
+    edit. A person who cropped by hand meanwhile always wins (nothing stored or charged); too few credits or a pause stores nothing but still marks
+    it tried and the reading goes on; a failed write rolls the charge back with it. The reading then prepares the page **with the stored edit**,
+    so the AI reads the cropped image. **Never fails, delays or retries a receipt over auto-crop**: `crop_page` catches everything (logged
+    with the receipt id and the exception's type only). A **HEIC with no stored preview yet** is located right after the first (plain)
+    preparation stores it, from that preview, and prepared again with the edit. PDFs and email bodies are never located. Retries, re-runs,
+    merges and splits never try a file twice: **`auto_crop_checked`** (`Receipt` and `ReceiptPage`, `db_default` false, "tried, whatever came
+    of it") travels with the file (`page_order._FILE_FIELDS`, `merge_receipts`, `_receipt_from_page`, `pages.PageFile.auto_crop_checked`).
+    `auto_crop_requested` (`Receipt`, `db_default` false) is the choice of the upload (below) or, for an email, `ReceiptsAccount.
+    auto_crop_on_upload` as it was when the mail arrived (`inbound._store_round`).
+  - *The choice* is the **account setting** `ReceiptsAccount.auto_crop_on_upload` (default **on**, `db_default` true; the Settings page's
+    **Photos** section, `POST /receipts/settings/auto-crop/` `receipts:settings-auto-crop`, htmx, a hidden `auto_crop_posted` so an unticked
+    box is told from nothing, a 422 into `#auto-crop-settings-msg`, **no rate limit** like the inbox form, `actions.set_auto_crop_on_upload`;
+    shown only while auto-crop is available) and **per upload**: the upload page's checkbox (`#auto-crop-input`, ticked from the setting, price
+    in its label, sent by `upload.js` as `auto_crop` in `POST /receipts/upload/start/`, which answers a 422 `auto_crop must be true or false.`
+    for another type), `start_upload(..., auto_crop: bool | None)` (`None` = the setting) stored as `auto_crop_requested`, and the JWT
+    API's optional `auto_crop` on `POST /api/receipts/uploads` (the body schema is now **`ReceiptUploadStartSchema`**: the spec keys a
+    component by class name and To-do's `UploadStartSchema` used to stand in for Receipts' own; OpenAPI 2.29.0) and `inv receipts upload
+    --no-auto-crop`. Unticking applies to that upload only and never changes the setting.
+  - *The dialog's Auto-crop button* (`partials/image_edit_dialog.html`, `image_edit.js`; shown only while available): **Auto-crop (1 credit)**
+    (`Auto-crop (free)` at 0, the price read live), `aria-describedby` the hint `Uses 1 credit when a crop is found, even if you then cancel. You can adjust the result before saving.` (`Free. ...` at 0).
+    It `POST`s `page`, `page_token` and `confirm_cost` (the price the button showed) to `POST /receipts/<id>/image-edit/auto/`
+    (`receipts:image-autocrop`, `login_required`, CSRF) and the answer is JSON: `{found: true, quarter, fine, crop, charged}` or `{found: false,
+    message}` (`Couldn't find the edges of the receipt. Adjust the crop by hand.`, or `The photo is already cropped to the receipt.`), and a
+    refusal is a 422 `{error, ...}`. **Nothing is saved**: the script fills its state as if the person had moved the controls and says
+    `Found the receipt (1 credit used). Check the crop, adjust it if you like, then Save.` (and announces the summary); while the request runs
+    the button is disabled and says `Finding the receipt...`, and Escape or closing the dialog aborts it (`AbortController`; an answer that
+    already left the server is still charged). **Charged once a suggestion is found**, even if the person then cancels. The dialog's hidden
+    `auto` input is `1` only while the controls still equal the suggestion (or the saved automatic edit), and `save_edit(..., auto=True)`
+    keeps the flag then; any change, or the same values posted without it, makes the edit the person's own.
+    **Refusals come before the AI call and before any budget** (`autocrop.check_autocrop`, no writes): auto-crop unavailable, the Trash, a page
+    that is gone, a `page_token` that no longer matches the file, not an editable image (`image_edit.check_page`, `save_edit`'s checks), a paused
+    account (`AccountFrozenError`, `{frozen, top_up_url}`), a balance under the price (`InsufficientCreditsError`, `{top_up_url}`) and a
+    `confirm_cost` that is not the current price (`AutoCropCostChangedError`: `Auto-crop now costs N credits.`, `{price}` so the button
+    relabels, nothing charged); another user's receipt and a page the receipt has not are a 404. Then, **inside `autocrop.web_slot()`**, **`RECEIPTS_AUTOCROP_USER`** (30 an hour per
+    user, `settings.RATELIMIT_RULES`; a 429 JSON `{error}` with `Retry-After`), then `autocrop.suggest` (reads the stored file, or a HEIC's preview,
+    and locates it **whatever edit the page has now**: the AI always sees the plain photo), and only for a found outline
+    `image_edit.charge_suggestion` (one transaction under the receipt's lock that decides the page's refusals again and spends the price: if
+    the balance ran out meanwhile the suggestion is not returned, a 422 with a Top up link).
+  - *The button runs inside a web request* (a sync gunicorn worker, 30 s timeout), so it has a **tight budget** and **one call at a time per
+    process**: `autocrop.web_slot()` is a non-blocking `threading.BoundedSemaphore(1)` (To-do's `parsing._slot` / `ParseBusy`) taken **before** the
+    rate limit is spent: a request that finds it taken is a 422 `Auto-crop is busy. Try again in a moment.` (`AutoCropBusyError`) with **no credit and
+    no `RECEIPTS_AUTOCROP_USER` hit**. Inside it `locate_edit(..., web=True)` gives the sandboxed child `RECEIPTS_CROP_WEB_CHILD_TIMEOUT_SECONDS`
+    (8; `documents.prepare_input(..., timeout=)` replaces the wall-clock budget for that call, the memory and CPU limits are unchanged) and the AI
+    `RECEIPTS_CROP_WEB_AI_TIMEOUT_SECONDS` (10, `LocateRequest.timeout`, no retries): about 18 s plus the S3 read at the worst, well under 30. Intake
+    (a `receipts` worker, no request) keeps the normal budgets.
+  - *Also:* `ReceiptAdmin` has a filter **Auto-cropped** (`image_edit__auto`, "Tried, not cropped"), `ReceiptPageInline` shows
+    `auto_crop_checked`, `ReceiptsAccountAdmin` lists `auto_crop_on_upload`; `./manage.py receipts_autocrop_try <image>... --out <dir>`
+    runs the real locate call and the mapping on local files (writing `<name>.crop.jpg` through `documents._normalize_image` and a JSON of the
+    corners, the model's orientation and confidence and the edit) for tuning the prompt, threshold and margin: it needs the AI, spends model
+    calls but no credits and touches no database or storage. The **Privacy Policy** (section 2) says a photo is also sent to the AI to find the
+    receipt's edges (auto-crop) and that the crop is stored with the receipt; the outline itself is not kept. `TERMS_VERSION` / `EFFECTIVE_DATE` were
+    **not** bumped (the owner decides).
+  - *Not done:* perspective correction, auto-crop through the JWT API or CLI beyond the upload's `auto_crop`, PDF pages, W-9 Tracker and File
+    transfer, and tuning the threshold and margin.
+  - *Tests:* `apps/receipts/tests/test_image_edit_auto.py` (`edit_from_outline` on upright, tilted, upside-down, sideways, edge-touching and
+    narrow receipts rendered and applied through `documents`; the margin errs outwards; the frame helpers against Pillow; the flag),
+    `test_ai_locate.py` (reply validation, unwrapping, that logs never hold the reply's text, the client), `test_processing_autocrop.py`
+    (cropped before the reading and the AI sent the cropped image, the charge once per stored crop and never for a failure or a lost race, too few
+    credits, a pause, a manual crop mid-run, re-runs, HEIC, `auto_crop_checked` through merge, split and reorder), `test_views_autocrop.py`
+    (the endpoint's answers, refusals that spend neither credits nor budget, the rate limit, the dialog's button and wording, the upload page's
+    checkbox, `auto_crop` on both upload endpoints, the Settings page), `test_inbound.py::TestAutoCrop`, `test_auto_merge.py` (an automatic
+    crop is still merged, a manual one is not), `apps/billing/tests/test_costs_page.py`, `admin/tests/test_receipts.py`, the Playwright
+    `tests_e2e/test_receipts_image_edit.py` (auto-crop at upload, the button, Save and Reset; the e2e fake AI finds a receipt only in a 320 x 240
+    photo, `receipts_fakes.AUTOCROP_PHOTO_SIZE`); AI cases RCPT-90 to RCPT-94, BILL-35, ADM-20.
 - **Queue.** `TASKS['default']['QUEUES']` is `['default', 'receipts']`; every receipts task is
   `@task(queue_name='receipts')`, served by its own `db_worker --queue-name receipts` process (see
   "Queue and scheduler" and "Docker"). Tests: `ImmediateBackend` runs a task inline at
@@ -5461,6 +5581,9 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
   `services.inbound.reset_message_for_retry`), `InboundEmailAdmin`, `ReceiptsAccountAdmin` (codes inline, frozen state, stored bytes).
 - **Settings/env**: `OPENAI_API_KEY`, `OPENAI_BASE_URL` (optional), `OPENAI_RECEIPTS_MODEL`,
   `RECEIPTS_AI_TIMEOUT_SECONDS`/`_MAX_RETRIES` (explicit timeout, bounded SDK retries),
+  `OPENAI_RECEIPTS_CROP_MODEL` (auto-crop's model, falls back to the reading model) and `RECEIPTS_CROP_AI_TIMEOUT_SECONDS` (15; no retries) and, for the dialog's button, `RECEIPTS_CROP_WEB_CHILD_TIMEOUT_SECONDS` (8) and
+  `RECEIPTS_CROP_WEB_AI_TIMEOUT_SECONDS` (10),
+  none required (without the AI, auto-crop is simply off),
   `RECEIPTS_DOCUMENT_SANDBOX`/`_MEMORY_MB`/`_CPU_SECONDS`/`_TIMEOUT_SECONDS`/`_CHILD_USER` (the document-preparation budget),
   `RECEIPTS_S3_BUCKET`/`_REGION`/`_ENDPOINT_URL`, `RECEIPTS_AWS_ACCESS_KEY_ID`/`_SECRET_ACCESS_KEY`,
   `RECEIPTS_INBOUND_ADDRESS`; the five required ones are checked in prod (see "Settings and

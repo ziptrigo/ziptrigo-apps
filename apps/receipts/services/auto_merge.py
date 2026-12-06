@@ -17,7 +17,9 @@ A receipt is **never** merged automatically when:
 * the receipt is not settled (`processed` / `needs_review`: a failed one says nothing), is in the
   Trash, or has no file of its own yet;
 * the user edited it (a field by hand, notes, or the crop and rotation of one of its images
-  (issue #385): they have looked at it and decided what it is);
+  (issue #385): they have looked at it and decided what it is). An **automatic** crop
+  (`image_edit.is_user_edit`, issue #388) is not that: nobody has looked at it yet, and a receipt
+  that was cropped to the paper by itself is still merged by itself;
 * the user split pages out of it (`merge_blocked`: they said these are not one receipt);
 * it already has `MAX_PAGES` pages.
 
@@ -41,6 +43,7 @@ from ..models import (
     ReceiptsSettings,
     ReceiptStatus,
 )
+from .image_edit import is_user_edit
 from .merge_rules import effective_time, matches
 from .merging import merge_receipts
 
@@ -65,9 +68,12 @@ def eligible(receipt: Receipt) -> bool:
         and not receipt.merge_blocked
         and not receipt.user_edited_fields
         and not receipt.notes.strip()
-        and not receipt.image_edit
+        and not is_user_edit(receipt.image_edit)
         and receipt.page_count < MAX_PAGES
-        and not (receipt.page_count > 1 and any(page.image_edit for page in receipt.pages.all()))
+        and not (
+            receipt.page_count > 1
+            and any(is_user_edit(page.image_edit) for page in receipt.pages.all())
+        )
     )
 
 

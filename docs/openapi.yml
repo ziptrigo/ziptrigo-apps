@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: ZipTrigo API
-  version: 2.28.0
+  version: 2.29.0
   description: API for every ZipTrigo app. Authenticate with a JWT from `/api/auth/login`.
 paths:
   /api/account:
@@ -2632,14 +2632,21 @@ paths:
                 $ref: '#/components/schemas/UploadTicketSchema'
       description: 'Start uploading one file (a PDF, JPG, PNG, HEIC or WebP). 402 while the account is frozen;
 
-        400 for an unsupported or oversized file, a malformed checksum or the daily file cap.'
+        400 for an unsupported or oversized file, a malformed checksum or the daily file cap.
+
+
+        `auto_crop` says whether a photo is cropped to the receipt before it is read (issue #388):
+
+        left out, the account''s setting applies (on by default). It costs credits only when a crop is
+
+        made, on top of the reading, and never changes the stored file.'
       tags:
       - Receipts
       requestBody:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/UploadStartSchema'
+              $ref: '#/components/schemas/ReceiptUploadStartSchema'
         required: true
       security:
       - JWTAuth: []
@@ -11938,24 +11945,15 @@ components:
       - expires_in
       title: UploadTicketSchema
       type: object
-    UploadStartSchema:
-      additionalProperties: false
-      description: 'Body for `POST /tasks/{number}/attachments`. `checksum_sha256` is the base64 of the file''s
+    ReceiptUploadStartSchema:
+      description: 'Body for `POST /uploads`. `checksum_sha256` is the base64 of the file''s SHA-256 digest; it
 
-        SHA-256 digest; it is bound into the presigned URL''s signature, so S3 refuses a body that
-
-        differs.
+        is bound into the presigned URL''s signature, so S3 refuses a body that differs.
 
 
-        `for_comment` makes the file a **draft for a comment**: it is uploaded and completed the same
+        (Named for Receipts: the spec keys a component by class name alone, and To-do has its own
 
-        way, shown with the comment (never in the task''s own attachment list) once its id is sent in
-
-        `attachment_ids` when the comment is added or edited, and allowed on a completed task (but not
-
-        on one in the Trash). A draft nobody attaches is removed after a day; remove one yourself with
-
-        `POST /attachments/{id}/discard`.'
+        `UploadStartSchema`, which used to stand in for this one.)'
       properties:
         filename:
           title: Filename
@@ -11970,16 +11968,17 @@ components:
         checksum_sha256:
           title: Checksum Sha256
           type: string
-        for_comment:
-          default: false
-          description: Upload the file as a draft for a comment (see above).
-          title: For Comment
-          type: boolean
+        auto_crop:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          description: 'Whether a photo of a receipt is cropped to the paper before it is read (1 credit by default, only charged when a crop is made). The crop is an edit of how the page is shown and read: the stored file is never changed. Left out (or null), the account''s setting applies (on by default). A PDF or an email body is never cropped.'
+          title: Auto Crop
       required:
       - filename
       - size
       - checksum_sha256
-      title: UploadStartSchema
+      title: ReceiptUploadStartSchema
       type: object
     VendorListSchema:
       properties:
@@ -13005,6 +13004,49 @@ components:
       - results
       - next
       title: ActivityPageSchema
+      type: object
+    UploadStartSchema:
+      additionalProperties: false
+      description: 'Body for `POST /tasks/{number}/attachments`. `checksum_sha256` is the base64 of the file''s
+
+        SHA-256 digest; it is bound into the presigned URL''s signature, so S3 refuses a body that
+
+        differs.
+
+
+        `for_comment` makes the file a **draft for a comment**: it is uploaded and completed the same
+
+        way, shown with the comment (never in the task''s own attachment list) once its id is sent in
+
+        `attachment_ids` when the comment is added or edited, and allowed on a completed task (but not
+
+        on one in the Trash). A draft nobody attaches is removed after a day; remove one yourself with
+
+        `POST /attachments/{id}/discard`.'
+      properties:
+        filename:
+          title: Filename
+          type: string
+        size:
+          title: Size
+          type: integer
+        content_type:
+          default: ''
+          title: Content Type
+          type: string
+        checksum_sha256:
+          title: Checksum Sha256
+          type: string
+        for_comment:
+          default: false
+          description: Upload the file as a draft for a comment (see above).
+          title: For Comment
+          type: boolean
+      required:
+      - filename
+      - size
+      - checksum_sha256
+      title: UploadStartSchema
       type: object
     AttachmentSchema:
       description: 'An uploaded attachment. `task` is its task''s number. `inline_type` is the type sniffed from

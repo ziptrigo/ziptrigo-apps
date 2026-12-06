@@ -16,16 +16,20 @@ from apps.core import ratelimit
 
 from .. import services
 from ..models import ReceiptSource
-from ..schemas import ReceiptSchema, UploadStartSchema, UploadTicketSchema
+from ..schemas import ReceiptSchema, ReceiptUploadStartSchema, UploadTicketSchema
 from ..services.pages import folded_into
 from .common import mapped_errors, owned_receipt
 from .router import router
 
 
 @router.post('/uploads', response={201: UploadTicketSchema})
-def start_upload(request, payload: UploadStartSchema):
+def start_upload(request, payload: ReceiptUploadStartSchema):
     """Start uploading one file (a PDF, JPG, PNG, HEIC or WebP). 402 while the account is frozen;
-    400 for an unsupported or oversized file, a malformed checksum or the daily file cap."""
+    400 for an unsupported or oversized file, a malformed checksum or the daily file cap.
+
+    `auto_crop` says whether a photo is cropped to the receipt before it is read (issue #388):
+    left out, the account's setting applies (on by default). It costs credits only when a crop is
+    made, on top of the reading, and never changes the stored file."""
     ratelimit.enforce(ratelimit.hit_user(request.auth, 'RECEIPTS_UPLOAD_USER'))
     if not payload.filename.strip():
         raise HttpError(400, 'The file needs a name.')
@@ -37,6 +41,7 @@ def start_upload(request, payload: UploadStartSchema):
             payload.content_type,
             payload.checksum_sha256,
             source=ReceiptSource.API,
+            auto_crop=payload.auto_crop,
         )
     return 201, {
         'receipt_id': ticket.receipt.pk,

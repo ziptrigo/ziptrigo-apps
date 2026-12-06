@@ -27,7 +27,7 @@ from .receipt import (
     ReceiptSplitSchema,
     ReceiptUpdateSchema,
 )
-from .upload import UploadStartSchema, UploadTicketSchema
+from .upload import ReceiptUploadStartSchema, UploadTicketSchema
 from .vendor import (
     MAX_MERGE_IDS,
     VendorConflictSchema,
@@ -66,7 +66,7 @@ __all__ = [
     'ReceiptPageOrderSchema',
     'ReceiptSplitSchema',
     'ReceiptUpdateSchema',
-    'UploadStartSchema',
+    'ReceiptUploadStartSchema',
     'UploadTicketSchema',
     'VendorConflictSchema',
     'VendorListSchema',

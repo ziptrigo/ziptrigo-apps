@@ -389,6 +389,26 @@ class Receipt(models.Model):
             'or empty for none. The stored file never changes. See `services.image_edit`.',
         ),
     )
+    auto_crop_checked = cast(
+        bool,
+        models.BooleanField(
+            default=False,
+            db_default=False,
+            help_text="Auto-crop (issue #388) was tried for the receipt's own file (page 1), "
+            'whatever came of it: a retry, a re-run, a merge or a split never tries the same '
+            'file twice. It travels with the file when the pages are put in another order.',
+        ),
+    )
+    auto_crop_requested = cast(
+        bool,
+        models.BooleanField(
+            default=False,
+            db_default=False,
+            help_text='Whether the receipt was added with auto-crop on: the choice of that upload '
+            "(the upload page's checkbox, the API's `auto_crop`) or, for an email, the "
+            "account's setting then. Read when the receipt is first processed.",
+        ),
+    )
     merge_blocked = cast(
         bool,
         models.BooleanField(

@@ -50,11 +50,36 @@ class ReceiptPageInline(admin.TabularInline):
     model = ReceiptPage
     extra = 0
     can_delete = False
-    fields = ['number', 'original_filename', 'content_type', 'size_bytes', 'merged_at']
+    fields = [
+        'number',
+        'original_filename',
+        'content_type',
+        'size_bytes',
+        'auto_crop_checked',
+        'merged_at',
+    ]
     readonly_fields = fields
 
     def has_add_permission(self, request: HttpRequest, obj=None) -> bool:
         return False
+
+
+class AutoCroppedFilter(admin.SimpleListFilter):
+    """Receipts whose first page was cropped by auto-crop (issue #388): its edit is an automatic
+    one (`"auto": true`)."""
+
+    title = 'auto-cropped'
+    parameter_name = 'auto_cropped'
+
+    def lookups(self, request: HttpRequest, model_admin):
+        return [('yes', 'Cropped automatically'), ('tried', 'Tried, not cropped')]
+
+    def queryset(self, request: HttpRequest, queryset):
+        if self.value() == 'yes':
+            return queryset.filter(image_edit__auto=True)
+        if self.value() == 'tried':
+            return queryset.filter(auto_crop_checked=True).exclude(image_edit__auto=True)
+        return queryset
 
 
 class ReceiptAdmin(ReadOnlyModelAdmin):
@@ -74,7 +99,14 @@ class ReceiptAdmin(ReadOnlyModelAdmin):
         'created_at',
         'deleted_at',
     ]
-    list_filter = ['status', 'failure_reason', 'source', 'merge_kind', 'created_at']
+    list_filter = [
+        'status',
+        'failure_reason',
+        'source',
+        'merge_kind',
+        AutoCroppedFilter,
+        'created_at',
+    ]
     search_fields = [
         'id',
         'user__email',
@@ -186,7 +218,14 @@ class InboxCodeInline(admin.TabularInline):
 
 
 class ReceiptsAccountAdmin(ReadOnlyModelAdmin):
-    list_display = ['user', 'stored_bytes', 'frozen_at', 'last_billed_at', 'billed_days']
+    list_display = [
+        'user',
+        'stored_bytes',
+        'auto_crop_on_upload',
+        'frozen_at',
+        'last_billed_at',
+        'billed_days',
+    ]
     list_filter = [('frozen_at', admin.EmptyFieldListFilter)]
     search_fields = ['user__email']
     list_select_related = ['user']

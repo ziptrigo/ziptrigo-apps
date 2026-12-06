@@ -21,11 +21,22 @@ Failures are split in two so the pipeline can react correctly (`services.process
 
 The document text is untrusted input: the prompt says to treat it as data, and the reply is
 schema-constrained, with `category` additionally checked against the user's own list by the caller.
+
+**Locating the receipt in a photo** (auto-crop, issue #388): `AIClient.locate` is a second, separate
+call: one image goes in (`LocateRequest`) and the model answers with the receipt's four corners as
+fractions of the image (`LOCATE_SCHEMA`), never an image. `ReceiptOutline` validates the reply
+(corners finite and within the image, a convex quadrilateral in reading order that covers at least
+`MIN_OUTLINE_AREA` of it) and `MIN_CONFIDENCE` is the confidence under which the answer is "no
+outline". The server turns the corners into an edit (`services.image_edit.edit_from_outline`).
+**Every failure is `None` to the caller**: an auto-crop that doesn't work is a photo that stays as
+it is, never an error and never a refund.
 """
 
 import base64
+import hashlib
 import json
 import logging
+import math
 import re
 from dataclasses import dataclass, field
 from datetime import date
@@ -33,7 +44,14 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Literal, Protocol
 
 from django.conf import settings
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from apps.core.services.ai import build_openai_client, unwrap_json
 
@@ -311,6 +329,19 @@ class ImagePart:
 
 
 @dataclass(slots=True)
+class LocateRequest:
+    """What goes to the AI to find a receipt in a photo: one image (oriented, at most
+    `documents.LOCATE_MAX_SIDE_PX` on a side) and its size in pixels."""
+
+    image: ImagePart
+    width: int
+    height: int
+    #: A timeout in seconds for this call alone (the web button's tighter budget); `None` keeps
+    #: the client's own (`RECEIPTS_CROP_AI_TIMEOUT_SECONDS`).
+    timeout: float | None = None
+
+
+@dataclass(slots=True)
 class ExtractionRequest:
     """What goes to the AI: any images, any text, and the user's category names."""
 
@@ -325,6 +356,11 @@ class ExtractionRequest:
 class AIClient(Protocol):
     def extract(self, request: ExtractionRequest) -> ExtractedReceipt:
         """Extract one receipt. Raises `TransientAIError` or `PermanentAIError`."""
+        ...
+
+    def locate(self, request: LocateRequest) -> 'ReceiptOutline | None':
+        """Find the receipt in a photo (auto-crop). `None` for every failure and for "no receipt
+        found, or not sure enough"; never raises."""
         ...
 
 
@@ -392,6 +428,190 @@ def parse_response(raw: str | None) -> ExtractedReceipt:
         raise
 
 
+# -- Locating the receipt in a photo (auto-crop, issue #388) --------------------------------------
+
+#: The two numbers to tune after trying `receipts_autocrop_try` on real photos (the other is
+#: `services.image_edit.CROP_MARGIN`): under this confidence the answer is "no outline".
+MIN_CONFIDENCE = 0.6
+#: The corners may lie a little outside the image (the paper runs past the edge); they are
+#: clamped. Further out than this the reply is not believed.
+_CORNER_SLACK = 0.02
+#: The outline must cover at least this fraction of the image: a smaller one is not the receipt.
+MIN_OUTLINE_AREA = 0.03
+
+
+class Corner(BaseModel):
+    x: float
+    y: float
+
+    @field_validator('x', 'y', mode='after')
+    @classmethod
+    def _inside(cls, value: float) -> float:
+        if not math.isfinite(value) or not -_CORNER_SLACK <= value <= 1 + _CORNER_SLACK:
+            raise ValueError('corner outside the image')
+        return min(max(value, 0.0), 1.0)
+
+
+class TouchesEdge(BaseModel):
+    top: bool = False
+    right: bool = False
+    bottom: bool = False
+    left: bool = False
+
+
+class ReceiptOutline(BaseModel):
+    """The validated answer of `locate`: the receipt's four corners as fractions (0 to 1) of the
+    image, origin top-left, x to the right, y down, in the receipt's own reading order (its
+    top-left, top-right, bottom-right and bottom-left when read upright). `orientation` is how far
+    it is turned clockwise (a cross-check of what the top edge says); `touches_edge` says on which
+    sides it runs to the photo's edge (not used by the mapping: the corners are already on it)."""
+
+    model_config = ConfigDict(extra='ignore')
+
+    found: bool
+    corners: list[Corner] = Field(default_factory=list)
+    orientation: Literal[0, 90, 180, 270] = 0
+    touches_edge: TouchesEdge = Field(default_factory=TouchesEdge)
+    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+
+    @model_validator(mode='after')
+    def _geometry(self) -> 'ReceiptOutline':
+        if not self.found:
+            return self
+        if len(self.corners) != 4:
+            raise ValueError('an outline has four corners')
+        points = [(corner.x, corner.y) for corner in self.corners]
+        area = 0.0
+        for index in range(4):
+            x1, y1 = points[index]
+            x2, y2 = points[(index + 1) % 4]
+            x3, y3 = points[(index + 2) % 4]
+            # Every turn must be the same way, the way the corners go round when listed
+            # top-left, top-right, bottom-right, bottom-left (clockwise on screen, y down): a
+            # bow tie, a dent or a mirrored list is not a receipt.
+            if (x2 - x1) * (y3 - y2) - (y2 - y1) * (x3 - x2) <= 1e-9:
+                raise ValueError('the corners are not a convex quadrilateral in reading order')
+            area += x1 * y2 - x2 * y1
+        if area / 2 < MIN_OUTLINE_AREA:
+            raise ValueError('the outline is too small to be the receipt')
+        return self
+
+
+#: The JSON schema sent as `response_format` for `locate` (strict: every property required).
+LOCATE_SCHEMA: dict[str, Any] = {
+    'type': 'object',
+    'additionalProperties': False,
+    'required': ['found', 'corners', 'orientation', 'touches_edge', 'confidence'],
+    'properties': {
+        'found': {'type': 'boolean'},
+        'corners': {
+            'type': 'array',
+            'minItems': 4,
+            'maxItems': 4,
+            'items': {
+                'type': 'object',
+                'additionalProperties': False,
+                'required': ['x', 'y'],
+                'properties': {'x': {'type': 'number'}, 'y': {'type': 'number'}},
+            },
+        },
+        'orientation': {'type': 'integer', 'enum': [0, 90, 180, 270]},
+        'touches_edge': {
+            'type': 'object',
+            'additionalProperties': False,
+            'required': ['top', 'right', 'bottom', 'left'],
+            'properties': {
+                'top': {'type': 'boolean'},
+                'right': {'type': 'boolean'},
+                'bottom': {'type': 'boolean'},
+                'left': {'type': 'boolean'},
+            },
+        },
+        'confidence': {'type': 'number'},
+    },
+}
+
+LOCATE_PROMPT = """\
+You are given one photo that contains a paper receipt or invoice lying on a surface. Find the
+outline of the receipt so the photo can be cropped to it. Do not read or transcribe the receipt.
+
+Coordinates: fractions of the image as you see it, from 0 to 1. The origin is the top-left corner
+of the image, x grows to the right and y grows downwards.
+
+Return:
+- found: true if there is a receipt in the photo, false otherwise (then the other fields are
+  ignored).
+- corners: the four corners of the receipt's paper, in the receipt's own reading order: the
+  corner that is top-left when the receipt is read upright, then its top-right, bottom-right and
+  bottom-left. If the receipt is rotated or upside down, this order is NOT the image's order.
+- orientation: how far the receipt is turned from upright, in whole quarter turns clockwise:
+  0 (upright), 90, 180 or 270.
+- touches_edge: for each side of the image (top, right, bottom, left), whether the receipt runs
+  to or past that edge of the photo.
+- confidence: from 0 to 1, how sure you are of the outline.
+
+Rules, in order of importance:
+1. Never cut off any part of the receipt. Every printed line, from the header and logo to the
+   footer and barcode, and the paper's full width, must be inside the outline. If you are unsure
+   where an edge is, put the corner slightly outside the paper rather than inside it.
+2. Keep as little background as possible: follow the paper's actual edges.
+3. Where the receipt runs past the edge of the photo, put those corners on the photo's edge
+   (0 or 1).
+
+Things that commonly go wrong:
+- The surface may be textured, speckled or patterned and have glare almost as bright as the
+  paper. The receipt is the large, mostly white region with long straight sides and printed text;
+  glare is blotchy and has no straight edges or text.
+- Receipts can be long and narrow, 4 to 10 times taller than they are wide. Do not assume a
+  document-like shape.
+- Another receipt or sheet of paper may overlap or touch the receipt. The receipt is the paper
+  whose printed text forms the continuous body of the document. Where the other paper covers part
+  of it, the covered part is still inside the outline, but do not extend the outline to include
+  the other paper beyond the receipt's own edges.
+- Paper may curl, fold or bow. Follow the outermost extent of the paper.
+- A shadow along an edge is background, not paper.
+
+If there are several separate receipts, outline the largest one. If there is no receipt, return
+found: false."""
+
+
+def build_locate_messages(request: LocateRequest) -> list[dict[str, Any]]:
+    return [
+        {'role': 'system', 'content': LOCATE_PROMPT},
+        {
+            'role': 'user',
+            'content': [{'type': 'image_url', 'image_url': {'url': request.image.data_uri()}}],
+        },
+    ]
+
+
+def parse_locate_response(raw: str | None) -> ReceiptOutline | None:
+    """Validate the model's reply to `locate`: the outline, or `None` for "no receipt found", a
+    confidence under `MIN_CONFIDENCE` and any reply that is not what the schema asks for (a code
+    fence, a one-item list and a JSON string around the object are tolerated, like
+    `parse_response`). A reply that fails is logged by its length and a short hash, **never its
+    text**."""
+    if not raw or not raw.strip():
+        return None
+    try:
+        payload = unwrap_json(raw)
+        if not isinstance(payload, dict):
+            raise ValueError('not a JSON object')
+        outline = ReceiptOutline.model_validate(payload)
+    except (ValueError, ValidationError) as exc:
+        # `ValidationError` is a `ValueError`; a failed JSON parse is a `JSONDecodeError`, also one.
+        logger.info(
+            'Unusable auto-crop reply (%s; %d chars, sha256 %s)',
+            type(exc).__name__,
+            len(raw),
+            hashlib.sha256(raw.encode()).hexdigest()[:12],
+        )
+        return None
+    if not outline.found or outline.confidence < MIN_CONFIDENCE:
+        return None
+    return outline
+
+
 class OpenAIReceiptClient:
     """`AIClient` over the `openai` SDK's chat completions."""
 
@@ -402,6 +622,11 @@ class OpenAIReceiptClient:
         self._client = build_openai_client(
             timeout=settings.RECEIPTS_AI_TIMEOUT_SECONDS,
             max_retries=settings.RECEIPTS_AI_MAX_RETRIES,
+        )
+        # Locating the receipt is quick and optional: its own timeout and no retries, so a slow
+        # provider only costs the crop, not the reading.
+        self._locate_client = build_openai_client(
+            timeout=settings.RECEIPTS_CROP_AI_TIMEOUT_SECONDS, max_retries=0
         )
 
     def extract(self, request: ExtractionRequest) -> ExtractedReceipt:
@@ -435,12 +660,51 @@ class OpenAIReceiptClient:
             raise InvalidAIResponseError('The AI refused to answer.')
         return parse_response(message.content if message is not None else None)
 
+    def locate(self, request: LocateRequest) -> ReceiptOutline | None:
+        # Only a given timeout is passed: `None` would switch the SDK's timeout off.
+        arguments: dict[str, Any] = {
+            'model': crop_model(),
+            'messages': build_locate_messages(request),
+            'response_format': {
+                'type': 'json_schema',
+                'json_schema': {
+                    'name': 'receipt_outline',
+                    'strict': True,
+                    'schema': LOCATE_SCHEMA,
+                },
+            },
+        }
+        if request.timeout is not None:
+            arguments['timeout'] = request.timeout
+        try:
+            completion = self._locate_client.chat.completions.create(**arguments)
+        except self._openai.OpenAIError as exc:
+            # Timeouts, connection errors, 4xx and 5xx alike: the photo just stays as it is.
+            logger.warning('Locating the receipt failed: %s', type(exc).__name__)
+            return None
+        choices = completion.choices
+        message = choices[0].message if choices else None
+        if message is None or getattr(message, 'refusal', None):
+            return None
+        return parse_locate_response(message.content)
+
 
 _client: AIClient | None = None
 
 
 def is_configured() -> bool:
     return bool(settings.OPENAI_API_KEY and settings.OPENAI_RECEIPTS_MODEL)
+
+
+def crop_model() -> str:
+    """The model that locates receipts: `OPENAI_RECEIPTS_CROP_MODEL`, else the reading model."""
+    return settings.OPENAI_RECEIPTS_CROP_MODEL or settings.OPENAI_RECEIPTS_MODEL
+
+
+def autocrop_available() -> bool:
+    """Whether auto-crop can run: the AI is configured, or a client was installed (tests, the e2e
+    server). There is no other switch: without the AI it is simply off (issue #388)."""
+    return _client is not None or is_configured()
 
 
 def get_client() -> AIClient:

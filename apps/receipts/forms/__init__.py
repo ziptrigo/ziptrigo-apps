@@ -11,7 +11,7 @@ from .filters import (
 )
 from .receipt import ReceiptForm
 from .reports import ParsedReport, ReportFilterForm, parse_report
-from .settings import CategoryNameForm, InboxSettingsForm
+from .settings import AutoCropSettingsForm, CategoryNameForm, InboxSettingsForm
 
 __all__ = [
     'DASHBOARD_DATE_RANGE',
@@ -19,6 +19,7 @@ __all__ = [
     'DEFAULT_TAB',
     'PAGE_SIZE',
     'TABS',
+    'AutoCropSettingsForm',
     'CategoryNameForm',
     'ExportForm',
     'InboxSettingsForm',

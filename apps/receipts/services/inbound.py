@@ -97,7 +97,7 @@ from ..models import (
     ReceiptStatus,
 )
 from . import mime
-from .accounts import add_stored_bytes, intake_slots_remaining, take_intake_slot
+from .accounts import add_stored_bytes, get_account, intake_slots_remaining, take_intake_slot
 from .addresses import matches_allowlist
 from .errors import DailyLimitExceededError
 from .processing import enqueue_processing
@@ -748,6 +748,7 @@ def _store_round(
         storage.put_object(email.raw_key, eml, content_type='message/rfc822')
         written.append(email.raw_key)
 
+        crop_requested = get_account(user).auto_crop_on_upload
         with transaction.atomic():
             for _ in planned:
                 try:
@@ -768,6 +769,9 @@ def _store_round(
                     sha256=hashlib.sha256(item.data).hexdigest(),
                     uploaded=True,
                     status=ReceiptStatus.RECEIVED,
+                    # The account's setting when the mail arrived (issue #388): it applies to a
+                    # photo attached to it, whatever the setting is when it is read.
+                    auto_crop_requested=crop_requested,
                 )
                 for item in planned
             )

@@ -50,6 +50,7 @@ _FILE_FIELDS = (
     'upload_checksum_sha256',
     'inbound_email_id',
     'image_edit',  # a page's crop and rotation belong to its file (issue #385)
+    'auto_crop_checked',  # and so does "auto-crop was tried for it" (issue #388)
 )
 
 

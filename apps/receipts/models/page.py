@@ -97,6 +97,15 @@ class ReceiptPage(models.Model):
             '#385), as `Receipt.image_edit`. It belongs to the file, so it moves with the page.',
         ),
     )
+    auto_crop_checked = cast(
+        bool,
+        models.BooleanField(
+            default=False,
+            db_default=False,
+            help_text='Auto-crop (issue #388) was tried for this file, whatever came of it. It '
+            'belongs to the file, so it moves with the page.',
+        ),
+    )
     source_receipt_id = cast(
         'UUID | None',
         models.UUIDField(

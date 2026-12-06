@@ -18,7 +18,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
-from django.http import Http404, HttpResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.clickjacking import xframe_options_sameorigin
@@ -30,6 +30,7 @@ from apps.billing.services import InsufficientCreditsError
 from apps.core import ratelimit
 from apps.core.field_errors import message_lines
 from apps.core.htmx import hx_redirect, is_htmx
+from apps.core.json_numbers import whole_number
 from apps.core.services.storage import ObjectTooLargeError
 
 from ..forms import ReceiptForm
@@ -43,6 +44,7 @@ from ..models import (
 )
 from ..services import (
     AccountFrozenError,
+    autocrop,
     dismiss_duplicate,
     download_url,
     get_account,
@@ -57,12 +59,13 @@ from ..services import (
 from ..services.actions import NOT_REPROCESSABLE
 from ..services.currencies import ISO_4217_CODES
 from ..services.documents import HEIC, HTML, JPEG, PDF, PLAIN, PNG, WEBP
+from ..services.errors import AutoCropCostChangedError
 from ..services.files import default_name_for, thumbnail_url
 from ..services.merging import acknowledge_merge
 from ..services.move import offers as move_offers
 from ..services.pages import PageFile, folded_into, list_pages, page_file, unreadable_page
 from ..services.vendors import clean_name
-from .common import form_error_lines, message_response, owned_receipt, render_page
+from .common import credits_url, form_error_lines, message_response, owned_receipt, render_page
 from .vendors import vendor_field_context
 
 logger = logging.getLogger(__name__)
@@ -123,7 +126,12 @@ def _preview(receipt: Receipt, frozen: bool, page: PageFile) -> dict:
             return {'kind': 'pdf', 'url': url}
         # The page's crop and rotation (issue #385), as JSON for the script that draws it (empty
         # for none): the browser shows the image as edited, the file itself is untouched.
-        return {'kind': 'image', 'url': url, 'edit': edit_json(page)}
+        return {
+            'kind': 'image',
+            'url': url,
+            'edit': edit_json(page),
+            'edit_auto': image_edit.is_auto(page.image_edit),
+        }
     return {'kind': 'none', 'message': 'There is no preview for this file.'}
 
 
@@ -188,6 +196,7 @@ def _detail_context(request: AuthenticatedHttpRequest, receipt: Receipt) -> dict
     if current is None:
         raise Http404('There is no such page.')
     preview = _preview(receipt, frozen, current)
+    autocrop_price = config.auto_crop_price
     edited_pages = [page.number for page in pages if image_edit.is_edited(page.image_edit)]
     return {
         **vendor_field_context(receipt),
@@ -201,6 +210,14 @@ def _detail_context(request: AuthenticatedHttpRequest, receipt: Receipt) -> dict
             'url': reverse('receipts:image-edit', args=[receipt.pk]),
             'page_token': image_edit.page_token(current),
             'page_label': f'Page {current.number}' if len(pages) > 1 else 'The image',
+            # An edit the AI made (issue #388) reads "Cropped automatically" until it is changed.
+            'auto': image_edit.is_auto(current.image_edit),
+            # The dialog's Auto-crop button: shown only while the AI is configured.
+            'auto_crop': {
+                'available': autocrop.available(),
+                'price': autocrop_price,
+                'url': reverse('receipts:image-autocrop', args=[receipt.pk]),
+            },
         },
         'edited_note': image_edit.edited_note(edited_pages, len(pages)),
         'pages': _page_strip(receipt, pages, frozen) if len(pages) > 1 else [],
@@ -380,7 +397,12 @@ def edit_image(request: AuthenticatedHttpRequest, receipt_id: str) -> HttpRespon
     back = reverse('receipts:detail', args=[receipt.pk]) + (f'?page={number}' if number > 1 else '')
     try:
         edit = image_edit.save_edit(
-            receipt, number, _edit_data(request.POST), request.POST.get('page_token', '')
+            receipt,
+            number,
+            _edit_data(request.POST),
+            request.POST.get('page_token', ''),
+            # The dialog says so only while the values are still the ones auto-crop suggested.
+            auto=request.POST.get('auto') == '1',
         )
     except ValidationError as exc:
         if is_htmx(request):
@@ -392,6 +414,87 @@ def edit_image(request: AuthenticatedHttpRequest, receipt_id: str) -> HttpRespon
         return redirect(back)
     messages.success(request, 'Crop and rotation saved.' if edit else 'Crop and rotation removed.')
     return hx_redirect(request, back)
+
+
+def _autocrop_error(exc: Exception) -> JsonResponse:
+    """The JSON answer for a refusal of the Auto-crop button (a 422; the dialog shows the message
+    in its slot, updates the button's label for a changed price and adds a Top up link)."""
+    if isinstance(exc, AutoCropCostChangedError):
+        return JsonResponse({'error': exc.messages[0], 'price': exc.price}, status=422)
+    if isinstance(exc, AccountFrozenError):
+        return JsonResponse(
+            {'error': exc.message, 'frozen': True, 'top_up_url': credits_url()}, status=422
+        )
+    if isinstance(exc, InsufficientCreditsError):
+        price = autocrop.price()
+        credits = f'{price} credit{"s" if price != 1 else ""}'
+        return JsonResponse(
+            {
+                'error': f"You don't have enough credits for auto-crop ({credits}).",
+                'top_up_url': credits_url(),
+            },
+            status=422,
+        )
+    assert isinstance(exc, ValidationError)
+    return JsonResponse({'error': exc.messages[0]}, status=422)
+
+
+@login_required
+@require_POST
+def auto_crop_image(request: AuthenticatedHttpRequest, receipt_id: str) -> HttpResponse:
+    """The Crop & rotate dialog's **Auto-crop** button (issue #388): the AI finds the receipt in
+    the image of page `page` and the answer is the crop and rotation to suggest. **Nothing is
+    saved**: the dialog fills its controls with it and the person saves it (or not) as any edit.
+
+    JSON in the shape of the upload views: `{found: true, quarter, fine, crop, charged}` (credits
+    are charged once a suggestion is returned, even if the person then cancels), or `{found:
+    false, message}` with nothing charged. Refusals are 422s `{error, ...}` and cost neither
+    credits nor the rate-limit budget (`autocrop.check_autocrop`: the Trash, not an image, a page
+    token that no longer matches, a frozen account, too few credits, a `confirm_cost` that is not
+    the current price, which also answers it as `price`); over `RECEIPTS_AUTOCROP_USER` it is a 429."""
+    receipt = owned_receipt(request, receipt_id)
+    try:
+        number = int(request.POST.get('page', '1'))
+    except ValueError:
+        raise Http404('There is no such page.') from None
+    page_file(receipt, number)  # a page the receipt has not (0 and below too) is a 404
+    token = request.POST.get('page_token', '')
+    try:
+        autocrop.check_autocrop(
+            receipt, number, token, whole_number(request.POST.get('confirm_cost'))
+        )
+    except (
+        AutoCropCostChangedError,
+        AccountFrozenError,
+        InsufficientCreditsError,
+        ValidationError,
+    ) as exc:
+        return _autocrop_error(exc)
+    try:
+        # One at a time per process, taken **before** the budget is spent: a busy answer is free.
+        with autocrop.web_slot():
+            limited = ratelimit.hit_user(request.user, 'RECEIPTS_AUTOCROP_USER')
+            if not limited.allowed:
+                return ratelimit.json_response(limited)
+            edit = autocrop.suggest(receipt, number)
+    except autocrop.AutoCropBusyError as exc:
+        return _autocrop_error(exc)
+    if not edit:
+        message = autocrop.NOT_FOUND_MESSAGE if edit is None else autocrop.ALREADY_CROPPED_MESSAGE
+        return JsonResponse({'found': False, 'message': message})
+    try:
+        charged = image_edit.charge_suggestion(receipt, number, token)
+    except (AccountFrozenError, InsufficientCreditsError, ValidationError) as exc:
+        return _autocrop_error(exc)
+    return JsonResponse(
+        {
+            'found': True,
+            'quarter': edit['quarter'],
+            'fine': edit['fine'],
+            'crop': edit['crop'],
+            'charged': charged,
+        }
+    )
 
 
 @login_required

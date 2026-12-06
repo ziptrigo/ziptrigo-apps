@@ -523,6 +523,42 @@ def test_upload_receipt_happy_path(tmp_path, monkeypatch):
     assert complete['headers'] == {'Authorization': 'Bearer tok'}
 
 
+def test_upload_receipt_sends_nothing_about_auto_crop_unless_asked(tmp_path, monkeypatch):
+    """The account's setting applies: the body has no `auto_crop` (issue #388)."""
+    path = tmp_path / 'a.jpg'
+    path.write_bytes(b'x')
+    api = FakeApi(monkeypatch)
+
+    receipts._upload_receipt({}, path)
+
+    assert 'auto_crop' not in api.calls[0][2]['json']
+
+
+def test_upload_receipt_can_turn_auto_crop_off_for_the_file(tmp_path, monkeypatch):
+    path = tmp_path / 'a.jpg'
+    path.write_bytes(b'x')
+    api = FakeApi(monkeypatch)
+
+    receipts._upload_receipt({}, path, auto_crop=False)
+
+    assert api.calls[0][2]['json']['auto_crop'] is False
+
+
+def test_upload_no_auto_crop_passes_it_on(token_file, tmp_path, monkeypatch):
+    (tmp_path / 'a.jpg').write_bytes(b'aaa')
+    seen = []
+    monkeypatch.setattr(
+        receipts,
+        '_upload_receipt',
+        lambda headers, path, **kwargs: seen.append(kwargs) or {'id': 'x', 'status': 'x'},
+    )
+
+    runner.invoke(receipts.app, ['upload', 'local', str(tmp_path / 'a.jpg')])
+    runner.invoke(receipts.app, ['upload', 'local', '--no-auto-crop', str(tmp_path / 'a.jpg')])
+
+    assert seen == [{'auto_crop': True}, {'auto_crop': False}]
+
+
 def test_upload_receipt_reports_the_apis_refusal_and_does_not_put(tmp_path, monkeypatch):
     path = tmp_path / 'a.pdf'
     path.write_bytes(b'x')
@@ -785,7 +821,7 @@ def test_upload_uploads_every_supported_file(token_file, tmp_path, monkeypatch):
     monkeypatch.setattr(
         receipts,
         '_upload_receipt',
-        lambda headers, path: (
+        lambda headers, path, **kwargs: (
             uploaded.append(path.name) or {'id': f'id-{path.name}', 'status': 'x'}
         ),
     )
@@ -802,7 +838,7 @@ def test_upload_carries_on_after_a_failure_and_exits_nonzero(token_file, tmp_pat
     (tmp_path / 'a.jpg').write_bytes(b'aaa')
     (tmp_path / 'b.pdf').write_bytes(b'bbb')
 
-    def fake_upload(headers, path):
+    def fake_upload(headers, path, **kwargs):
         if path.name == 'a.jpg':
             raise receipts.UploadFailed('400: This file type is not supported.')
         return {'id': 'id-b', 'status': 'received'}
@@ -823,7 +859,7 @@ def test_upload_carries_on_after_a_network_error(token_file, tmp_path, monkeypat
     (tmp_path / 'a.jpg').write_bytes(b'aaa')
     (tmp_path / 'b.pdf').write_bytes(b'bbb')
 
-    def fake_upload(headers, path):
+    def fake_upload(headers, path, **kwargs):
         if path.name == 'a.jpg':
             raise receipts.NetworkError('connection refused')
         return {'id': 'id-b', 'status': 'received'}
