@@ -326,9 +326,21 @@ class TestWhatIsAndIsNotEdited:
         )
 
         assert decode(prepared.images[0]).size == (100, 200)
-        # The stored preview is the plain conversion, made when there was no edit yet: an edited
-        # image makes none, so the file is decoded once (an edit needs the preview to exist).
-        assert prepared.preview_jpeg is None
+        # The preview is the plain conversion, never the edited image: an edited HEIC (auto-crop
+        # crops one before its preview is stored, issue #388) gets it from the same decode.
+        assert prepared.preview_jpeg is not None
+        preview = decode(prepared.preview_jpeg)
+        assert preview.size == (200, 100)
+        plain = documents.prepare_input(quadrants((200, 100), 'HEIF'), documents.HEIC)
+        assert mean_difference(preview, decode(plain.preview_jpeg)) < 3
+
+    def test_a_big_edited_heic_gives_a_preview_of_the_usual_size(self, monkeypatch):
+        monkeypatch.setattr(documents, 'MAX_IMAGE_SIDE_PX', 64)
+        prepared = documents.prepare_input(
+            quadrants((400, 200), 'HEIF'), documents.HEIC, image_edit=edit(crop=[0, 0, 0.5, 0.5])
+        )
+
+        assert decode(prepared.preview_jpeg).size == (64, 32)
 
     def test_a_heic_without_an_edit_gives_the_image_as_its_preview(self):
         prepared = documents.prepare_input(quadrants((200, 100), 'HEIF'), documents.HEIC)

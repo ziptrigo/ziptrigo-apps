@@ -503,7 +503,7 @@ class TestOnlyOnce:
 
 
 class TestHeic:
-    def test_a_heic_with_no_preview_is_located_from_the_one_stored_in_the_same_run(
+    def test_a_heic_with_no_preview_is_located_in_the_heic_and_its_preview_stored_plain(
         self, make_receipt, funded_user, cropping, fake_storage
     ):
         receipt = make_receipt(
@@ -523,6 +523,71 @@ class TestHeic:
         preview = Image.open(io.BytesIO(fake_storage.objects[receipt.preview_key]))
         assert preview.size == (400, 300)
         assert crop_charges(funded_user).count() == 1
+
+    @pytest.fixture
+    def child_runs(self, monkeypatch):
+        """Every call of `documents.prepare_input` (one sandboxed child run each in production),
+        as `'locate'` or the edit it was asked to apply (`{}` for none)."""
+        from ..services import documents
+
+        calls: list = []
+        real = documents.prepare_input
+
+        def spy(data, content_type, **kwargs):
+            calls.append('locate' if kwargs.get('locate') else kwargs.get('image_edit') or {})
+            return real(data, content_type, **kwargs)
+
+        monkeypatch.setattr(documents, 'prepare_input', spy)
+        return calls
+
+    def test_a_heic_with_no_preview_takes_two_child_runs_like_any_photo(
+        self, make_receipt, funded_user, cropping, fake_storage, child_runs
+    ):
+        receipt = make_receipt(
+            data=samples.heic_bytes((400, 300)),
+            original_filename='IMG.heic',
+            auto_crop_requested=True,
+        )
+
+        run(receipt)
+
+        # Located in the HEIC itself, then read once with the crop: never read plain first.
+        assert child_runs == ['locate', receipt.image_edit]
+        assert receipt.image_edit['auto'] is True
+        # The preview stored from that run is the plain, whole picture.
+        preview = Image.open(io.BytesIO(fake_storage.objects[receipt.preview_key]))
+        assert preview.size == (400, 300)
+        assert sent_size(cropping)[0] < 400
+
+    def test_a_heic_whose_crop_cannot_be_paid_is_read_whole(
+        self, make_receipt, funded_user, cropping, fake_storage, child_runs
+    ):
+        user = funded_user
+        spend_credits(user, get_balance(user), description='spent', source='test')
+        ReceiptsSettings.load()
+        ReceiptsSettings.objects.update(price_per_file=0)
+        receipt = make_receipt(data=samples.heic_bytes((400, 300)), auto_crop_requested=True)
+
+        run(receipt)
+
+        assert receipt.status == ReceiptStatus.PROCESSED
+        assert receipt.image_edit == {} and receipt.auto_crop_checked is True
+        assert receipt.preview_key and fake_storage.objects[receipt.preview_key]
+        # The crop could not be stored, so the reading is redone of the whole photo.
+        assert child_runs[-1] == {}
+        assert sent_size(cropping) == (400, 300)
+        assert crop_charges(user).count() == 0
+
+    def test_a_heic_in_which_no_receipt_is_found_takes_two_runs_and_is_marked_tried(
+        self, make_receipt, funded_user, fake_ai, child_runs
+    ):
+        receipt = make_receipt(data=samples.heic_bytes(), auto_crop_requested=True)
+
+        run(receipt)
+
+        assert child_runs == ['locate', {}]
+        assert receipt.image_edit == {} and receipt.auto_crop_checked is True
+        assert crop_charges(funded_user).count() == 0
 
     def test_a_heic_that_has_its_preview_is_located_from_it(
         self, make_receipt, funded_user, cropping, fake_storage

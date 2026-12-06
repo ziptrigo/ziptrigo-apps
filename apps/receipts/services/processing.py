@@ -50,7 +50,6 @@ backends don't retry, so everything here is written to be re-run safely:
 """
 
 import logging
-from dataclasses import replace
 from datetime import timedelta
 from uuid import UUID
 
@@ -296,14 +295,20 @@ def _prepare_page(
 
     # Auto-crop (issue #388): the photo is cropped to the receipt before it is read, when the
     # receipt was added with it on and this file was never tried. A HEIC with no stored preview
-    # yet is located right after that preview is stored below (the crop applies to the original
-    # all the same: the preview is the same oriented picture).
+    # yet can't hold an edit until that preview is stored (`image_edit.is_editable`), so it is
+    # located in the HEIC itself, read with that crop -- the child hands back the plain preview
+    # from the same decode -- and the crop is stored and charged once the preview is: two child
+    # runs, like any other photo.
     wants_crop = _wants_auto_crop(receipt, page, content_type, edit)
-    late_crop = wants_crop and content_type == documents.HEIC and not page.preview_key
-    if wants_crop and not late_crop:
+    pending: dict = {}
+    if wants_crop and content_type == documents.HEIC and not page.preview_key:
+        pending = autocrop.locate_edit(data, content_type) or {}
+        if not pending:
+            autocrop.store_located(receipt, page, {})  # tried: nothing found
+    elif wants_crop:
         edit = autocrop.crop_page(receipt, page, data, content_type) or edit
 
-    prepared = _prepare_data(receipt, data, content_type, edit, config)
+    prepared = _prepare_data(receipt, data, content_type, pending or edit, config)
     if prepared is None:
         return None
     if prepared.preview_jpeg and not page.preview_key:
@@ -311,15 +316,12 @@ def _prepare_page(
             _store_preview(receipt, prepared.preview_jpeg)
         else:
             _store_page_preview(receipt, page, prepared.preview_jpeg)
-    if late_crop and prepared.preview_jpeg:
-        stored_edit = autocrop.crop_page(
-            receipt,
-            replace(page, preview_key=receipt.preview_key),
-            data,
-            content_type,
-            source=(prepared.preview_jpeg, documents.JPEG),
-        )
-        if stored_edit:
+    if pending:
+        # `save_auto_edit` reads the page again under the receipt's lock, preview included.
+        stored_edit = autocrop.store_located(receipt, page, pending)
+        if stored_edit != pending:
+            # Not stored (an account that can't pay, a crop made by hand meanwhile): the reading
+            # must be of what the page shows. Rare: a third child run.
             prepared = _prepare_data(receipt, data, content_type, stored_edit, config)
     return prepared
 

@@ -9,7 +9,10 @@ edit only changes how the page is shown and what the AI reads. Two places use it
   prepared for the reading): when the receipt was added with auto-crop on
   (`Receipt.auto_crop_requested`), the page has no edit and was never tried
   (`auto_crop_checked`), the page is located, the edit is stored and **charged** in one
-  transaction (`image_edit.save_auto_edit`) and the reading sees the cropped image.
+  transaction (`image_edit.save_auto_edit`) and the reading sees the cropped image. A HEIC with
+  no stored preview yet is located in the HEIC itself (`locate_edit`), read with the crop (the
+  child also hands back its plain preview) and the crop stored once that preview is
+  (`store_located`): two child runs, like any photo.
 - **From the button** in the Crop & rotate dialog (`suggest`, with `check_autocrop` before it
   and `image_edit.charge_suggestion` after it): the suggestion is charged once it is found, and
   nothing is saved: the person reviews it and saves it themselves.
@@ -129,34 +132,41 @@ def _read_preview(page: PageFile) -> bytes:
     return get_storage().get_object_bytes(page.preview_key, max_bytes=_MAX_PREVIEW_BYTES)
 
 
-def crop_page(
-    receipt: Receipt,
-    page: PageFile,
-    data: bytes,
-    content_type: str,
-    *,
-    source: tuple[bytes, str] | None = None,
-) -> dict:
-    """Auto-crop one stored image of `receipt` at intake (see the module docstring): locate it in
-    `source` (`(bytes, type)`; the file `data` itself when left out), store the edit and charge
-    for it in one transaction, and mark the page as tried whatever came of it. Returns the edit
-    that was stored, `{}` when none was. The caller has checked the receipt asked for it, the AI
-    is available, the page is an editable image with no edit and was never tried. Never raises."""
+def crop_page(receipt: Receipt, page: PageFile, data: bytes, content_type: str) -> dict:
+    """Auto-crop one stored image of `receipt` at intake (see the module docstring): locate the
+    receipt in it (a HEIC from its stored JPEG preview, the same oriented picture), store the edit
+    and charge for it in one transaction, and mark the page as tried whatever came of it. Returns
+    the edit that was stored, `{}` when none was. The caller has checked the receipt asked for it,
+    the AI is available, the page is an editable image with no edit and was never tried (a HEIC
+    with no stored preview yet goes through `locate_edit` and `store_located` instead, see
+    `processing._prepare_page`). Never raises."""
     try:
-        if source is None:
-            source = (
-                (_read_preview(page), documents.JPEG)
-                if content_type == documents.HEIC
-                else (data, content_type)
-            )
+        source = (
+            (_read_preview(page), documents.JPEG)
+            if content_type == documents.HEIC
+            else (data, content_type)
+        )
         edit = locate_edit(*source) or {}
+    except Exception as exc:
+        logger.warning('Receipt %s: auto-crop failed (%s)', receipt.pk, type(exc).__name__)
+        edit = {}
+    return store_located(receipt, page, edit)
+
+
+def store_located(receipt: Receipt, page: PageFile, edit: dict) -> dict:
+    """Store `edit` (an automatic edit `locate_edit` found, `{}` for none) for `page` and charge
+    for it, and mark the page as tried: `image_edit.save_auto_edit`, which decides under the
+    receipt's lock (a hand-made crop wins, an account that can't pay gets none, a HEIC needs its
+    stored preview by then). Returns what was stored, `{}` when nothing was. Never raises."""
+    try:
         return image_edit.save_auto_edit(receipt, page.number, edit, page.file_key)
     except Exception as exc:
         logger.warning('Receipt %s: auto-crop failed (%s)', receipt.pk, type(exc).__name__)
-        try:
-            image_edit.save_auto_edit(receipt, page.number, {}, page.file_key)
-        except Exception:
-            logger.warning('Receipt %s: could not mark auto-crop as tried', receipt.pk)
+        if edit:
+            try:
+                image_edit.save_auto_edit(receipt, page.number, {}, page.file_key)
+            except Exception:
+                logger.warning('Receipt %s: could not mark auto-crop as tried', receipt.pk)
         return {}
 
 
