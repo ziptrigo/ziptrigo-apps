@@ -9,6 +9,9 @@ over JSON (so, like `file_transfer`'s upload views, these answer JSON rather tha
 3. `POST /receipts/upload/<id>/complete/` -> the object is verified and processing is queued
    (`services.uploads.complete_upload`).
 
+A request may also say `auto_crop` (true or false): whether a photo of a receipt is cropped to the
+paper before it is read (issue #388); left out, the account's setting applies.
+
 Statuses: 422 for a rejected file (type, size, checksum, the daily limit), 402 while the account
 is frozen, 429 from `RECEIPTS_UPLOAD_USER` (start) or `RECEIPTS_UPLOAD_COMPLETE_USER` (complete),
 404 for another user's receipt.
@@ -28,7 +31,7 @@ from apps.core import ratelimit
 from apps.core.json_numbers import whole_number
 
 from ..models import Receipt, ReceiptsSettings
-from ..services import AccountFrozenError, complete_upload, start_upload
+from ..services import AccountFrozenError, autocrop, complete_upload, get_account, start_upload
 from .common import credits_url, json_body, render_page
 
 
@@ -49,6 +52,11 @@ def upload_page(request: AuthenticatedHttpRequest) -> HttpResponse:
             'allowed_types_text': config.allowed_types_text(),
             'allowed_extensions': config.allowed_extensions(),
             'allowed_browser_types': config.allowed_browser_types(),
+            # The "Crop photos to the receipt" checkbox (issue #388), ticked from the account's
+            # setting; unticking it applies to this upload only.
+            'auto_crop_available': autocrop.available(),
+            'auto_crop_default': get_account(request.user).auto_crop_on_upload,
+            'auto_crop_price': config.auto_crop_price,
             'start_url': reverse('receipts:upload-start'),
             'complete_url_template': reverse(
                 'receipts:upload-complete', args=['00000000-0000-0000-0000-000000000000']
@@ -81,9 +89,12 @@ def upload_start(request: AuthenticatedHttpRequest) -> HttpResponse:
         return JsonResponse({'error': 'The file size must be a whole number of bytes.'}, status=422)
     if not name.strip():
         return JsonResponse({'error': 'The file needs a name.'}, status=422)
+    auto_crop = body.get('auto_crop')
+    if auto_crop is not None and not isinstance(auto_crop, bool):
+        return JsonResponse({'error': 'auto_crop must be true or false.'}, status=422)
 
     try:
-        ticket = start_upload(request.user, name, size, content_type, checksum)
+        ticket = start_upload(request.user, name, size, content_type, checksum, auto_crop=auto_crop)
     except AccountFrozenError as exc:
         return JsonResponse(
             {'error': exc.message, 'frozen': True, 'top_up_url': credits_url()}, status=402

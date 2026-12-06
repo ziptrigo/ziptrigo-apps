@@ -149,6 +149,23 @@ def test_prices_are_read_live(page):
     assert '0 of your 40 free active links are in use.' in text
 
 
+def test_receipts_auto_crop_line_follows_its_price(page):
+    text = _text(page())
+    assert 'Auto-crop a photo' in text and '1 credit per photo' in text
+    assert 'Charged when a crop is made' in text
+
+    receipts = ReceiptsSettings.load()
+    receipts.auto_crop_price = 4
+    receipts.save()
+    assert '4 credits per photo' in _text(page())
+
+    receipts.auto_crop_price = 0
+    receipts.save()
+    text = _text(page())
+    assert 'Nothing is charged when the receipt is not found. Free' in text
+    assert 'per photo' not in text
+
+
 def test_todo_usage_says_when_the_allowance_starts_again(page, user):
     account = get_todo_account(user)
     account.month_key = month_key(user)

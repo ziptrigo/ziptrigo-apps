@@ -27,6 +27,8 @@ receipt that came in several photos or emails, merged by hand from the dashboard
 by itself (the automatic merge), what happens to its pages in the Trash and in "Download files", and the same through the
 JWT API and the CLI. RCPT-85: putting the pages of a merged receipt in another order (drag and drop, keyboard, API, CLI). RCPT-86 to RCPT-89: **cutting and turning an image** (issue #385): the "Crop & rotate" dialog, the edited
 preview, one edit per page of a merged receipt, what an edit does and does not change, and the AI reading the edit.
+RCPT-90 to RCPT-94: **auto-crop** (issue #388): a photographed receipt cropped to the paper when it comes in, the setting
+and the per-upload choice, the dialog's **Auto-crop** button, and the same through the API and the CLI.
 
 Out of scope: inbound email through real SES (the shell steps feed `.eml` files to the real intake
 instead), the rest of the JWT API and the CLI (only the exports', RCPT-71 and RCPT-72), rate limits (off on this server), real AI extraction, and anything
@@ -1656,9 +1658,90 @@ ambiguity of two candidates are unit-tested: `apps/receipts/tests/test_merge_rul
 | # | Action | Expected result |
 |---|---|---|
 | 1 | Open `R` and click **Re-run extraction**. | The question reads `This costs N credit(s). The receipt is read again from the original file; anything you edited and your notes are kept.` with nothing about cropping. Cancel. |
-| 2 | Make and save an edit (turn right and cut), then click **Re-run extraction**. | The same text followed by `The image is read as you cropped and rotated it.`; on a merged receipt with page 2 edited: `Page 2 is read as you cropped and rotated it.`, with pages 1 and 3 edited `Pages 1 and 3 are read as you cropped and rotated them.`. |
+| 2 | Make and save an edit (turn right and cut), then click **Re-run extraction**. | The same text followed by `The image is read cropped and rotated.`; on a merged receipt with page 2 edited: `Page 2 is read cropped and rotated.`, with pages 1 and 3 edited `Pages 1 and 3 are read cropped and rotated.`. |
 | 3 | Confirm. | `Reading the receipt again...`; the receipt is read (the balance drops by `N`); the fake model reads every file the same, so the fields do not change. The stored file is still the original (the **Download original** is unchanged). |
 | 4 | (Shell step) `python tests_e2e/ai/manage.py shell -c "import io; from PIL import Image; from apps.receipts.models import Receipt; from apps.receipts.services import documents, pages, storage; r=Receipt.objects.get(pk='<R>'); p=pages.page_file(r, 1); d=storage.get_storage().get_object_bytes(p.file_key); o=documents.prepare_input(d, p.content_type, image_edit=p.image_edit); print(Image.open(io.BytesIO(o.images[0])).size, Image.open(io.BytesIO(d)).size)"`. | Two sizes: the first (what the AI is sent) is the **turned and cut** size (its width and height are swapped compared with the original, and smaller where you cut), the second is the original's. With `image_edit={}` both are the same. |
+
+### RCPT-90 Auto-crop at upload: a photo is cropped to the receipt before it is read
+
+**Purpose:** a photo of a receipt is cropped to the paper automatically, charged 1 credit, and everything about the original stays as it is (issue #388).
+**Preconditions:** `F` signed in with a balance `B0` and the Receipts price per file `N`; the setting **Crop photos to the receipt automatically** on (the default; RCPT-91). The fake model finds a receipt **only in a photo of exactly 320 x 240 pixels**, and then it is the middle half of the photo (any other photo is "no receipt found"). Make `AUTOCROP_PHOTO`, a 320 x 240 PNG, a blue rectangle (x 80 to 239, y 24 to 215) on a red background: `python -c "import base64,io; from PIL import Image, ImageDraw; i=Image.new('RGB',(320,240),(255,0,0)); ImageDraw.Draw(i).rectangle((80,24,239,215),fill=(0,0,255)); b=io.BytesIO(); i.save(b,'PNG'); print(base64.b64encode(b.getvalue()).decode())"` and feed it with the helper of RCPT-47 (`rcptPick([{ name: 'table.png', type: 'image/png', base64: AUTOCROP_PHOTO }])`).
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Open `/receipts/upload/`. | Above the drop zone a ticked box **Crop photos to the receipt (1 credit each)** with the line "Photos are cropped and straightened to the paper before they are read. Your original is kept. Only for this upload; the default is in Receipts settings." (the link opens the settings). |
+| 2 | Upload `AUTOCROP_PHOTO`, open the receipt (**record** it as `A1`). | **Processed**. The preview is the **blue paper with only a sliver of red** (about 163 x 195 pixels, a canvas) and under it `Cropped automatically. The original file is unchanged.` with **Show original**. The button reads **Edit crop & rotation**. |
+| 3 | Open `/billing/credits/`. | Two Spend rows for the photo: "Receipt processing: table.png" (`-N`) and **"Receipts: auto-crop: table.png" (`-1`)**, source Receipts. The balance is `B0 - N - 1`. |
+| 4 | **Show original**; then **Show edited**. | The whole 320 x 240 photo with red around it and the line `Showing the original file.`; then the crop again. **Download original** and **Open full size** are the unchanged 320 x 240 file. |
+| 5 | Click **Edit crop & rotation**. | The dialog opens on the automatic crop (`The image will be cropped to 51% x 81%.`), with an **Auto-crop (1 credit)** button. **Reset**, **Save**: `Crop and rotation removed.`, no line, the button reads **Crop & rotate**; the balance is unchanged (nothing is refunded). |
+| 6 | **Re-run extraction** on `A1` and confirm. | It is read again (the balance drops by `N` only). It is **not** cropped again and the 1 credit is not charged again; the photo is read as the page shows it (uncropped after step 5). |
+| 7 | Upload an ordinary photo (`JPEG_A`, 80 x 60) and a PDF. | Both are read; neither is cropped. The balance drops by `N` for each and **nothing for auto-crop**: the fake model finds no receipt in the photo, and a PDF is never located. No `auto-crop` row in the credits history for either. |
+| 8 | (Shell step) `python tests_e2e/ai/manage.py shell -c "from apps.receipts.models import Receipt; r=Receipt.objects.get(pk='<A1>'); print(r.image_edit, r.auto_crop_checked, r.auto_crop_requested)"` and the same for the photo of step 7. | `A1`: `{}` after step 5 (a crop was `{'quarter': 0, 'fine': 0.0, 'crop': [...], 'auto': True}` before it), `True True`. The step 7 photo: `{} True True` (tried, nothing found, nothing charged). |
+| 9 | Pause `F`'s storage (RCPT-44) and upload `AUTOCROP_PHOTO`. | The upload is refused or waits as in RCPT-44; no auto-crop row appears. Resume it. |
+| 10 | Spend `F`'s balance down to exactly `N` credits (shell step: `spend_credits`), upload `AUTOCROP_PHOTO`. | The receipt is **read** (the balance goes to 0) and is **not cropped** (`Receipts: auto-crop` is not charged): the reading's own charge comes first, and a balance that covers only the reading pays for the reading. |
+| 11 | As `qa.admin`, `/admin/receipts/receiptssettings/`: **Auto-crop price (credits)** `0`, save. As `F` upload `AUTOCROP_PHOTO` again. | It is cropped and the credits history has **no** auto-crop row (free); the Costs page says "Auto-crop a photo" **Free**. Put the price back to `1`. |
+
+### RCPT-91 Auto-crop: turning it off, for the account and for one upload
+
+**Purpose:** the default is on, and the person controls it per account and per upload (issue #388).
+**Preconditions:** RCPT-90 (`AUTOCROP_PHOTO`); `F` with the setting on.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Open `/receipts/settings/`. | A **Photos** section with a ticked box **Crop photos to the receipt automatically (1 credit per photo)** and "When a photo comes in, the AI finds the receipt in it and the photo is cropped and straightened to the paper before it is read. Your original is kept as it is, and you can undo the crop with Reset in Crop & rotate. You can also turn it off for a single upload on the upload page." |
+| 2 | On `/receipts/upload/` **untick** the box, upload `AUTOCROP_PHOTO`. | The receipt is read and is **not cropped**: no line under the preview, no auto-crop row, the balance drops by `N`. Back on the settings page the box is still **ticked** (an upload's choice does not change the setting). |
+| 3 | Untick the setting on `/receipts/settings/` (it saves at once: "Saved"), reload. | The box is unticked and stays so. On `/receipts/upload/` the box is **unticked** now. |
+| 4 | Upload `AUTOCROP_PHOTO` with the upload page's box unticked. | Not cropped. |
+| 5 | **Tick** the upload page's box for one upload of `AUTOCROP_PHOTO`. | That photo **is** cropped (1 credit); the settings page's box is still unticked. |
+| 6 | Email `AUTOCROP_PHOTO` to the inbox address (shell step: RCPT-54's recipe, attachment `table.png`) with the setting unticked, then tick it and email it again. | The first receipt is not cropped; the second is (an email takes the setting as it is when it arrives). |
+| 7 | Tick the setting again. As `qa.admin` open `/admin/receipts/receipt/`. | A filter **Auto-cropped** (`Cropped automatically`, `Tried, not cropped`) that lists the cropped receipts of this run and the others. `/admin/receipts/receiptsaccount/` has a column **Auto crop on upload**. |
+
+### RCPT-92 Auto-crop in the Crop & rotate dialog
+
+**Purpose:** the **Auto-crop** button fills the dialog's controls with the AI's suggestion; nothing is saved until **Save** (issue #388).
+**Preconditions:** `F` with the setting **unticked** (RCPT-91 step 3); `A2` = an uploaded `AUTOCROP_PHOTO` (not cropped) that finished reading; `B0` the balance; `Q` = an uploaded quadrant photo or `JPEG_A` (a photo the fake model finds no receipt in).
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Open `A2`, click **Crop & rotate**. | In the toolbar next to **Whole image** a button with a wand icon **Auto-crop (1 credit)**; under the toolbar the line "Uses 1 credit. You can adjust the result before saving." |
+| 2 | Click **Auto-crop (1 credit)**. | The button is disabled and reads `Finding the receipt...` for a moment, then the controls fill in: the crop box closes in on the blue paper, the summary reads `The image will be cropped to 51% x 81%.`, and the message line says `Found the receipt (1 credit used). Check the crop, adjust it if you like, then Save.` The balance is `B0 - 1` (reload `/billing/credits/` in another tab: "Receipts: auto-crop: ..." `-1`). Nothing is saved yet. |
+| 3 | Press **Escape**, reload the page. | No edit line under the preview: **nothing was saved** (the credit was spent). |
+| 4 | Open the dialog, click **Auto-crop**, then **Save**. | `Crop and rotation saved.`; the line says `Cropped automatically. The original file is unchanged.` (the suggestion was saved as it was). The balance is `B0 - 2`. |
+| 5 | Open **Edit crop & rotation**, click **Auto-crop** again, then nudge the crop box one step (focus the box, **Shift + Left**), **Save**. | Charged again (`B0 - 3`). The line now says `Shown cropped and rotated. The original file is unchanged.`: once the person changes the values it is **their** edit. |
+| 6 | Open the dialog, **Reset**, **Auto-crop**, **Save**. | Back to `Cropped automatically.` |
+| 7 | Open `Q` (a photo with no receipt for the fake model), **Crop & rotate**, **Auto-crop**. | `Couldn't find the edges of the receipt. Adjust the crop by hand.` in the dialog; the controls are unchanged (`No changes yet.`); **nothing is charged**; the button is enabled again. |
+| 8 | In the admin set **Auto-crop price (credits)** to `3` and, without reloading, click **Auto-crop** in a dialog that was opened before. | `Auto-crop now costs 3 credits. Press Auto-crop again to continue.` (red); the button now reads **Auto-crop (3 credits)** and the hint `Uses 3 credits...`; nothing is charged. Press it again: found, `Found the receipt (3 credits used)...`. Set the price to `0`: the button reads **Auto-crop (free)** after a reload and the hint `Free. You can adjust the result before saving.` Put it back to `1`. |
+| 9 | Spend the balance down to 0 (shell step), open the dialog and click **Auto-crop**. | `You don't have enough credits for auto-crop (1 credit).` with a **Top up** link; no AI call, no charge. Add credits back. |
+| 10 | Pause the storage (RCPT-44): the receipt page has no **Crop & rotate** button. In another tab press **Auto-crop** in a dialog that was opened before the pause. | The dialog shows the account's `Your receipts are paused until you add credits.` with **Top up**; nothing is charged. Resume. |
+| 11 | In another tab move `A2` to the Trash, then press **Auto-crop** in the dialog still open. | `Restore the receipt before changing it.`; nothing is charged. Restore it. |
+| 12 | Merge `A2` with another image receipt (RCPT-79) so `A2`'s file becomes page 2, open `?page=2`, **Crop & rotate page 2**, **Auto-crop**. | The suggestion is for **page 2's** file (the same `51% x 81%` for `AUTOCROP_PHOTO`); **Save** stores it on page 2 only. |
+| 13 | Open a PDF receipt's page. | No **Crop & rotate** button, so no **Auto-crop**. |
+| 14 | Click **Auto-crop**, then **Escape** at once. (The fake model answers in milliseconds; this is mainly "the dialog closes and nothing breaks": a request that finishes after the dialog closed is ignored, and is still charged.) | The dialog closes; no error appears on the page. |
+| 15 | Phone width (375 px) and dark mode. | The toolbar wraps; the **Auto-crop** button and its hint are readable and reachable by keyboard (Tab order: ..., **Whole image**, **Auto-crop**, **Reset**, the box, ...). |
+
+### RCPT-93 Auto-crop and the automatic merge
+
+**Purpose:** a receipt that was only cropped by auto-crop is still merged by itself; one the person cropped is not (issue #388, #383).
+**Preconditions:** RCPT-82's preconditions (**Auto merge enabled** ticked); `F`'s setting on; two halves of one receipt as in RCPT-82 step 3 that are 320 x 240 photos (distinct files).
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Upload the first 320 x 240 photo `H1`, wait for it to be read, then upload the second `H2` (a different 320 x 240 image). | Both are cropped automatically while they are read (each charged 1 credit); they are then **merged into one receipt** with 2 pages (the dashboard notice of RCPT-82 step 3). Page 1 and page 2 both show `Cropped automatically.`. |
+| 2 | Split them again (RCPT-81). | Each receipt keeps its crop (`Cropped automatically.`) and neither is cropped or charged again. |
+| 3 | On one of them make **your own** crop (**Edit crop & rotation**, move the box, **Save**: the line now says `Shown cropped and rotated.`) and upload another half-receipt that would match it. | It is **not** merged into the receipt you cropped by hand (RCPT-88 step 7). |
+
+### RCPT-94 Auto-crop through the API and the CLI
+
+**Purpose:** an upload can say whether a photo is cropped (issue #388).
+**Preconditions:** a token for `F` (`inv receipts login local qa.user@example.com`), the setting on, `AUTOCROP_PHOTO` as a file `table.png`.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | `inv receipts upload local table.png`. | Uploaded, read; the receipt is cropped (1 credit extra; `auto_crop` was left out, so the account's setting applied). |
+| 2 | `inv receipts upload local --no-auto-crop table.png`. | Uploaded and read **not cropped** (no auto-crop row in the credits history). |
+| 3 | `POST /api/receipts/uploads` with `{"filename": "table.png", "size": ..., "checksum_sha256": ..., "auto_crop": false}`, upload and complete. | The receipt is not cropped. With `"auto_crop": true` while the setting is unticked it **is**. With `"auto_crop": null` or left out, the setting decides. `"auto_crop": "maybe"` is a 422. |
+| 4 | Open `/api/docs`, the **Receipts** group, `POST /api/receipts/uploads`. | The body schema `ReceiptUploadStartSchema` lists the optional `auto_crop` boolean with its description. |
+| 5 | (Shell step) `python tests_e2e/ai/manage.py shell -c "from apps.receipts.models import Receipt; print(list(Receipt.objects.order_by('-created_at').values_list('original_filename','auto_crop_requested','auto_crop_checked')[:3]))"`. | The rows of steps 1 to 3 with the choice each upload made (`True`, `False`, `False` ...) and `auto_crop_checked` `True` only for those that were located. |
 
 ## Out of scope
 
@@ -1681,7 +1764,8 @@ ambiguity of two candidates are unit-tested: `apps/receipts/tests/test_merge_rul
   simulated with the same entry interface the browser provides).
 - **The Vendors page's pagination** (50 per page) and the dashboard beyond two pages: they need far
   more vendors or receipts than a run creates.
-- Cropping and rotating through the JWT API or the CLI (there is none: the receipt page only), and what the real AI makes of a cut image (the fake model reads every file the same).
+- Cropping and rotating through the JWT API or the CLI (there is none: the receipt page only; auto-crop's only API surface is the upload's `auto_crop`, RCPT-94), and what the real AI makes of a cut image (the fake model reads every file the same).
+- **How good the real model is at finding a receipt** (corners, the margin, the confidence threshold, perspective): the fake model answers a fixed outline for a 320 x 240 photo and nothing otherwise. Try real photos with `./manage.py receipts_autocrop_try <image>... --out <dir>`; the mapping from corners to a crop is unit-tested (`test_image_edit_auto.py`).
 - The JWT API (`/api/receipts/`) and the `inv receipts` CLI (unit-tested), except the exports' (RCPT-71, RCPT-72) and merging's (RCPT-84).
 - The automatic merge's rule on real model output (a vendor-less half, differing amounts, ambiguity: unit-tested), and a merged
   receipt's **Download all pages** (there is none: each page has its own download).

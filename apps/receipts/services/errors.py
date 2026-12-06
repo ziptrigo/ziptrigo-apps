@@ -10,6 +10,7 @@ from apps.core.services.export_errors import (
 
 __all__ = [
     'AccountFrozenError',
+    'AutoCropCostChangedError',
     'DailyLimitExceededError',
     'ExportCostChangedError',
     'ExportInProgressError',
@@ -42,3 +43,17 @@ class MergeCostChangedError(ValidationError):
             text = 'Reading the merged receipt again is now free.'
         super().__init__(f'{text} Confirm it to continue.')
         self.cost = cost
+
+
+class AutoCropCostChangedError(ValidationError):
+    """Auto-crop now costs `price` credits, not what the button showed: nothing was found or
+    charged, and the dialog updates the button's label."""
+
+    def __init__(self, price: int) -> None:
+        text = (
+            f'Auto-crop now costs {price} credit{"s" if price != 1 else ""}.'
+            if price
+            else 'Auto-crop is now free.'
+        )
+        super().__init__(text)
+        self.price = price

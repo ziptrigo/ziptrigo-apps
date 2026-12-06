@@ -21,9 +21,10 @@ from apps.core import ratelimit
 from apps.core.field_errors import message_lines
 from apps.core.htmx import hx_redirect, is_htmx
 
-from ..forms import CategoryNameForm, InboxSettingsForm
+from ..forms import AutoCropSettingsForm, CategoryNameForm, InboxSettingsForm
 from ..models import InboundEmail, InboundEmailStatus, ReceiptCategory
 from ..services import (
+    autocrop,
     create_category,
     delete_category,
     forwarding_confirmation,
@@ -35,6 +36,7 @@ from ..services import (
     reorder_categories,
     update_inbox_settings,
 )
+from ..services.actions import set_auto_crop_on_upload
 from ..services.currencies import ISO_4217_CODES
 from .common import form_error_lines, message_response, render_page
 
@@ -80,11 +82,21 @@ def _inbox_form_context(user, form: InboxSettingsForm | None = None, *, saved: b
     }
 
 
+def _auto_crop_context(user, *, saved: bool = False) -> dict:
+    return {
+        'auto_crop_available': autocrop.available(),
+        'auto_crop_on_upload': get_account(user).auto_crop_on_upload,
+        'auto_crop_price': autocrop.price(),
+        'saved': saved,
+    }
+
+
 @login_required
 @require_GET
 @ensure_csrf_cookie
 def settings_page(request: AuthenticatedHttpRequest) -> HttpResponse:
     context = {
+        **_auto_crop_context(request.user),
         'inbox_address': inbox_address_for(request.user),
         'categories': list_categories(request.user),
         'recent_emails': _recent_emails(request.user),
@@ -135,6 +147,30 @@ def update_inbox(request: AuthenticatedHttpRequest) -> HttpResponse:
 
     if is_htmx(request):
         return message_response(request, lines, retarget='#inbox-settings-msg')
+    for line in lines:
+        messages.error(request, line)
+    return redirect('receipts:settings')
+
+
+@login_required
+@require_POST
+def update_auto_crop(request: AuthenticatedHttpRequest) -> HttpResponse:
+    """Save the "Crop photos to the receipt automatically" checkbox (issue #388). No rate limit,
+    like the inbox form: one owner-only write of one column."""
+    form = AutoCropSettingsForm(request.POST)
+    if form.is_valid():
+        set_auto_crop_on_upload(request.user, form.cleaned_data['auto_crop_on_upload'])
+        if not is_htmx(request):
+            messages.success(request, 'Saved.')
+            return redirect('receipts:settings')
+        return render(
+            request,
+            'receipts/partials/settings_auto_crop_form.html',
+            _auto_crop_context(request.user, saved=True),
+        )
+    lines = form_error_lines(form)
+    if is_htmx(request):
+        return message_response(request, lines, retarget='#auto-crop-settings-msg')
     for line in lines:
         messages.error(request, line)
     return redirect('receipts:settings')

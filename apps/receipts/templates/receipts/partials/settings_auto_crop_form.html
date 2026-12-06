@@ -1,0 +1,31 @@
+{# Crop photos to the receipt automatically (issue #388): one checkbox, saved on change. Replaced as a whole after a save. #}
+<form method="post" action="{% url 'receipts:settings-auto-crop' %}"
+      hx-post="{% url 'receipts:settings-auto-crop' %}" hx-target="#auto-crop-settings" hx-swap="innerHTML"
+      hx-trigger="change, submit" hx-sync="this:queue last">
+    {% csrf_token %}
+    <input type="hidden" name="auto_crop_posted" value="1">
+    <section class="mb-8" aria-labelledby="photos-title">
+        <h2 id="photos-title" class="pb-2 mb-4 text-xl font-semibold border-b border-sage-200 dark:border-sage-700">Photos</h2>
+        <div id="auto-crop-settings-msg" class="mb-4 text-sm"></div>
+        <label class="flex items-start gap-3">
+            <input type="checkbox" name="auto_crop_on_upload" id="id_auto_crop_on_upload" value="1"
+                   {% if auto_crop_on_upload %}checked{% endif %}
+                   aria-describedby="auto-crop-help"
+                   class="mt-1 h-4 w-4 rounded border-gray-300 accent-sage-500">
+            <span class="text-sm">
+                <span class="font-medium text-gray-900 dark:text-gray-100">Crop photos to the receipt automatically{% if auto_crop_price %} ({{ auto_crop_price }} credit{{ auto_crop_price|pluralize }} per photo){% else %} (free){% endif %}</span>
+                <span id="auto-crop-help" class="mt-1 block text-xs text-gray-500 dark:text-gray-400">
+                    When a photo comes in, the AI finds the receipt in it and the photo is cropped and straightened to the paper before it is read.
+                    Your original is kept as it is, and you can undo the crop with Reset in Crop &amp; rotate.
+                    You can also turn it off for a single upload on the upload page.
+                </span>
+            </span>
+        </label>
+        <div class="mt-3 flex items-center gap-3">
+            <noscript>
+                <button type="submit" class="btn inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg text-gray-900 bg-brand-primary hover:bg-sage-400">Save</button>
+            </noscript>
+            {% if saved %}<span class="text-sm text-green-700 dark:text-green-400" role="status"><i class="fas fa-check mr-1" aria-hidden="true"></i>Saved</span>{% endif %}
+        </div>
+    </section>
+</form>

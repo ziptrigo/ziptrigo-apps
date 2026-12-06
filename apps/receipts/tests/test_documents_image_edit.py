@@ -403,3 +403,83 @@ class TestRealChild:
         prepared = documents.prepare_input(quadrants(), documents.PNG)
 
         assert decode(prepared.images[0]).size == (200, 100)
+
+
+class TestTheLocateImage:
+    """`prepare_input(..., locate=True)` (auto-crop, issue #388): the picture the AI is shown to
+    find the receipt in: oriented, flattened, never edited, at most `LOCATE_MAX_SIDE_PX`."""
+
+    def test_a_big_image_is_shrunk_to_the_locate_size(self):
+        prepared = documents.prepare_input(quadrants((3200, 1600)), documents.PNG, locate=True)
+
+        [jpeg] = prepared.images
+        assert decode(jpeg).size == (1600, 800)
+        assert prepared.preview_jpeg is None and prepared.text == ''
+
+    def test_a_small_image_is_not_enlarged(self):
+        prepared = documents.prepare_input(quadrants(), documents.PNG, locate=True)
+
+        assert decode(prepared.images[0]).size == (200, 100)
+
+    def test_an_edit_is_never_applied_to_it(self):
+        prepared = documents.prepare_input(
+            quadrants(),
+            documents.PNG,
+            image_edit=edit(quarter=1, crop=(0, 0, 0.5, 0.5)),
+            locate=True,
+        )
+
+        image = decode(prepared.images[0])
+        assert image.size == (200, 100)
+        assert all(near(p, c) for p, c in zip(corners(image), (RED, GREEN, BLUE, YELLOW)))
+
+    def test_the_exif_orientation_is_applied(self):
+        image = Image.new('RGB', (200, 100), WHITE)
+        exif = Image.Exif()
+        exif[0x0112] = 6  # turn 90 degrees clockwise to view
+        out = io.BytesIO()
+        image.save(out, format='JPEG', exif=exif)
+
+        prepared = documents.prepare_input(out.getvalue(), documents.JPEG, locate=True)
+
+        assert decode(prepared.images[0]).size == (100, 200)
+
+    def test_a_transparent_image_is_flattened_onto_white(self):
+        out = io.BytesIO()
+        Image.new('RGBA', (60, 40), (0, 0, 0, 0)).save(out, format='PNG')
+
+        prepared = documents.prepare_input(out.getvalue(), documents.PNG, locate=True)
+
+        assert near(decode(prepared.images[0]).getpixel((5, 5)), WHITE)
+
+    def test_a_heic_gives_no_preview_here(self):
+        from . import samples
+
+        prepared = documents.prepare_input(samples.heic_bytes(), documents.HEIC, locate=True)
+
+        assert prepared.preview_jpeg is None and len(prepared.images) == 1
+
+    def test_the_request_may_ask_for_it(self):
+        import base64
+
+        header = {'content_type': documents.PNG, 'max_pdf_pages': 5, 'memory_mb': 1000}
+        header |= {'cpu_seconds': 10, 'locate': True}
+        payload = json.dumps(header).encode() + b'\n' + quadrants((3200, 1600))
+
+        reply = documents._handle_request(payload)
+
+        assert decode(base64.b64decode(reply['ok']['images'][0])).size == (1600, 800)
+
+    def test_the_sandboxed_child_does_it_too(self, settings):
+        settings.RECEIPTS_DOCUMENT_SANDBOX = True
+
+        prepared = documents.prepare_input(quadrants((3200, 1600)), documents.PNG, locate=True)
+
+        assert decode(prepared.images[0]).size == (1600, 800)
+
+    def test_a_pdf_is_unaffected_by_the_flag(self):
+        from . import samples
+
+        prepared = documents.prepare_input(samples.text_pdf_bytes(), documents.PDF, locate=True)
+
+        assert prepared.text

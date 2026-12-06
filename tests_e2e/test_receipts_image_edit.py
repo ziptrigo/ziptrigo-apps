@@ -197,3 +197,120 @@ def test_a_clockwise_straighten_lowers_the_right_end_as_the_server_reads_it(
         }"""
     )
     assert dark[0] < 80 and dark[1] > 200 and dark[2] < 80 and dark[3] > 200
+
+
+# -- Auto-crop (issue #388) -------------------------------------------------------------------
+
+
+def _wide_photo(path) -> str:
+    """320 x 240: the photo the e2e fake AI finds a receipt in (`receipts_fakes.AUTOCROP_PHOTO_SIZE`):
+    the middle half of it, which is drawn in blue (a red table all around)."""
+    image = Image.new('RGB', (320, 240), RED)
+    ImageDraw.Draw(image).rectangle((80, 24, 239, 215), fill=BLUE)
+    image.save(path, format='PNG')
+    return str(path)
+
+
+def test_auto_crop_at_upload_crops_the_photo_and_reset_undoes_it(
+    page: Page, receipts_server: ReceiptsServer, tmp_path
+):
+    _open_the_receipt(page, receipts_server, tmp_path, _wide_photo)
+
+    # The photo was cropped to the receipt before it was read: the page says so and the preview is
+    # the paper (blue) with very little of the table (red) around it.
+    line = page.locator('[data-edit-line]')
+    expect(line).to_be_visible()
+    expect(line).to_contain_text('Cropped automatically. The original file is unchanged.')
+    canvas = page.locator('#receipt-preview canvas')
+    expect(canvas).to_be_visible()
+    shown = canvas.evaluate(_CORNERS)
+    assert 160 <= shown['size'][0] <= 170 and 192 <= shown['size'][1] <= 202
+    assert all(_near(p, BLUE) for p in shown['corners'])
+    expect(page.locator('[data-image-edit-open]')).to_contain_text('Edit crop & rotation')
+
+    # "Show original" says what it is and brings the whole photo back.
+    toggle = page.locator('[data-edit-toggle]')
+    toggle.click()
+    expect(line).to_contain_text('Showing the original file.')
+    toggle.click()
+    expect(line).to_contain_text('Cropped automatically.')
+
+    # The dialog opens on the automatic crop; Reset and Save remove it.
+    page.locator('[data-image-edit-open]').click()
+    expect(page.locator('#image-edit-summary')).to_contain_text('cropped to')
+    assert page.locator('#image-edit-dialog [name="auto"]').input_value() == '1'
+    page.click('#image-edit-reset')
+    expect(page.locator('#image-edit-summary')).to_have_text('No changes yet.')
+    page.click('#image-edit-save')
+    expect(page.locator('body')).to_contain_text('Crop and rotation removed.')
+    expect(page.locator('[data-edit-line]')).to_have_count(0)
+
+
+def test_the_auto_crop_button_fills_the_controls_and_saves_nothing_until_save(
+    page: Page, receipts_server: ReceiptsServer, tmp_path
+):
+    receipts_server.login(page)
+    page.goto(f'{receipts_server.url}/receipts/upload/')
+    # Untick the upload page's box: this photo is uploaded as it is.
+    checkbox = page.locator('#auto-crop-input')
+    expect(checkbox).to_be_checked()
+    checkbox.uncheck()
+    page.set_input_files('#file-input', _wide_photo(tmp_path / 'photo.png'))
+    expect(page.locator('#upload-list')).to_contain_text('Uploaded')
+    page.goto(f'{receipts_server.url}/receipts/?date_range=any')
+    page.locator('#receipt-list li', has_text='Staples').first.click()
+    expect(page.locator('[data-edit-line]')).to_have_count(0)  # not cropped
+
+    page.locator('[data-image-edit-open]').click()
+    button = page.locator('#image-edit-auto')
+    expect(button).to_contain_text('Auto-crop (1 credit)')
+    expect(page.locator('#image-edit-auto-hint')).to_contain_text(
+        'Uses 1 credit. You can adjust the result before saving.'
+    )
+    assert page.locator('#image-edit-dialog [name="auto"]').input_value() == ''
+
+    button.click()
+    expect(page.locator('#image-edit-summary')).to_contain_text('cropped to 51%')
+    expect(page.locator('#image-edit-msg')).to_contain_text('Found the receipt (1 credit used)')
+    assert page.locator('#image-edit-dialog [name="auto"]').input_value() == '1'
+
+    # Cancelling saves nothing: the credit is spent, the page is as it was.
+    page.keyboard.press('Escape')
+    page.reload()
+    expect(page.locator('[data-edit-line]')).to_have_count(0)
+
+    # Ask again, change the crop by hand: it is the person's own edit now, and says so.
+    page.locator('[data-image-edit-open]').click()
+    page.click('#image-edit-auto')
+    expect(page.locator('#image-edit-summary')).to_contain_text('cropped to 51%')
+    page.locator('#image-edit-crop').focus()
+    page.keyboard.press('Shift+ArrowLeft')
+    assert page.locator('#image-edit-dialog [name="auto"]').input_value() == ''
+    page.click('#image-edit-save')
+    expect(page.locator('body')).to_contain_text('Crop and rotation saved.')
+    expect(page.locator('[data-edit-line]')).to_contain_text('Shown cropped and rotated.')
+
+    # And an untouched suggestion that is saved stays automatic.
+    page.locator('[data-image-edit-open]').click()
+    page.click('#image-edit-reset')
+    page.click('#image-edit-auto')
+    expect(page.locator('#image-edit-summary')).to_contain_text('cropped to 51%')
+    page.click('#image-edit-save')
+    expect(page.locator('[data-edit-line]')).to_contain_text('Cropped automatically.')
+
+
+def test_the_button_says_so_when_it_finds_no_receipt(
+    page: Page, receipts_server: ReceiptsServer, tmp_path
+):
+    _open_the_receipt(
+        page, receipts_server, tmp_path
+    )  # the quadrant photo: no receipt for the fake
+    page.locator('[data-image-edit-open]').click()
+
+    page.click('#image-edit-auto')
+
+    expect(page.locator('#image-edit-msg')).to_contain_text(
+        "Couldn't find the edges of the receipt. Adjust the crop by hand."
+    )
+    expect(page.locator('#image-edit-summary')).to_have_text('No changes yet.')
+    expect(page.locator('#image-edit-auto')).to_be_enabled()

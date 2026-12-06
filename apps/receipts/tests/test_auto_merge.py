@@ -276,6 +276,56 @@ class TestStaysSeparate:
 
         assert Receipt.objects.filter(pk__in=[cropped.pk, new.pk]).count() == 2
 
+    def test_an_automatically_cropped_receipt_is_still_merged_by_itself(
+        self, funded_user, fake_storage, fake_ai
+    ):
+        """Auto-crop (issue #388) is nobody having looked at it: the rule of #383 stands."""
+        cropped = settled(
+            lambda **kw: create_receipt(funded_user, fake_storage, **kw),
+            vendor='Costco',
+            data=distinct_jpeg(1),
+            minutes_ago=3,
+            image_edit={'quarter': 0, 'fine': 0.0, 'crop': [0.1, 0.1, 0.8, 0.8], 'auto': True},
+        )
+        new = arrives(funded_user, fake_storage, 2)
+
+        read(new, fake_ai, vendor='Costco', amount=Decimal('9.00'))
+
+        assert auto_merge.eligible(cropped)
+        merged = Receipt.objects.get()
+        assert merged.pk == cropped.pk and merged.page_count == 2
+        assert merged.image_edit['auto'] is True  # the crop of page 1 is kept
+
+    def test_an_automatic_crop_the_person_then_changed_is_theirs(
+        self, funded_user, fake_storage, fake_ai
+    ):
+        auto = {'quarter': 0, 'fine': 0.0, 'crop': [0.1, 0.1, 0.8, 0.8], 'auto': True}
+        cropped = settled(
+            lambda **kw: create_receipt(funded_user, fake_storage, **kw),
+            vendor='Costco',
+            data=distinct_jpeg(1),
+            minutes_ago=3,
+            image_edit=auto,
+        )
+        assert auto_merge.eligible(cropped)
+
+        cropped.image_edit = {key: value for key, value in auto.items() if key != 'auto'}
+
+        assert not auto_merge.eligible(cropped)
+
+    def test_a_merged_receipt_with_an_automatically_cropped_page_is_still_a_candidate(
+        self, funded_user, fake_storage, fake_ai
+    ):
+        a = arrives(funded_user, fake_storage, 1, minutes_ago=6)
+        b = arrives(funded_user, fake_storage, 2, minutes_ago=5)
+        read(a, fake_ai, vendor='Costco', amount=None)
+        read(b, fake_ai, vendor='Costco', amount=Decimal('9.00'))
+        merged = Receipt.objects.get()
+        ReceiptPage.objects.filter(receipt=merged).update(
+            image_edit={'quarter': 0, 'fine': 0.0, 'crop': [0.0, 0.0, 0.9, 0.9], 'auto': True}
+        )
+        assert auto_merge.eligible(Receipt.objects.get(pk=merged.pk))
+
     def test_a_merged_receipt_with_an_edited_page_is_left_alone_too(
         self, funded_user, fake_storage, fake_ai
     ):

@@ -16,7 +16,12 @@ from botocore.exceptions import ClientError
 
 from apps.core.services.storage import GET_URL_EXPIRES_SECONDS, ObjectInfo, ObjectTooLargeError
 
-from ..services.ai import ExtractedReceipt, ExtractionRequest
+from ..services.ai import (
+    ExtractedReceipt,
+    ExtractionRequest,
+    LocateRequest,
+    ReceiptOutline,
+)
 
 
 def b64_sha256(data: bytes) -> str:
@@ -199,14 +204,42 @@ def sample_extraction(**overrides) -> ExtractedReceipt:
     return ExtractedReceipt.model_validate(values)
 
 
+def sample_outline(corners=None, **overrides) -> ReceiptOutline:
+    """A receipt outline (auto-crop): `corners` are four `(x, y)` fractions of the image in the
+    receipt's reading order (top-left, top-right, bottom-right, bottom-left); by default an upright
+    receipt that fills the middle of the photo."""
+    corners = corners or [(0.2, 0.1), (0.8, 0.1), (0.8, 0.9), (0.2, 0.9)]
+    values = {
+        'found': True,
+        'corners': [{'x': x, 'y': y} for x, y in corners],
+        'orientation': 0,
+        'touches_edge': {'top': False, 'right': False, 'bottom': False, 'left': False},
+        'confidence': 0.9,
+    }
+    values.update(overrides)
+    return ReceiptOutline.model_validate(values)
+
+
 @dataclass
 class FakeAIClient:
     """Returns `default` for every call unless `queue` has something: queue results or
-    exceptions to be returned/raised in order."""
+    exceptions to be returned/raised in order. `locate` (auto-crop) answers `outline` (`None`:
+    no receipt found, the default, so a test that is not about auto-crop never crops) unless
+    `locate_queue` has something."""
 
     default: ExtractedReceipt = field(default_factory=sample_extraction)
     queue: list[ExtractedReceipt | Exception] = field(default_factory=list)
     calls: list[ExtractionRequest] = field(default_factory=list)
+    outline: ReceiptOutline | None = None
+    locate_queue: list[ReceiptOutline | Exception | None] = field(default_factory=list)
+    locate_calls: list[LocateRequest] = field(default_factory=list)
+
+    def locate(self, request: LocateRequest) -> ReceiptOutline | None:
+        self.locate_calls.append(request)
+        item = self.locate_queue.pop(0) if self.locate_queue else self.outline
+        if isinstance(item, Exception):
+            raise item
+        return item
 
     def extract(self, request: ExtractionRequest) -> ExtractedReceipt:
         self.calls.append(request)

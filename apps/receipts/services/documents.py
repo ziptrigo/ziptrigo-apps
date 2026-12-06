@@ -14,6 +14,11 @@ client claimed. HEIC and HEIF are both reported as `image/heic`.
   here, on the decoded full-size image and before it is downscaled, so a small crop of a big photo
   keeps its detail: `prepare_input(..., image_edit=...)`, the child's request carrying the edit.
   The stored original and, for a HEIC, its stored `preview_jpeg` are never edited.
+- `prepare_input(..., locate=True)` (auto-crop, issue #388) is the picture the AI is shown to find
+  the receipt in a photo: the same oriented, flattened image, never edited, at most
+  `LOCATE_MAX_SIDE_PX` on a side. The rotated-frame arithmetic an edit is made of (`frame_size`,
+  `to_frame`) lives here so that `services.image_edit` maps an outline to a crop with the very
+  functions `_apply_image_edit` applies it with.
 - A PDF's text layer is read with `pypdf` under a low decompression cap (`PDF_TEXT_LIMITS`, **per
   stream**; a PDF over it is refused as too complex); a scan (almost no text) is instead rendered
   with `pypdfium2`, the first `max_pdf_pages` pages only, and sent as images.
@@ -110,6 +115,11 @@ JPEG_QUALITY = 85
 EDIT_MAX_WORK_SIDE_PX = 3 * MAX_IMAGE_SIDE_PX
 #: Pixels kept around the piece that is turned, for the resampling filter to read from.
 _EDIT_PIECE_PADDING_PX = 2
+
+#: Longest side, in pixels, of the image the AI is shown to find where the receipt is (auto-crop,
+#: issue #388): oriented, flattened and never edited. A receipt's outline needs less detail than
+#: reading it does.
+LOCATE_MAX_SIDE_PX = 1600
 
 #: Images with more pixels than this are refused (the largest phone cameras write 48 MP).
 MAX_IMAGE_PIXELS = 50_000_000
@@ -296,6 +306,37 @@ def _crop_box(frame_w: int, frame_h: int, crop: tuple[float, float, float, float
     return left, top, right, bottom
 
 
+def frame_size(width: float, height: float, degrees: float) -> tuple[float, float]:
+    """The size of the rotated frame of a `width` x `height` image turned `degrees` clockwise:
+    the smallest rectangle holding it (what Pillow's `expand` grows the canvas to), unrounded. The
+    crop of an edit is a set of fractions of this frame. Auto-crop (`services.image_edit`) works
+    out the crop with the very same function, so the two can't disagree."""
+    cos, sin = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+    return abs(width * cos) + abs(height * sin), abs(width * sin) + abs(height * cos)
+
+
+def to_frame(
+    x: float, y: float, width: float, height: float, degrees: float
+) -> tuple[float, float]:
+    """Where the point `(x, y)` of a `width` x `height` image (pixels, origin top-left, y down)
+    lands in the frame of the image turned `degrees` clockwise (`frame_size`), in the frame's own
+    pixels. The inverse of `_from_frame`."""
+    cos, sin = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+    frame_w, frame_h = frame_size(width, height, degrees)
+    rel_x, rel_y = x - width / 2, y - height / 2
+    return rel_x * cos - rel_y * sin + frame_w / 2, rel_x * sin + rel_y * cos + frame_h / 2
+
+
+def _from_frame(
+    u: float, v: float, frame_w: float, frame_h: float, width: float, height: float, degrees: float
+) -> tuple[float, float]:
+    """The point of the image that lands at `(u, v)` of a frame of `frame_w` x `frame_h` pixels
+    (the image turned `degrees` clockwise): the turn undone, anticlockwise."""
+    cos, sin = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+    rel_x, rel_y = u - frame_w / 2, v - frame_h / 2
+    return rel_x * cos + rel_y * sin + width / 2, -rel_x * sin + rel_y * cos + height / 2
+
+
 def _apply_image_edit(
     image: Image.Image, edit: tuple[int, float, tuple[float, float, float, float]]
 ) -> Image.Image:
@@ -316,17 +357,17 @@ def _apply_image_edit(
         return image.crop(_crop_box(width, height, crop))
     cos, sin = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
     # The frame turning the image opens (Pillow's expand: the bounding box of the turned corners).
-    frame_w = max(1, math.ceil(abs(width * cos) + abs(height * sin) - 1e-6))
-    frame_h = max(1, math.ceil(abs(width * sin) + abs(height * cos) - 1e-6))
+    exact_w, exact_h = frame_size(width, height, degrees)
+    frame_w = max(1, math.ceil(exact_w - 1e-6))
+    frame_h = max(1, math.ceil(exact_h - 1e-6))
     left, top, right, bottom = _crop_box(frame_w, frame_h, crop)
     out_size = (right - left, bottom - top)
-    # The crop's corners relative to the frame's centre, turned back (anticlockwise) into the
-    # image, relative to its centre, then to image coordinates.
+    # The crop's corners, turned back (anticlockwise) into the image.
     us, vs = [], []
     for corner_x, corner_y in ((left, top), (right, top), (right, bottom), (left, bottom)):
-        rel_x, rel_y = corner_x - frame_w / 2, corner_y - frame_h / 2
-        us.append(rel_x * cos + rel_y * sin + width / 2)
-        vs.append(-rel_x * sin + rel_y * cos + height / 2)
+        u, v = _from_frame(corner_x, corner_y, frame_w, frame_h, width, height, degrees)
+        us.append(u)
+        vs.append(v)
     pad = _EDIT_PIECE_PADDING_PX
     box_left = max(math.floor(min(us)) - pad, 0)
     box_top = max(math.floor(min(vs)) - pad, 0)
@@ -362,9 +403,12 @@ def _work_side(edit: tuple[int, float, tuple[float, float, float, float]] | None
     return round(min(EDIT_MAX_WORK_SIDE_PX, max(MAX_IMAGE_SIDE_PX, MAX_IMAGE_SIDE_PX / max(w, h))))
 
 
-def _normalize_image(data: bytes, image_edit: dict | None = None) -> bytes:
-    """Decode an image and return it as a JPEG no larger than `MAX_IMAGE_SIDE_PX` on a side, turned
-    and cut first when `image_edit` (a valid, non-empty edit) says so."""
+def _normalize_image(
+    data: bytes, image_edit: dict | None = None, *, max_side: int | None = None
+) -> bytes:
+    """Decode an image and return it as a JPEG no larger than `MAX_IMAGE_SIDE_PX` on a side (or
+    `max_side`, when given: the image auto-crop shows the AI, which is never edited), turned and
+    cut first when `image_edit` (a valid, non-empty edit) says so."""
     edit = _clean_image_edit(image_edit)
     _ensure_heif()
     try:
@@ -374,10 +418,10 @@ def _normalize_image(data: bytes, image_edit: dict | None = None) -> bytes:
             raise DocumentTooComplexError('The image is too large to read.')
         if image.format == 'JPEG':
             # Lets libjpeg decode at a reduced size, which keeps a big photo's memory use down.
-            side = _work_side(edit)
+            side = max_side or _work_side(edit)
             image.draft('RGB', (side, side))
         image.load()
-        return _encode_jpeg(image, edit)
+        return _encode_jpeg(image, edit, max_side=max_side)
     except UnreadableDocumentError:
         raise
     except _IMAGE_ERRORS as exc:
@@ -411,11 +455,13 @@ def image_dimensions(data: bytes) -> tuple[int, int] | None:
 def _encode_jpeg(
     image: Image.Image,
     edit: tuple[int, float, tuple[float, float, float, float]] | None = None,
+    *,
+    max_side: int | None = None,
 ) -> bytes:
     """Orient, flatten and downscale an already decoded image, and encode it as a JPEG. With an
     `edit` (see `_clean_image_edit`) the oriented, flattened image is turned and cut before the
-    final downscale."""
-    work_side = _work_side(edit)
+    final downscale. `max_side` replaces the usual longest side (never with an edit)."""
+    work_side = max_side or _work_side(edit)
     if image.mode in ('1', 'P', 'PA'):
         # A bilevel or palette image can only be resampled with NEAREST. Shrink it that way to at
         # most twice the target first (the expansion below, up to 4 bytes a pixel, is then small
@@ -588,12 +634,20 @@ _SUPPORTED_TYPES = IMAGE_TYPES | {PDF, HTML, PLAIN}
 
 
 def prepare_input(
-    data: bytes, content_type: str, *, max_pdf_pages: int = 5, image_edit: dict | None = None
+    data: bytes,
+    content_type: str,
+    *,
+    max_pdf_pages: int = 5,
+    image_edit: dict | None = None,
+    locate: bool = False,
 ) -> PreparedInput:
     """Prepare `data` (of the detected `content_type`) for the AI. `image_edit` (a crop and a
     rotation, `services.image_edit`) applies to an image and is ignored for any other type; an
     edited image comes back with no `preview_jpeg` (the stored preview is the plain conversion,
-    never an edited one). See the module docstring: unless `settings.RECEIPTS_DOCUMENT_SANDBOX` is
+    never an edited one). `locate` (an image only; `image_edit` is then ignored) is the image
+    auto-crop shows the AI to find the receipt in the photo (`services.autocrop`, issue #388):
+    oriented, flattened, never edited and at most `LOCATE_MAX_SIDE_PX` on a side, with no
+    `preview_jpeg`. See the module docstring: unless `settings.RECEIPTS_DOCUMENT_SANDBOX` is
     off it runs in a child process under a memory, CPU and time budget. Raises
     `UnreadableDocumentError` for a file that can't be read, `DocumentTooComplexError` (a
     subclass) for one over the budget, `UnsupportedDocumentError` for a type it doesn't handle and
@@ -604,13 +658,14 @@ def prepare_input(
 
     if not getattr(settings, 'RECEIPTS_DOCUMENT_SANDBOX', True):
         return _prepare_guarded(
-            data, content_type, max_pdf_pages=max_pdf_pages, image_edit=image_edit
+            data, content_type, max_pdf_pages=max_pdf_pages, image_edit=image_edit, locate=locate
         )
     return _prepare_in_child(
         data,
         content_type,
         max_pdf_pages=max_pdf_pages,
         image_edit=image_edit,
+        locate=locate,
         memory_mb=getattr(settings, 'RECEIPTS_DOCUMENT_MEMORY_MB', DOCUMENT_MEMORY_MB),
         cpu_seconds=getattr(settings, 'RECEIPTS_DOCUMENT_CPU_SECONDS', DOCUMENT_CPU_SECONDS),
         timeout=getattr(settings, 'RECEIPTS_DOCUMENT_TIMEOUT_SECONDS', DOCUMENT_TIMEOUT_SECONDS),
@@ -635,7 +690,12 @@ def _caused_by_memory_error(exc: BaseException | None) -> bool:
 
 
 def _prepare_guarded(
-    data: bytes, content_type: str, *, max_pdf_pages: int = 5, image_edit: dict | None = None
+    data: bytes,
+    content_type: str,
+    *,
+    max_pdf_pages: int = 5,
+    image_edit: dict | None = None,
+    locate: bool = False,
 ) -> PreparedInput:
     """`_prepare_unsandboxed` with what a library throws mapped to this module's errors, the one
     place that decides it: the child (production) and the in-process path (tests) both call this,
@@ -645,7 +705,7 @@ def _prepare_guarded(
     (`UnreadableDocumentError`)."""
     try:
         return _prepare_unsandboxed(
-            data, content_type, max_pdf_pages=max_pdf_pages, image_edit=image_edit
+            data, content_type, max_pdf_pages=max_pdf_pages, image_edit=image_edit, locate=locate
         )
     except UnsupportedDocumentError, DocumentTooComplexError:
         raise
@@ -662,9 +722,16 @@ def _prepare_guarded(
 
 
 def _prepare_unsandboxed(
-    data: bytes, content_type: str, *, max_pdf_pages: int = 5, image_edit: dict | None = None
+    data: bytes,
+    content_type: str,
+    *,
+    max_pdf_pages: int = 5,
+    image_edit: dict | None = None,
+    locate: bool = False,
 ) -> PreparedInput:
     """The work of `prepare_input`, in this process and under no budget."""
+    if content_type in IMAGE_TYPES and locate:
+        return PreparedInput(images=[_normalize_image(data, max_side=LOCATE_MAX_SIDE_PX)])
     if content_type in IMAGE_TYPES:
         jpeg = _normalize_image(data, image_edit)
         # The stored preview is what the page shows, and the page applies the edit itself: it is
@@ -795,6 +862,7 @@ def _prepare_in_child(
     child_user: str = '',
     command: list[str] | None = None,
     image_edit: dict | None = None,
+    locate: bool = False,
 ) -> PreparedInput:
     """Run `_prepare_guarded` in a child process; see the module docstring. `command` replaces the
     child's command line (tests only)."""
@@ -806,6 +874,8 @@ def _prepare_in_child(
     }
     if image_edit:
         request['image_edit'] = image_edit
+    if locate:
+        request['locate'] = True
     command = command or [sys.executable, '-I', str(Path(__file__).resolve())]
     # Only what the interpreter and its libraries need: no keys, tokens or database credentials in
     # a process that decodes files strangers sent.
@@ -1002,6 +1072,7 @@ def _reply_for(data: bytes, request: dict) -> dict:
             request['content_type'],
             max_pdf_pages=request['max_pdf_pages'],
             image_edit=request.get('image_edit'),
+            locate=bool(request.get('locate')),
         )
     except UnsupportedDocumentError as exc:
         return {'error': 'unsupported', 'message': str(exc)}

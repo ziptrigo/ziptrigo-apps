@@ -40,6 +40,7 @@ class TestSettings:
                 'max_ai_attempts': 4,
                 'auto_merge_enabled': 'on',
                 'auto_merge_window_minutes': 90,
+                'auto_crop_price': 2,
                 'export_price_per_file': 5,
                 'export_retention_days': 14,
                 'export_part_bytes': 50 * 1024**2,
@@ -53,6 +54,7 @@ class TestSettings:
         assert row.export_part_bytes == 50 * 1024**2
         assert row.max_inbound_rows_per_day == 50
         assert (row.auto_merge_enabled, row.auto_merge_window_minutes) == (True, 90)
+        assert row.auto_crop_price == 2
 
     def test_an_unsupported_type_is_refused(self, client, admin_user):
         client.force_login(admin_user)

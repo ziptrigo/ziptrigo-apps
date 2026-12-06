@@ -2272,3 +2272,48 @@ class TestPoll:
 
         with pytest.raises(ClientError):
             inbound.poll()
+
+
+class TestAutoCrop:
+    """Issue #388: an emailed photo is cropped to the receipt by the account's setting at the
+    time the mail arrives; a PDF never is."""
+
+    def test_the_accounts_setting_is_kept_on_each_receipt(self, deliver, inbox, funded_user):
+        raw = build_email(attachments=[jpeg(), pdf()], ses=Ses(recipient=inbox))
+
+        receipts = list(one_email(deliver(raw)).receipts.all())
+
+        assert len(receipts) == 2 and all(r.auto_crop_requested for r in receipts)
+
+    def test_a_setting_turned_off_is_kept_too(self, deliver, inbox, funded_user):
+        account = get_account(funded_user)
+        account.auto_crop_on_upload = False
+        account.save()
+
+        [receipt] = list(
+            one_email(
+                deliver(build_email(attachments=[jpeg()], ses=Ses(recipient=inbox)))
+            ).receipts.all()
+        )
+
+        assert receipt.auto_crop_requested is False
+
+    def test_an_emailed_photo_is_cropped_before_it_is_read(
+        self, deliver, inbox, funded_user, fake_ai
+    ):
+        from .fakes import sample_outline
+
+        fake_ai.outline = sample_outline()
+
+        message = deliver(
+            build_email(attachments=[jpeg(size=(400, 300))], ses=Ses(recipient=inbox))
+        )
+
+        [receipt] = list(one_email(message).receipts.all())
+        assert receipt.image_edit['auto'] is True and receipt.status == ReceiptStatus.PROCESSED
+        assert get_balance(funded_user) == 100 - 1 - 1
+
+    def test_a_pdf_is_never_located(self, deliver, inbox, fake_ai):
+        deliver(build_email(attachments=[pdf()], ses=Ses(recipient=inbox)))
+
+        assert fake_ai.locate_calls == []

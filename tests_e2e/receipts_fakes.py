@@ -13,16 +13,33 @@ from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.views.decorators.csrf import csrf_exempt
 
 from apps.receipts.services import documents, storage
-from apps.receipts.services.ai import ExtractedReceipt, ExtractionRequest
-from apps.receipts.tests.fakes import FakeAIClient, FakeReceiptsStorage
+from apps.receipts.services.ai import (
+    ExtractedReceipt,
+    ExtractionRequest,
+    LocateRequest,
+    ReceiptOutline,
+)
+from apps.receipts.tests.fakes import FakeAIClient, FakeReceiptsStorage, sample_outline
 
 from .site_fakes import bucket_cors
+
+#: The size of the photo auto-crop finds a receipt in (issue #388): the fake model finds the
+#: receipt in the middle half of a photo of exactly this size and no receipt in any other, so the
+#: other tests' photos are never cropped (and never charged for it).
+AUTOCROP_PHOTO_SIZE = (320, 240)
 
 
 class E2EReceiptsAI(FakeAIClient):
     """Receipts' AI of the e2e server: the canned Staples receipt for anything, except a document
     whose text mentions a W-9, which the model calls "not a receipt" (so a W-9 uploaded to Receipts
-    fails as `not_a_receipt`, the file "Move to W-9 Tracker" is for)."""
+    fails as `not_a_receipt`, the file "Move to W-9 Tracker" is for). Auto-crop finds a receipt
+    only in a photo of `AUTOCROP_PHOTO_SIZE`."""
+
+    def locate(self, request: LocateRequest) -> ReceiptOutline | None:
+        super().locate(request)
+        if (request.width, request.height) != AUTOCROP_PHOTO_SIZE:
+            return None
+        return sample_outline([(0.25, 0.1), (0.75, 0.1), (0.75, 0.9), (0.25, 0.9)])
 
     def extract(self, request: ExtractionRequest) -> ExtractedReceipt:
         if 'W-9' in request.text:

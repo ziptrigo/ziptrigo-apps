@@ -9,9 +9,11 @@
          class="mx-auto max-h-[70vh] w-auto max-w-full object-contain">
 </div>
 {% if preview.edit %}
-<p data-edit-line aria-live="polite" class="hidden mt-2 text-sm text-gray-600 dark:text-gray-400">
+{% comment %} An automatic edit (issue #388, `"auto": true`) says so until the person changes it; `data-shown-text` is what "Show edited" restores. {% endcomment %}
+<p data-edit-line aria-live="polite" class="hidden mt-2 text-sm text-gray-600 dark:text-gray-400"
+   data-shown-text="{% if preview.edit_auto %}Cropped automatically. The original file is unchanged.{% else %}Shown cropped and rotated. The original file is unchanged.{% endif %}">
     <i class="fas fa-crop-simple mr-1 text-sage-600 dark:text-sage-300" aria-hidden="true"></i>
-    <span data-edit-text>Shown cropped and rotated. The original file is unchanged.</span>
+    <span data-edit-text>{% if preview.edit_auto %}Cropped automatically. The original file is unchanged.{% else %}Shown cropped and rotated. The original file is unchanged.{% endif %}</span>
     <button type="button" data-edit-toggle aria-pressed="false" class="ml-1 text-sage-600 dark:text-sage-300 hover:underline">Show original</button>
 </p>
 {% endif %}

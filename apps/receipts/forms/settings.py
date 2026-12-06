@@ -42,6 +42,15 @@ class InboxSettingsForm(forms.Form):
         return cleaned
 
 
+class AutoCropSettingsForm(forms.Form):
+    """The "Crop photos to the receipt automatically" checkbox (issue #388). An unticked checkbox
+    posts nothing, so the form also posts a hidden `auto_crop_posted`: without it nothing was
+    meant to be saved."""
+
+    auto_crop_posted = forms.CharField(error_messages={'required': 'Nothing to save.'})
+    auto_crop_on_upload = forms.BooleanField(required=False)
+
+
 class CategoryNameForm(forms.Form):
     name = forms.CharField(
         label='Category name',

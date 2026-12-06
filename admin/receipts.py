@@ -257,9 +257,11 @@ class UploadFailed(Exception):
     """One file's upload failed; the message says why. The batch carries on with the next file."""
 
 
-def _upload_receipt(headers: dict, path: Path) -> dict:
+def _upload_receipt(headers: dict, path: Path, *, auto_crop: bool = True) -> dict:
     """Upload one file: `POST /uploads` for a presigned URL, `PUT` the bytes to it with the
     headers the API returned, then `POST /uploads/{id}/complete`. Returns the receipt.
+    `auto_crop=False` asks for this file not to be cropped to the receipt (the account's setting
+    applies when it is left at `True`: nothing is sent).
 
     Raises:
         UploadFailed: the API refused the file (with its message), or the `PUT` failed.
@@ -267,15 +269,18 @@ def _upload_receipt(headers: dict, path: Path) -> dict:
     content_type = _content_type(path)
     assert content_type is not None  # `_collect_files` only lets supported files through
     size = path.stat().st_size
+    body: dict = {
+        'filename': path.name,
+        'size': size,
+        'content_type': content_type,
+        'checksum_sha256': _sha256_base64_file(path),
+    }
+    if not auto_crop:
+        body['auto_crop'] = False
     start = _request(
         'post',
         api_url('/receipts/uploads'),
-        json={
-            'filename': path.name,
-            'size': size,
-            'content_type': content_type,
-            'checksum_sha256': _sha256_base64_file(path),
-        },
+        json=body,
         headers=headers,
         exit_on_error=False,
     )
@@ -478,14 +483,22 @@ def receipts_upload(
     paths: list[Path] = typer.Argument(
         ..., help='Receipt files (PDF, JPG, PNG, HEIC, WebP) or folders of them.'
     ),
+    no_auto_crop: bool = typer.Option(
+        False,
+        '--no-auto-crop',
+        help="Don't crop photos to the receipt for this upload (the account's setting, on by "
+        'default, crops them: 1 credit per photo that is cropped).',
+    ),
 ):
     """
     Upload receipts and invoices: each file goes straight to storage, then is queued for reading.
     Files of another type are skipped with a warning; a file that fails doesn't stop the rest
-    (the exit code is non-zero if any did).
+    (the exit code is non-zero if any did). A photo is cropped to the receipt before it is read
+    unless you turn that off in the Receipts settings or here with --no-auto-crop.
 
     Example:
         receipts upload local invoice.pdf photo.jpg
+        receipts upload local --no-auto-crop scan.jpg
         receipts upload prod ./october-scans
     """
     select_environment(environment)
@@ -499,7 +512,7 @@ def receipts_upload(
     failed = 0
     for path in files:
         try:
-            receipt = _upload_receipt(headers, path)
+            receipt = _upload_receipt(headers, path, auto_crop=not no_auto_crop)
         except (UploadFailed, NetworkError) as e:
             failed += 1
             logger.error(f'{path.name}: {e}')

@@ -46,6 +46,16 @@ class ReceiptsAccount(models.Model):
         ),
     )
 
+    auto_crop_on_upload = cast(
+        bool,
+        models.BooleanField(
+            default=True,
+            db_default=True,
+            help_text='Crop photos to the receipt automatically when they come in (issue #388). '
+            'The default for new uploads and emails; an upload can turn it off for itself.',
+        ),
+    )
+
     stored_bytes = cast(
         int,
         models.PositiveBigIntegerField(

@@ -32,6 +32,10 @@
     const pickFilesBtn = document.getElementById('pick-files-btn');
     const takePhotoBtn = document.getElementById('take-photo-btn');
     const listEl = document.getElementById('upload-list');
+    // "Crop photos to the receipt" (issue #388), present only while the AI is configured: this
+    // upload's choice, sent with each file. Left out when the box is not on the page, so the
+    // account's setting applies.
+    const autoCropInput = document.getElementById('auto-crop-input');
 
     const MAX_PARALLEL = 3;
     const MAX_RATE_LIMIT_RETRIES = 3;
@@ -203,12 +207,14 @@
             const checksum = await sha256Base64(item.file);
             if (item.cancelled) return;
 
-            const started = await postWithRetry(item, startUrl, {
+            const body = {
                 name: item.file.name,
                 size: item.file.size,
                 content_type: item.file.type,
                 checksum_sha256: checksum,
-            });
+            };
+            if (autoCropInput) body.auto_crop = autoCropInput.checked;
+            const started = await postWithRetry(item, startUrl, body);
             if (item.cancelled) return;
             if (!started.response.ok) {
                 const fallback = started.response.status === 429

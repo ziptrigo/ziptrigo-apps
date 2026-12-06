@@ -19,6 +19,8 @@
         <input type="hidden" name="crop_y" value="0">
         <input type="hidden" name="crop_w" value="1">
         <input type="hidden" name="crop_h" value="1">
+        {% comment %} "1" only while the controls still hold what Auto-crop suggested (or the saved automatic edit): `image_edit.js` keeps it in step. {% endcomment %}
+        <input type="hidden" name="auto" value="">
 
         <div class="flex items-center justify-between border-b border-gray-200 dark:border-gray-700 px-6 py-4">
             <div>
@@ -46,10 +48,22 @@
             <button type="button" id="image-edit-whole" class="btn rounded-lg px-3 py-1.5 hover:bg-gray-100 dark:hover:bg-gray-700">
                 <i class="fas fa-expand mr-1" aria-hidden="true"></i>Whole image
             </button>
+            {% if image_edit.auto_crop.available %}
+            {% comment %} Issue #388: asks the AI where the receipt is and fills the controls above; nothing is saved until Save. The label and hint follow `ReceiptsSettings.auto_crop_price` (read live); `image_edit.js` updates them if the price changes. {% endcomment %}
+            <button type="button" id="image-edit-auto" data-url="{{ image_edit.auto_crop.url }}" data-price="{{ image_edit.auto_crop.price }}"
+                    aria-describedby="image-edit-auto-hint"
+                    class="btn rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1.5 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-50">
+                <i class="fas fa-wand-magic-sparkles mr-1" aria-hidden="true"></i><span id="image-edit-auto-label">Auto-crop ({% if image_edit.auto_crop.price %}{{ image_edit.auto_crop.price }} credit{{ image_edit.auto_crop.price|pluralize }}{% else %}free{% endif %})</span>
+            </button>
+            {% endif %}
             <button type="button" id="image-edit-reset" class="btn ml-auto rounded-lg px-3 py-1.5 hover:bg-gray-100 dark:hover:bg-gray-700">
                 <i class="fas fa-arrow-rotate-left mr-1" aria-hidden="true"></i>Reset
             </button>
         </div>
+
+        {% if image_edit.auto_crop.available %}
+        <p id="image-edit-auto-hint" class="border-b border-gray-200 dark:border-gray-700 px-6 py-2 text-xs text-gray-500 dark:text-gray-400">{% if image_edit.auto_crop.price %}Uses {{ image_edit.auto_crop.price }} credit{{ image_edit.auto_crop.price|pluralize }}.{% else %}Free.{% endif %} You can adjust the result before saving.</p>
+        {% endif %}
 
         <div id="image-edit-area" class="min-h-0 flex-1 overflow-auto bg-gray-100 dark:bg-gray-900 p-6">
             <div class="relative mx-auto" style="width: fit-content">

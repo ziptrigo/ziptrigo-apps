@@ -16,6 +16,12 @@
  *   straighten, a crop box (mouse, touch, arrow keys). It keeps the form's hidden inputs in step;
  *   Save is the form's htmx submit, the server stores the edit and reloads the page.
  *
+ * Auto-crop (issue #388): an edit may also carry `auto: true` (the AI found the receipt; the page
+ * then says "Cropped automatically"). The dialog's Auto-crop button asks the server
+ * (`POST .../image-edit/auto/`) for a suggestion and fills the controls with it as if the person had
+ * moved them; nothing is saved until Save, and the form posts `auto=1` only while the controls
+ * still hold exactly the suggestion (or the automatic edit that was saved).
+ *
  * Loaded as a classic script by the receipt page.
  */
 (function () {
@@ -36,6 +42,15 @@
         return { quarter: edit.quarter, fine: edit.fine, crop: edit.crop.slice() };
     }
 
+    /** Whether two edits are the same turn, straightening and crop (the automatic flag aside). */
+    function sameEdit(a, b) {
+        return (
+            ((a.quarter % 4) + 4) % 4 === ((b.quarter % 4) + 4) % 4 &&
+            a.fine === b.fine &&
+            a.crop.join() === b.crop.join()
+        );
+    }
+
     function isIdentity(edit) {
         return edit.quarter % 4 === 0 && edit.fine === 0 && edit.crop.join() === '0,0,1,1';
     }
@@ -52,6 +67,7 @@
         if (!data || typeof data !== 'object' || !Array.isArray(data.crop) || data.crop.length !== 4) return null;
         var edit = { quarter: Number(data.quarter) || 0, fine: Number(data.fine) || 0, crop: data.crop.map(Number) };
         if (!edit.crop.every(isFinite) || !isFinite(edit.fine) || !isFinite(edit.quarter)) return null;
+        if (data.auto === true) edit.auto = true;
         return isIdentity(edit) ? null : edit;
     }
 
@@ -137,7 +153,7 @@
         if (text) {
             text.textContent = original
                 ? 'Showing the original file.'
-                : 'Shown cropped and rotated. The original file is unchanged.';
+                : line.dataset.shownText || 'Shown cropped and rotated. The original file is unchanged.';
         }
     }
 
@@ -196,6 +212,8 @@
         var slider = dialog().querySelector('#image-edit-straighten');
         slider.value = String(edit.fine);
         slider.setAttribute('aria-valuetext', edit.fine + ' degrees');
+        // Only a suggestion that was not touched is still "automatic" when it is saved.
+        field('auto').value = state.auto && sameEdit(edit, state.auto) ? '1' : '';
         dialog().querySelector('#image-edit-straighten-out').textContent = (edit.fine > 0 ? '+' : '') + edit.fine + '°';
     }
 
@@ -258,6 +276,112 @@
         return { quarter: edit.quarter, fine: fine, crop: [x, y, w, h] };
     }
 
+    // -- Auto-crop ------------------------------------------------------------------------------
+
+    function autoLabel(price) {
+        return 'Auto-crop (' + (price ? price + ' credit' + (price === 1 ? '' : 's') : 'free') + ')';
+    }
+
+    function autoHint(price) {
+        return (price ? 'Uses ' + price + ' credit' + (price === 1 ? '' : 's') + '.' : 'Free.') +
+            ' You can adjust the result before saving.';
+    }
+
+    function setAutoPrice(button, price) {
+        button.dataset.price = String(price);
+        var label = dialog().querySelector('#image-edit-auto-label');
+        var hint = dialog().querySelector('#image-edit-auto-hint');
+        if (label) label.textContent = autoLabel(price);
+        if (hint) hint.textContent = autoHint(price);
+    }
+
+    /** A line in the dialog's message slot (`kind` is 'error' or 'info'), with an optional Top up link. */
+    function say(text, kind, topUpUrl) {
+        var slot = dialog().querySelector('#image-edit-msg');
+        if (!slot) return;
+        if (!text) {
+            slot.replaceChildren();
+            return;
+        }
+        var line = document.createElement('p');
+        line.className = kind === 'error' ? 'text-red-600 dark:text-red-400' : 'text-gray-700 dark:text-gray-300';
+        line.textContent = text;
+        if (topUpUrl) {
+            var link = document.createElement('a');
+            link.href = topUpUrl;
+            link.className = 'ml-1 underline';
+            link.textContent = 'Top up';
+            line.append(' ', link);
+        }
+        slot.replaceChildren(line);
+    }
+
+    function csrfToken() {
+        var input = field('csrfmiddlewaretoken');
+        return input ? input.value : '';
+    }
+
+    /** Ask the server where the receipt is and fill the controls with the answer. Saves nothing. */
+    function autoCrop(button) {
+        if (!isOpen() || state.autoRequest || button.disabled) return;
+        var controller = new AbortController();
+        var mine = state;
+        state.autoRequest = controller;
+        var label = dialog().querySelector('#image-edit-auto-label');
+        button.disabled = true;
+        if (label) label.textContent = 'Finding the receipt…';
+        say('', 'info');
+        var body = new URLSearchParams({
+            page: field('page').value,
+            page_token: field('page_token').value,
+            confirm_cost: button.dataset.price || '0',
+            csrfmiddlewaretoken: csrfToken(),
+        });
+        fetch(button.dataset.url, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'X-CSRFToken': csrfToken(), 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: body.toString(),
+            signal: controller.signal,
+        })
+            .then(function (response) {
+                return response.json().then(
+                    function (data) { return { status: response.status, data: data }; },
+                    function () { return { status: response.status, data: {} }; }
+                );
+            })
+            .then(function (result) {
+                if (state !== mine) return; // closed (and maybe reopened) meanwhile
+                var data = result.data;
+                if (result.status === 200 && data.found) {
+                    state.edit = { quarter: data.quarter, fine: data.fine, crop: data.crop.map(Number) };
+                    state.auto = clone(state.edit);
+                    draw();
+                    var used = data.charged ? ' (' + data.charged + ' credit' + (data.charged === 1 ? '' : 's') + ' used)' : '';
+                    say('Found the receipt' + used + '. Check the crop, adjust it if you like, then Save.', 'info');
+                    announceSummary('Auto-crop found the receipt. ' + summary(state.edit) + ' Review it, then save.');
+                } else if (result.status === 200) {
+                    say(data.message || "Couldn't find the edges of the receipt. Adjust the crop by hand.", 'info');
+                } else {
+                    if (typeof data.price === 'number') setAutoPrice(button, data.price);
+                    var text = data.error || data.detail || "Auto-crop didn't work. Try again.";
+                    say(typeof data.price === 'number' ? text + ' Press Auto-crop again to continue.' : text, 'error', data.top_up_url);
+                }
+            })
+            .catch(function (error) {
+                if (state !== mine || (error && error.name === 'AbortError')) return;
+                say("Auto-crop didn't work. Check your connection and try again.", 'error');
+            })
+            .finally(function () {
+                if (state === mine) state.autoRequest = null;
+                if (document.contains(button)) {
+                    button.disabled = false;
+                    var current = parseInt(button.dataset.price || '0', 10) || 0;
+                    if (label) label.textContent = autoLabel(current);
+                }
+            });
+    }
+
     function turn(direction) {
         var crop = state.edit.crop;
         // A quarter turn turns the crop box with the picture.
@@ -297,7 +421,17 @@
         if (!root || !source) return;
         whenLoaded(source, function () {
             var saved = parseEdit(root.dataset.edit) || identity();
-            state = { source: source, saved: saved, edit: clone(saved), opener: button, width: 1, height: 1, drag: null };
+            state = {
+                source: source,
+                saved: saved,
+                edit: clone(saved),
+                auto: saved.auto ? clone(saved) : null,
+                autoRequest: null,
+                opener: button,
+                width: 1,
+                height: 1,
+                drag: null,
+            };
             document.documentElement.classList.add('overflow-hidden');
             root.classList.remove('hidden');
             var message = root.querySelector('#image-edit-msg');
@@ -310,6 +444,7 @@
     function close() {
         if (!state) return;
         window.clearTimeout(summaryTimer);
+        if (state.autoRequest) state.autoRequest.abort();
         var opener = state.opener;
         dialog().classList.add('hidden');
         document.documentElement.classList.remove('overflow-hidden');
@@ -354,6 +489,7 @@
         }
         if (!isOpen()) return;
         if (target.closest('[data-image-edit-cancel]')) close();
+        else if (target.closest('#image-edit-auto')) autoCrop(target.closest('#image-edit-auto'));
         else if (target.closest('#image-edit-turn-left')) turn(-1);
         else if (target.closest('#image-edit-turn-right')) turn(1);
         else if (target.closest('#image-edit-whole')) {

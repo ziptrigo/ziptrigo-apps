@@ -24,6 +24,13 @@ def cost_section(user: User) -> CostSection:
             'together, costs.',
         ),
         charge(
+            'Auto-crop a photo',
+            config.auto_crop_price,
+            'per photo',
+            'Charged when a crop is made: at upload if it is turned on, or from Crop & rotate, '
+            'where you see the price first. Nothing is charged when the receipt is not found.',
+        ),
+        charge(
             'Download all files as zip',
             config.export_price_per_file,
             'per file',

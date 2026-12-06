@@ -40,6 +40,7 @@ urlpatterns = [
     path('settings/', views.settings_page, name='settings'),
     path('settings/regenerate/', views.regenerate_address, name='regenerate'),
     path('settings/inbox/', views.update_inbox, name='settings-inbox'),
+    path('settings/auto-crop/', views.update_auto_crop, name='settings-auto-crop'),
     path('settings/categories/', views.category_create, name='category-create'),
     path(
         'settings/categories/<int:category_id>/rename/',
@@ -64,6 +65,7 @@ urlpatterns = [
     path('<uuid:receipt_id>/move/<slug:target>/', views.move_to_target, name='move'),
     path('<uuid:receipt_id>/rename/', views.rename_receipt_file, name='rename-file'),
     path('<uuid:receipt_id>/image-edit/', views.edit_image, name='image-edit'),
+    path('<uuid:receipt_id>/image-edit/auto/', views.auto_crop_image, name='image-autocrop'),
     # The receipt page's vendor field (the Vendors pages are `apps.vendors`').
     path('<uuid:receipt_id>/vendor/vet/', views.vet_vendor, name='vet-vendor'),
     path('<uuid:receipt_id>/trash/', views.trash_receipt, name='trash-receipt'),

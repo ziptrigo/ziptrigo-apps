@@ -111,8 +111,13 @@ def start_upload(
     checksum_sha256: str,
     *,
     source: str = ReceiptSource.UPLOAD,
+    auto_crop: bool | None = None,
 ) -> UploadTicket:
-    """Register a new upload and presign its PUT.
+    """Register a new upload and presign its PUT. `auto_crop` (issue #388) says whether a photo is
+    cropped to the receipt before it is read: this upload's own choice (the upload page's
+    checkbox, the API's `auto_crop`), or `None` for the account's setting
+    (`ReceiptsAccount.auto_crop_on_upload`). It is kept on the receipt
+    (`auto_crop_requested`) and acted on when the receipt is processed.
 
     Raises:
         AccountFrozenError: the account's storage is unpaid.
@@ -150,6 +155,7 @@ def start_upload(
         upload_checksum_sha256=checksum_sha256,
         uploaded=False,
         status=ReceiptStatus.RECEIVED,
+        auto_crop_requested=account.auto_crop_on_upload if auto_crop is None else auto_crop,
     )
     receipt.file_key = file_key(user.pk, receipt.pk)
     with transaction.atomic():

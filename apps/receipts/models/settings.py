@@ -149,6 +149,17 @@ class ReceiptsSettings(models.Model):
         ),
     )
 
+    auto_crop_price = cast(
+        int,
+        models.PositiveIntegerField(
+            default=1,
+            db_default=1,
+            verbose_name='Auto-crop price (credits)',
+            help_text='Credits charged for each photo that is cropped to the receipt (issue #388), '
+            'at upload or from the Crop & rotate dialog; on top of the reading. Only charged when '
+            'a crop is made. 0 makes auto-crop free.',
+        ),
+    )
     export_price_per_file = cast(
         int,
         models.PositiveIntegerField(

@@ -489,6 +489,16 @@ def update_inbox_settings(
         account.save(update_fields=update_fields)
 
 
+def set_auto_crop_on_upload(user: User, enabled: bool) -> None:
+    """Turn "crop photos to the receipt automatically" (issue #388) on or off for the account:
+    the default of every new upload and email (an upload can still turn it off for itself).
+    Receipts already added keep what they asked for."""
+    account = get_account(user)
+    if account.auto_crop_on_upload != enabled:
+        account.auto_crop_on_upload = enabled
+        account.save(update_fields=['auto_crop_on_upload'])
+
+
 # -- Categories ----------------------------------------------------------------------------------
 
 

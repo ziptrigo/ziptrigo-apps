@@ -155,13 +155,11 @@ class TestDescribe:
 
     def test_the_rerun_question_names_the_edited_pages(self):
         assert image_edit.edited_note([], 3) == ''
-        assert image_edit.edited_note([1], 1) == 'The image is read as you cropped and rotated it.'
-        assert image_edit.edited_note([2], 2) == 'Page 2 is read as you cropped and rotated it.'
-        assert image_edit.edited_note([1, 3], 3) == (
-            'Pages 1 and 3 are read as you cropped and rotated them.'
-        )
+        assert image_edit.edited_note([1], 1) == 'The image is read cropped and rotated.'
+        assert image_edit.edited_note([2], 2) == 'Page 2 is read cropped and rotated.'
+        assert image_edit.edited_note([1, 3], 3) == ('Pages 1 and 3 are read cropped and rotated.')
         assert image_edit.edited_note([1, 2, 4], 4) == (
-            'Pages 1, 2 and 4 are read as you cropped and rotated them.'
+            'Pages 1, 2 and 4 are read cropped and rotated.'
         )
 
 
@@ -666,14 +664,14 @@ class TestThePage:
 
         content = web.get(reverse('receipts:detail', args=[merged.pk])).content.decode()
 
-        assert 'Page 2 is read as you cropped and rotated it.' in content
+        assert 'Page 2 is read cropped and rotated.' in content
 
     def test_without_an_edit_the_rerun_question_is_as_it_was(self, web, make_receipt):
         receipt = self.edited(make_receipt)
 
         content = web.get(reverse('receipts:detail', args=[receipt.pk])).content.decode()
 
-        assert 'read as you cropped' not in content and 'Re-run extraction' in content
+        assert 'read cropped' not in content and 'Re-run extraction' in content
 
 
 class TestTheEndpoint:

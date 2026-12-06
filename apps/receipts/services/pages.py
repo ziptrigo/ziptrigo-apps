@@ -33,6 +33,8 @@ class PageFile:
     image_edit: dict = field(default_factory=dict)
     """How the page's image is cropped and rotated (`services.image_edit`), `{}` for no edit. The
     raw stored value: read it with `image_edit.stored`."""
+    auto_crop_checked: bool = False
+    """Auto-crop (issue #388) was tried for this file, whatever came of it."""
 
 
 def own_file(receipt: Receipt) -> PageFile:
@@ -48,6 +50,7 @@ def own_file(receipt: Receipt) -> PageFile:
         sha256=receipt.sha256,
         inbound_email_id=receipt.inbound_email_id,
         image_edit=receipt.image_edit,
+        auto_crop_checked=receipt.auto_crop_checked,
     )
 
 
@@ -65,6 +68,7 @@ def row_file(page: ReceiptPage) -> PageFile:
         page_id=page.pk,
         inbound_email_id=page.inbound_email_id,
         image_edit=page.image_edit,
+        auto_crop_checked=page.auto_crop_checked,
     )
 
 

@@ -17,7 +17,11 @@ backends don't retry, so everything here is written to be re-run safely:
    stored. A file over that budget fails as `too_large` (and is refunded, logged with the receipt
    id): not corrupt, so "try a sharper scan" would be wrong. An image page the user cropped or
    rotated (`services.image_edit`, issue #385) is read as edited: the edit goes to the child with
-   the bytes (`prepare_input(..., image_edit=...)`).
+   the bytes (`prepare_input(..., image_edit=...)`). A photo added with auto-crop on
+   (`Receipt.auto_crop_requested`, issue #388) is first cropped to the receipt (`services.
+   autocrop`, after the reading's claim and charge): one more AI call, outside any transaction,
+   whose edit is stored and charged in one transaction and then read like any other edit. It never
+   fails, delays or retries the receipt: a failure just leaves the photo as it is.
 3. **Call the AI** (outside any transaction, `services.ai`).
 4. **Apply the result** under a row lock, only if the receipt is still `processing` for the same
    `attempt_id` (a trash/re-run in the meantime wins):
@@ -46,6 +50,7 @@ backends don't retry, so everything here is written to be re-run safely:
 """
 
 import logging
+from dataclasses import replace
 from datetime import timedelta
 from uuid import UUID
 
@@ -70,7 +75,7 @@ from ..models import (
     ReceiptsSettings,
     ReceiptStatus,
 )
-from . import ai, documents, image_edit
+from . import ai, autocrop, documents, image_edit
 from .accounts import add_stored_bytes, get_account
 from .duplicates import refresh_duplicate
 from .emails import lock_inbound_email, queue_attention_email_if_settled
@@ -288,6 +293,62 @@ def _prepare_page(
         content_type != documents.HEIC or bool(page.preview_key)
     )
     edit = image_edit.stored(page.image_edit) if editable else {}
+
+    # Auto-crop (issue #388): the photo is cropped to the receipt before it is read, when the
+    # receipt was added with it on and this file was never tried. A HEIC with no stored preview
+    # yet is located right after that preview is stored below (the crop applies to the original
+    # all the same: the preview is the same oriented picture).
+    wants_crop = _wants_auto_crop(receipt, page, content_type, edit)
+    late_crop = wants_crop and content_type == documents.HEIC and not page.preview_key
+    if wants_crop and not late_crop:
+        edit = autocrop.crop_page(receipt, page, data, content_type) or edit
+
+    prepared = _prepare_data(receipt, data, content_type, edit, config)
+    if prepared is None:
+        return None
+    if prepared.preview_jpeg and not page.preview_key:
+        if page.page_id is None:
+            _store_preview(receipt, prepared.preview_jpeg)
+        else:
+            _store_page_preview(receipt, page, prepared.preview_jpeg)
+    if late_crop and prepared.preview_jpeg:
+        stored_edit = autocrop.crop_page(
+            receipt,
+            replace(page, preview_key=receipt.preview_key),
+            data,
+            content_type,
+            source=(prepared.preview_jpeg, documents.JPEG),
+        )
+        if stored_edit:
+            prepared = _prepare_data(receipt, data, content_type, stored_edit, config)
+    return prepared
+
+
+def _wants_auto_crop(receipt: Receipt, page: PageFile, content_type: str, edit: dict) -> bool:
+    """Whether to auto-crop this file now: the receipt's own file (pages that came in by a merge
+    are never cropped by it), added with auto-crop on, an image with no crop or rotation, never
+    tried before (a retry, a re-run, a merge or a split never tries the same file twice), and the
+    AI available."""
+    return (
+        page.number == 1
+        and receipt.auto_crop_requested
+        and not page.auto_crop_checked
+        and not edit
+        and content_type in documents.IMAGE_TYPES
+        and autocrop.available()
+    )
+
+
+def _prepare_data(
+    receipt: Receipt,
+    data: bytes,
+    content_type: str,
+    edit: dict,
+    config: ReceiptsSettings,
+) -> documents.PreparedInput | None:
+    """`documents.prepare_input` with what it raises mapped to the receipt's outcome: `None` after
+    failing the receipt (or scheduling a retry) when the file can't be prepared."""
+    attempt_id = receipt.attempt_id
     try:
         prepared = documents.prepare_input(
             data,
@@ -317,12 +378,6 @@ def _prepare_page(
         logger.error('Receipt %s: reading the file failed, will retry: %s', receipt.pk, exc)
         _transient_failure(receipt.pk, attempt_id, str(exc))
         return None
-
-    if prepared.preview_jpeg and not page.preview_key:
-        if page.page_id is None:
-            _store_preview(receipt, prepared.preview_jpeg)
-        else:
-            _store_page_preview(receipt, page, prepared.preview_jpeg)
     return prepared
 
 

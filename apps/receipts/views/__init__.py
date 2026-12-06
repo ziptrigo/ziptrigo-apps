@@ -5,10 +5,12 @@ from .account_settings import (
     category_rename,
     regenerate_address,
     settings_page,
+    update_auto_crop,
     update_inbox,
 )
 from .dashboard import dashboard, export_csv, receipt_list
 from .detail import (
+    auto_crop_image,
     body_view,
     detail,
     dismiss_duplicate_flag,
@@ -34,6 +36,7 @@ from .uploads import upload_complete, upload_page, upload_start
 from .vendors import vet_vendor
 
 __all__ = [
+    'auto_crop_image',
     'body_view',
     'category_create',
     'category_delete',
@@ -72,6 +75,7 @@ __all__ = [
     'trash_page',
     'rename_receipt_file',
     'trash_receipt',
+    'update_auto_crop',
     'update_inbox',
     'upload_complete',
     'upload_page',

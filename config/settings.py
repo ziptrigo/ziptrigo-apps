@@ -812,6 +812,12 @@ RATELIMIT_RULES: dict[str, tuple[int, int]] = {
     # and a copy that may cost the target's reading price; charged after the checks that need no
     # write (state, target, confirmed cost, balance), so a refused request spends none of it.
     'RECEIPTS_MOVE_USER': (30, 60 * 60),
+    # The Crop & rotate dialog's "Auto-crop" button (issue #388): a stored-file read and an AI call
+    # every time, and a credit when it finds the receipt. A person tries it a few times on a photo;
+    # a script does not. Charged after every refusal that needs no write or AI call (the Trash, a
+    # page that moved, a frozen account, too few credits, a changed price), so those spend none of
+    # it. Auto-crop at upload is the pipeline's own and is bounded by the upload rules.
+    'RECEIPTS_AUTOCROP_USER': (30, 60 * 60),
     # Merging receipts into one and splitting one apart (issue #383): a few rows and no storage
     # call, but each is a deliberate action; a re-read on top of a merge also spends
     # `RECEIPTS_REPROCESS_USER`. Charged after every refusal that needs no write.
@@ -1080,6 +1086,11 @@ OPENAI_RECEIPTS_MODEL = os.getenv('OPENAI_RECEIPTS_MODEL', '')
 # retried by `apps.receipts.services.processing` with a backoff (`ReceiptsSettings.max_ai_attempts`).
 RECEIPTS_AI_TIMEOUT_SECONDS = float(os.getenv('RECEIPTS_AI_TIMEOUT_SECONDS', '60'))
 RECEIPTS_AI_MAX_RETRIES = int(os.getenv('RECEIPTS_AI_MAX_RETRIES', '2'))
+# Auto-crop (issue #388) asks the AI where the receipt is in a photo: its own model (the reading
+# model when unset) and a short timeout with no retries, since a late answer is worth nothing.
+# Neither is required: without the AI, auto-crop is simply off.
+OPENAI_RECEIPTS_CROP_MODEL = os.getenv('OPENAI_RECEIPTS_CROP_MODEL') or OPENAI_RECEIPTS_MODEL
+RECEIPTS_CROP_AI_TIMEOUT_SECONDS = float(os.getenv('RECEIPTS_CROP_AI_TIMEOUT_SECONDS', '15'))
 
 # To-do (issue #183) reads a date, time and repeat rule out of a task title with the same API key
 # and base URL (`apps.core.services.ai`), as you type, so it waits far less than Receipts does: a
