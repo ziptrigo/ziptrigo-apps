@@ -4934,9 +4934,10 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     1.5 x `MAX_IMAGE_SIDE_PX` on a side (the crop comes out at 2048 at most, and a turned square holds 1.41 of it) and the result is the one turning the whole
     image gives, up to the resampling (`TestOnlyAPieceIsTurned` compares the two). The budget, `MAX_IMAGE_PIXELS` and the child's limits are
     unchanged. The child trusts nothing: `_clean_image_edit` ignores
-    an edit it cannot use. A HEIC's `preview_jpeg` is always the plain conversion, and **an edited image makes none** (an edit exists only
-    once the preview is stored, so the file is decoded once; `processing._prepare_page` passes an edit only for a HEIC that has its
-    `preview_key`, else reads it plain, which stores the preview). `prepare_input` and `_prepare_guarded` take `image_edit` unconditionally
+    an edit it cannot use. A HEIC's `preview_jpeg` is always the plain conversion, never the edited image: **an edited HEIC
+    comes back with both** (`_normalize_image_pair` / `_encode_jpegs`: the plain one resized straight from the oriented, flattened work
+    image before the edit, so the file is decoded once). A hand-made edit exists only once the preview is stored; auto-crop is what reads a
+    HEIC edited before then (see "Auto-crop"). `prepare_input` and `_prepare_guarded` take `image_edit` unconditionally
     (`None` for none). **`apps/w9/services/documents.py` is a copy of the same
     runner**: `_prepare_in_child` and `_reply_for` (which `apps/w9/tests/test_documents_drift.py` compares as syntax trees) gained the same
     `image_edit` parameter there, and W-9's `_prepare_guarded` accepts and ignores it, so W-9 Tracker is unchanged in behaviour.
@@ -5016,7 +5017,7 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
   - *The image the model sees* is `documents.prepare_input(data, type, locate=True)`: the same sandboxed child and budget, the request carrying
     `locate: true`; the JPEG is EXIF-oriented, flattened on white, **never edited**, at most `LOCATE_MAX_SIDE_PX` (1600) on a side, no
     `preview_jpeg`; its size (`documents.image_dimensions`, header only) is the frame the corners are fractions of. A HEIC is located from its
-    stored JPEG preview (the same oriented picture). `_reply_for` / `_prepare_in_child` gained `locate` in **both** copies of the runner
+    stored JPEG preview (the same oriented picture), or from the HEIC itself when it has none yet. `_reply_for` / `_prepare_in_child` gained `locate` in **both** copies of the runner
     (`apps/w9/services/documents.py`, whose `_prepare_guarded` ignores it; the drift test still compares them).
   - *Corners to an edit* (`image_edit.edit_from_outline(width, height, outline, margin=CROP_MARGIN) -> dict | None`, pure). The top edge
     (TL to TR) gives the **total clockwise turn** `-atan2(dy, dx)`; `quarter = round(total / 90) % 4` and `fine` is the rest, rounded to
@@ -5040,8 +5041,11 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     edit. A person who cropped by hand meanwhile always wins (nothing stored or charged); too few credits or a pause stores nothing but still marks
     it tried and the reading goes on; a failed write rolls the charge back with it. The reading then prepares the page **with the stored edit**,
     so the AI reads the cropped image. **Never fails, delays or retries a receipt over auto-crop**: `crop_page` catches everything (logged
-    with the receipt id and the exception's type only). A **HEIC with no stored preview yet** is located right after the first (plain)
-    preparation stores it, from that preview, and prepared again with the edit. PDFs and email bodies are never located. Retries, re-runs,
+    with the receipt id and the exception's type only). A **HEIC with no stored preview yet** can't hold an edit until its preview is
+    stored, so `_prepare_page` locates it in the HEIC itself (`autocrop.locate_edit`), prepares it once with that crop (the child hands back
+    the plain `preview_jpeg` from the same decode), stores the preview, then stores and charges the crop (`autocrop.store_located`): two child
+    runs, like any photo. If the crop is not stored after all (the account can't pay, a hand-made crop meanwhile) the page is prepared again
+    with what it holds, a rare third run. PDFs and email bodies are never located. Retries, re-runs,
     merges and splits never try a file twice: **`auto_crop_checked`** (`Receipt` and `ReceiptPage`, `db_default` false, "tried, whatever came
     of it") travels with the file (`page_order._FILE_FIELDS`, `merge_receipts`, `_receipt_from_page`, `pages.PageFile.auto_crop_checked`).
     `auto_crop_requested` (`Receipt`, `db_default` false) is the choice of the upload (below) or, for an email, `ReceiptsAccount.

@@ -13,7 +13,9 @@ client claimed. HEIC and HEIF are both reported as `image/heic`.
 - An image page the user cropped or rotated (issue #385, `services.image_edit`) is turned and cut
   here, on the decoded full-size image and before it is downscaled, so a small crop of a big photo
   keeps its detail: `prepare_input(..., image_edit=...)`, the child's request carrying the edit.
-  The stored original and, for a HEIC, its stored `preview_jpeg` are never edited.
+  The stored original and, for a HEIC, its stored `preview_jpeg` are never edited: an edited HEIC
+  still comes back with its plain `preview_jpeg`, made from the same decode (auto-crop crops a
+  HEIC on its first reading, before its preview is stored).
 - `prepare_input(..., locate=True)` (auto-crop, issue #388) is the picture the AI is shown to find
   the receipt in a photo: the same oriented, flattened image, never edited, at most
   `LOCATE_MAX_SIDE_PX` on a side. The rotated-frame arithmetic an edit is made of (`frame_size`,
@@ -409,6 +411,19 @@ def _normalize_image(
     """Decode an image and return it as a JPEG no larger than `MAX_IMAGE_SIDE_PX` on a side (or
     `max_side`, when given: the image auto-crop shows the AI, which is never edited), turned and
     cut first when `image_edit` (a valid, non-empty edit) says so."""
+    return _normalize_image_pair(data, image_edit, max_side=max_side)[0]
+
+
+def _normalize_image_pair(
+    data: bytes,
+    image_edit: dict | None = None,
+    *,
+    max_side: int | None = None,
+    plain_too: bool = False,
+) -> tuple[bytes, bytes | None]:
+    """`_normalize_image`, and with `plain_too` and an edit also the plain conversion (what
+    `_normalize_image(data)` gives) made from the same decode: a HEIC's preview, needed when the
+    file is read edited before its preview is stored. The second value is `None` otherwise."""
     edit = _clean_image_edit(image_edit)
     _ensure_heif()
     try:
@@ -421,7 +436,7 @@ def _normalize_image(
             side = max_side or _work_side(edit)
             image.draft('RGB', (side, side))
         image.load()
-        return _encode_jpeg(image, edit, max_side=max_side)
+        return _encode_jpegs(image, edit, max_side=max_side, plain_too=plain_too)
     except UnreadableDocumentError:
         raise
     except _IMAGE_ERRORS as exc:
@@ -461,6 +476,19 @@ def _encode_jpeg(
     """Orient, flatten and downscale an already decoded image, and encode it as a JPEG. With an
     `edit` (see `_clean_image_edit`) the oriented, flattened image is turned and cut before the
     final downscale. `max_side` replaces the usual longest side (never with an edit)."""
+    return _encode_jpegs(image, edit, max_side=max_side)[0]
+
+
+def _encode_jpegs(
+    image: Image.Image,
+    edit: tuple[int, float, tuple[float, float, float, float]] | None = None,
+    *,
+    max_side: int | None = None,
+    plain_too: bool = False,
+) -> tuple[bytes, bytes | None]:
+    """`_encode_jpeg`, and with `plain_too` and an `edit` also the plain (unedited) JPEG of at
+    most `MAX_IMAGE_SIDE_PX` on a side, taken from the oriented, flattened image before it is
+    turned and cut. The second value is `None` otherwise."""
     work_side = max_side or _work_side(edit)
     if image.mode in ('1', 'P', 'PA'):
         # A bilevel or palette image can only be resampled with NEAREST. Shrink it that way to at
@@ -481,9 +509,22 @@ def _encode_jpeg(
         image = flattened
     elif image.mode != 'RGB':
         image = image.convert('RGB')
+    plain = None
     if edit:
+        if plain_too:
+            # Resized straight into a new image of at most `MAX_IMAGE_SIDE_PX` a side (the work
+            # image can be 3 times that): no full-size copy, and no second decode of the file.
+            scale = min(1.0, MAX_IMAGE_SIDE_PX / max(image.size))
+            size = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
+            small = image.resize(size, Image.Resampling.LANCZOS) if scale < 1 else image.copy()
+            plain = _jpeg_bytes(small)
+            del small
         image = _apply_image_edit(image, edit)
         image.thumbnail((MAX_IMAGE_SIDE_PX, MAX_IMAGE_SIDE_PX), Image.Resampling.LANCZOS)
+    return _jpeg_bytes(image), plain
+
+
+def _jpeg_bytes(image: Image.Image) -> bytes:
     out = io.BytesIO()
     image.save(out, format='JPEG', quality=JPEG_QUALITY, optimize=True)
     return out.getvalue()
@@ -643,9 +684,9 @@ def prepare_input(
     timeout: float | None = None,
 ) -> PreparedInput:
     """Prepare `data` (of the detected `content_type`) for the AI. `image_edit` (a crop and a
-    rotation, `services.image_edit`) applies to an image and is ignored for any other type; an
-    edited image comes back with no `preview_jpeg` (the stored preview is the plain conversion,
-    never an edited one). `locate` (an image only; `image_edit` is then ignored) is the image
+    rotation, `services.image_edit`) applies to an image and is ignored for any other type; the
+    `preview_jpeg` of a HEIC is always the plain conversion, never an edited one (an edited HEIC
+    comes back with both, from one decode). `locate` (an image only; `image_edit` is then ignored) is the image
     auto-crop shows the AI to find the receipt in the photo (`services.autocrop`, issue #388):
     oriented, flattened, never edited and at most `LOCATE_MAX_SIDE_PX` on a side, with no
     `preview_jpeg`. See the module docstring: unless `settings.RECEIPTS_DOCUMENT_SANDBOX` is
@@ -737,12 +778,13 @@ def _prepare_unsandboxed(
     if content_type in IMAGE_TYPES and locate:
         return PreparedInput(images=[_normalize_image(data, max_side=LOCATE_MAX_SIDE_PX)])
     if content_type in IMAGE_TYPES:
-        jpeg = _normalize_image(data, image_edit)
         # The stored preview is what the page shows, and the page applies the edit itself: it is
-        # always the plain conversion. An edit is only possible once the preview is stored, so an
-        # edited image makes none (and so decodes the file once).
+        # always the plain conversion. A HEIC read edited (auto-crop crops it on its first
+        # reading, before its preview is stored) gets that plain JPEG too, from the same decode.
+        heic = content_type == HEIC
+        jpeg, plain = _normalize_image_pair(data, image_edit, plain_too=heic)
         edited = _clean_image_edit(image_edit) is not None
-        preview = jpeg if content_type == HEIC and not edited else None
+        preview = (plain if edited else jpeg) if heic else None
         return PreparedInput(images=[jpeg], preview_jpeg=preview)
 
     if content_type == PDF:
