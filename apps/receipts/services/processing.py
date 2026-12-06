@@ -325,12 +325,15 @@ def _prepare_page(
 
 
 def _wants_auto_crop(receipt: Receipt, page: PageFile, content_type: str, edit: dict) -> bool:
-    """Whether to auto-crop this file now: the receipt's own file (pages that came in by a merge
-    are never cropped by it), added with auto-crop on, an image with no crop or rotation, never
-    tried before (a retry, a re-run, a merge or a split never tries the same file twice), and the
-    AI available."""
+    """Whether to auto-crop this file now: **the receipt's own original upload only** -- page 1
+    while no other file has been put in front of it (`first_page_source_id` is set when a merged
+    file, or a reordered one, is page 1), so a file that came in by a merge is never cropped by
+    the receipt's request, whatever its flag or the order of the pages --, added with auto-crop
+    on, an image with no crop or rotation, never tried before (a retry, a re-run, a merge or a
+    split never tries the same file twice), and the AI available."""
     return (
         page.number == 1
+        and receipt.first_page_source_id is None
         and receipt.auto_crop_requested
         and not page.auto_crop_checked
         and not edit

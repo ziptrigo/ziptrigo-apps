@@ -470,11 +470,15 @@ def auto_crop_image(request: AuthenticatedHttpRequest, receipt_id: str) -> HttpR
         ValidationError,
     ) as exc:
         return _autocrop_error(exc)
-    limited = ratelimit.hit_user(request.user, 'RECEIPTS_AUTOCROP_USER')
-    if not limited.allowed:
-        return ratelimit.json_response(limited)
-
-    edit = autocrop.suggest(receipt, number)
+    try:
+        # One at a time per process, taken **before** the budget is spent: a busy answer is free.
+        with autocrop.web_slot():
+            limited = ratelimit.hit_user(request.user, 'RECEIPTS_AUTOCROP_USER')
+            if not limited.allowed:
+                return ratelimit.json_response(limited)
+            edit = autocrop.suggest(receipt, number)
+    except autocrop.AutoCropBusyError as exc:
+        return _autocrop_error(exc)
     if not edit:
         message = autocrop.NOT_FOUND_MESSAGE if edit is None else autocrop.ALREADY_CROPPED_MESSAGE
         return JsonResponse({'found': False, 'message': message})

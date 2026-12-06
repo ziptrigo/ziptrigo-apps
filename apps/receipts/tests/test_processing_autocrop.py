@@ -614,3 +614,27 @@ class TestPagesCarryTheFlag:
         [located] = cropping.locate_calls  # page 1 only, the receipt's own file
         assert (located.width, located.height) == PHOTO_SIZE
         assert page_file(merged, 2).image_edit == {} and not page_file(merged, 2).auto_crop_checked
+
+    def test_a_file_that_never_asked_is_not_cropped_after_a_reorder_puts_it_first(
+        self, make_receipt, funded_user, cropping
+    ):
+        one = settled(
+            make_receipt,
+            vendor='Acme',
+            amount='10.00',
+            data=photo(),
+            auto_crop_requested=True,
+            auto_crop_checked=True,  # its own file was tried at intake
+        )
+        other = settled(make_receipt, vendor='Acme', amount='10.00', data=distinct_jpeg(2))
+        merged = merging.merge_receipts(funded_user, [one.pk, other.pk])
+        page_order.reorder_pages(merged, [2, 1])
+        merged.refresh_from_db()
+        assert merged.auto_crop_requested  # the receipt asked, the file in front never did
+        assert not merged.auto_crop_checked
+        Receipt.objects.filter(pk=merged.pk).update(status=ReceiptStatus.RECEIVED)
+        run(merged)
+
+        assert cropping.locate_calls == []
+        assert not crop_charges(funded_user).exists()
+        assert merged.image_edit == {}

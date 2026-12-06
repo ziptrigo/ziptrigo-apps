@@ -28,7 +28,9 @@ def cost_section(user: User) -> CostSection:
             config.auto_crop_price,
             'per photo',
             'Charged when a crop is made: at upload if it is turned on, or from Crop & rotate, '
-            'where you see the price first. Nothing is charged when the receipt is not found.',
+            'where you see the price first. Nothing is charged when the receipt is not found. '
+            'A crop that was made is kept charged even if the reading then fails or the dialog '
+            'is cancelled.',
         ),
         charge(
             'Download all files as zip',

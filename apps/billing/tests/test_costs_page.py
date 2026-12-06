@@ -153,6 +153,7 @@ def test_receipts_auto_crop_line_follows_its_price(page):
     text = _text(page())
     assert 'Auto-crop a photo' in text and '1 credit per photo' in text
     assert 'Charged when a crop is made' in text
+    assert 'kept charged even if the reading then fails' in text
 
     receipts = ReceiptsSettings.load()
     receipts.auto_crop_price = 4
@@ -162,7 +163,7 @@ def test_receipts_auto_crop_line_follows_its_price(page):
     receipts.auto_crop_price = 0
     receipts.save()
     text = _text(page())
-    assert 'Nothing is charged when the receipt is not found. Free' in text
+    assert 'or the dialog is cancelled. Free' in text
     assert 'per photo' not in text
 
 

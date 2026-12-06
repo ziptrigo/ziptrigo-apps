@@ -1089,8 +1089,19 @@ RECEIPTS_AI_MAX_RETRIES = int(os.getenv('RECEIPTS_AI_MAX_RETRIES', '2'))
 # Auto-crop (issue #388) asks the AI where the receipt is in a photo: its own model (the reading
 # model when unset) and a short timeout with no retries, since a late answer is worth nothing.
 # Neither is required: without the AI, auto-crop is simply off.
-OPENAI_RECEIPTS_CROP_MODEL = os.getenv('OPENAI_RECEIPTS_CROP_MODEL') or OPENAI_RECEIPTS_MODEL
+# (`apps.receipts.services.ai.crop_model()` is the one place that falls back to the reading model.)
+OPENAI_RECEIPTS_CROP_MODEL = os.getenv('OPENAI_RECEIPTS_CROP_MODEL', '')
 RECEIPTS_CROP_AI_TIMEOUT_SECONDS = float(os.getenv('RECEIPTS_CROP_AI_TIMEOUT_SECONDS', '15'))
+# The Crop & rotate dialog's Auto-crop button runs inside a web request, on a sync gunicorn worker
+# (30 s timeout): a tighter budget for the sandboxed child and for the AI call, so the whole
+# request (the S3 read, the child, the AI) stays well under it. One call at a time per process
+# (`apps.receipts.services.autocrop.web_slot`).
+RECEIPTS_CROP_WEB_CHILD_TIMEOUT_SECONDS = float(
+    os.getenv('RECEIPTS_CROP_WEB_CHILD_TIMEOUT_SECONDS', '8')
+)
+RECEIPTS_CROP_WEB_AI_TIMEOUT_SECONDS = float(
+    os.getenv('RECEIPTS_CROP_WEB_AI_TIMEOUT_SECONDS', '10')
+)
 
 # To-do (issue #183) reads a date, time and repeat rule out of a task title with the same API key
 # and base URL (`apps.core.services.ai`), as you type, so it waits far less than Receipts does: a

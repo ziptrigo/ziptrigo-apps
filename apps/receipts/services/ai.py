@@ -336,6 +336,9 @@ class LocateRequest:
     image: ImagePart
     width: int
     height: int
+    #: A timeout in seconds for this call alone (the web button's tighter budget); `None` keeps
+    #: the client's own (`RECEIPTS_CROP_AI_TIMEOUT_SECONDS`).
+    timeout: float | None = None
 
 
 @dataclass(slots=True)
@@ -658,19 +661,23 @@ class OpenAIReceiptClient:
         return parse_response(message.content if message is not None else None)
 
     def locate(self, request: LocateRequest) -> ReceiptOutline | None:
-        try:
-            completion = self._locate_client.chat.completions.create(
-                model=crop_model(),
-                messages=build_locate_messages(request),  # ty: ignore[invalid-argument-type]
-                response_format={
-                    'type': 'json_schema',
-                    'json_schema': {
-                        'name': 'receipt_outline',
-                        'strict': True,
-                        'schema': LOCATE_SCHEMA,
-                    },
+        # Only a given timeout is passed: `None` would switch the SDK's timeout off.
+        arguments: dict[str, Any] = {
+            'model': crop_model(),
+            'messages': build_locate_messages(request),
+            'response_format': {
+                'type': 'json_schema',
+                'json_schema': {
+                    'name': 'receipt_outline',
+                    'strict': True,
+                    'schema': LOCATE_SCHEMA,
                 },
-            )
+            },
+        }
+        if request.timeout is not None:
+            arguments['timeout'] = request.timeout
+        try:
+            completion = self._locate_client.chat.completions.create(**arguments)
         except self._openai.OpenAIError as exc:
             # Timeouts, connection errors, 4xx and 5xx alike: the photo just stays as it is.
             logger.warning('Locating the receipt failed: %s', type(exc).__name__)

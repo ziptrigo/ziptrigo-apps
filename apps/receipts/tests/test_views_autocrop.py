@@ -13,7 +13,7 @@ from apps.billing.models import CreditTransaction, CreditTransactionType
 from apps.billing.services import get_balance, spend_credits
 
 from ..models import Receipt, ReceiptsSettings, ReceiptStatus
-from ..services import ai, image_edit, trash
+from ..services import ai, autocrop, documents, image_edit, trash
 from ..services.accounts import get_account
 from ..services.pages import page_file
 from . import samples
@@ -72,9 +72,9 @@ class TestASuggestion:
         assert data['found'] is True and data['charged'] == 1
         assert (data['quarter'], data['fine']) == (0, 0.0)
         x, y, w, h = data['crop']
-        # The receipt is 60% x 80% of the photo, and 1% of its 240 px width is added each side.
-        assert (x, y) == pytest.approx((0.194, 0.092), abs=0.002)
-        assert (w, h) == pytest.approx((0.612, 0.816), abs=0.004)
+        # The receipt is 60% x 80% of the photo, and 1% of the photo's longer side (4 px) is added each side.
+        assert (x, y) == pytest.approx((0.19, 0.0867), abs=0.002)
+        assert (w, h) == pytest.approx((0.62, 0.827), abs=0.004)
         assert get_balance(funded_user) == 99
         [charge] = crop_charges(funded_user)
         assert (
@@ -304,6 +304,95 @@ class TestTheRateLimit:
         assert settings.RATELIMIT_RULES['RECEIPTS_AUTOCROP_USER'] == (30, 3600)
 
 
+class TestTheWebBudget:
+    """The button runs inside a request on a sync gunicorn worker: one call at a time per process,
+    taken before anything is spent, and tight timeouts for the child and the AI."""
+
+    def test_a_busy_process_answers_at_once_and_spends_nothing(
+        self, web, receipt, finds, funded_user, settings
+    ):
+        settings.RATELIMIT_ENABLE = True
+        settings.RATELIMIT_RULES = {**settings.RATELIMIT_RULES, 'RECEIPTS_AUTOCROP_USER': (1, 3600)}
+
+        with autocrop.web_slot():  # another request is working in this process
+            response = web.post(endpoint(receipt), body(receipt))
+
+        assert response.status_code == 422
+        assert response.json() == {'error': 'Auto-crop is busy. Try again in a moment.'}
+        assert finds.locate_calls == [] and get_balance(funded_user) == 100
+        # The rate limit was not spent either: its one hit is still there.
+        assert web.post(endpoint(receipt), body(receipt)).status_code == 200
+
+    def test_the_slot_is_released_after_every_request(self, web, receipt, finds):
+        web.post(endpoint(receipt), body(receipt, cost=9))  # refused before the slot
+        web.post(endpoint(receipt), body(receipt))  # found
+        web.post(endpoint(receipt), body(receipt))  # found again
+
+        with autocrop.web_slot():
+            pass
+
+    def test_the_slot_is_released_when_the_ai_blows_up(self, web, receipt, fake_ai):
+        fake_ai.locate_queue = [RuntimeError('boom')]
+
+        web.post(endpoint(receipt), body(receipt))
+
+        with autocrop.web_slot():
+            pass
+
+    def test_the_button_gives_the_child_and_the_ai_the_tight_budgets(
+        self, web, receipt, finds, settings, monkeypatch
+    ):
+        settings.RECEIPTS_CROP_WEB_CHILD_TIMEOUT_SECONDS = 3
+        settings.RECEIPTS_CROP_WEB_AI_TIMEOUT_SECONDS = 4
+        seen = []
+        real = documents.prepare_input
+
+        def spy(*args, **kwargs):
+            seen.append(kwargs.get('timeout'))
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(documents, 'prepare_input', spy)
+
+        assert web.post(endpoint(receipt), body(receipt)).json()['found'] is True
+
+        assert seen == [3]
+        [located] = finds.locate_calls
+        assert located.timeout == 4
+
+    def test_intake_keeps_the_normal_budgets(self, finds, monkeypatch):
+        seen = []
+        real = documents.prepare_input
+
+        def spy(*args, **kwargs):
+            seen.append(kwargs.get('timeout'))
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(documents, 'prepare_input', spy)
+
+        assert autocrop.locate_edit(photo(), 'image/jpeg')
+
+        assert seen == [None]
+        assert finds.locate_calls[0].timeout is None
+
+    def test_a_timeout_replaces_the_childs_wall_clock_only(self, settings, monkeypatch):
+        settings.RECEIPTS_DOCUMENT_SANDBOX = True
+        settings.RECEIPTS_DOCUMENT_TIMEOUT_SECONDS = 60
+        seen = []
+
+        def fake_child(data, content_type, **kwargs):
+            seen.append(kwargs)
+            return documents.PreparedInput(images=[b'x'])
+
+        monkeypatch.setattr(documents, '_prepare_in_child', fake_child)
+
+        documents.prepare_input(photo(), 'image/jpeg')
+        documents.prepare_input(photo(), 'image/jpeg', timeout=8)
+
+        assert [kwargs['timeout'] for kwargs in seen] == [60, 8]
+        assert seen[0]['memory_mb'] == seen[1]['memory_mb']
+        assert seen[0]['cpu_seconds'] == seen[1]['cpu_seconds']
+
+
 class TestTheDialog:
     def page(self, web, receipt, query='') -> str:
         return web.get(reverse('receipts:detail', args=[receipt.pk]) + query).content.decode()
@@ -317,13 +406,16 @@ class TestTheDialog:
         assert 'aria-describedby="image-edit-auto-hint"' in button.group(0)
         assert f'data-url="{endpoint(receipt)}"' in button.group(0)
         assert 'data-price="1"' in button.group(0)
-        assert 'Uses 1 credit. You can adjust the result before saving.' in content
+        assert (
+            'Uses 1 credit when a crop is found, even if you then cancel. You can adjust the result before saving.'
+            in content
+        )
         assert 'name="auto" value=""' in content
 
     def test_the_label_follows_the_price(self, web, receipt, receipts_settings):
         ReceiptsSettings.objects.filter(pk=1).update(auto_crop_price=3)
         assert 'Auto-crop (3 credits)' in self.page(web, receipt)
-        assert 'Uses 3 credits.' in self.page(web, receipt)
+        assert 'Uses 3 credits when a crop is found' in self.page(web, receipt)
 
         ReceiptsSettings.objects.filter(pk=1).update(auto_crop_price=0)
         content = self.page(web, receipt)

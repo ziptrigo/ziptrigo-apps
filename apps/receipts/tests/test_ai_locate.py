@@ -245,6 +245,25 @@ class TestTheClient:
         # Its own short timeout and no retries (the second client built).
         assert built[-1] == {'timeout': 7, 'max_retries': 0}
 
+    def test_a_timeout_on_the_request_is_passed_to_the_call_only_when_given(
+        self, monkeypatch, settings
+    ):
+        calls = []
+
+        def create(**kwargs):
+            calls.append(kwargs)
+            return self.completion(reply())
+
+        client, _ = self.make(monkeypatch, settings, create)
+
+        client.locate(self.request())
+        client.locate(
+            ai.LocateRequest(ai.ImagePart('image/jpeg', b'\xff\xd8\xff'), 800, 600, timeout=4)
+        )
+
+        assert 'timeout' not in calls[0]  # `None` would switch the SDK's timeout off
+        assert calls[1]['timeout'] == 4
+
     def test_the_prompt_is_the_one_in_the_issue(self):
         assert ai.LOCATE_PROMPT.startswith('You are given one photo that contains a paper receipt')
         assert 'Never cut off any part of the receipt.' in ai.LOCATE_PROMPT

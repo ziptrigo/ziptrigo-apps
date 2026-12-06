@@ -123,10 +123,10 @@ class TestAnOutlineBecomesAnEdit:
         assert edit is not None
         assert (edit['quarter'], edit['fine'], edit['auto']) == (0, 0, True)
         x, y, w, h = edit['crop']
-        # 300 x 400 in 800 x 600, plus 1% of the receipt's width (3 px) on each side.
-        assert x == pytest.approx(247 / 800, abs=2e-3) and w == pytest.approx(306 / 800, abs=3e-3)
-        assert y == pytest.approx(97 / 600, abs=2e-3) and h == pytest.approx(406 / 600, abs=3e-3)
-        assert_whole_and_tight(data, edit, paper, extra=0.06)
+        # 300 x 400 in 800 x 600, plus 1% of the photo's longer side (8 px) on each side.
+        assert x == pytest.approx(242 / 800, abs=2e-3) and w == pytest.approx(316 / 800, abs=3e-3)
+        assert y == pytest.approx(92 / 600, abs=2e-3) and h == pytest.approx(416 / 600, abs=3e-3)
+        assert_whole_and_tight(data, edit, paper, extra=0.1)
 
     @pytest.mark.parametrize('degrees', [5, -5, 30, -30, 12.5, -44])
     def test_a_tilted_receipt_is_straightened_and_cropped(self, degrees):
@@ -171,7 +171,7 @@ class TestAnOutlineBecomesAnEdit:
 
         assert edit is not None
         x, _, w, _ = edit['crop']
-        assert x == 0.0 and w == pytest.approx(0.5, abs=0.01)
+        assert x == 0.0 and w == pytest.approx(0.51, abs=0.01)  # the margin, on its free side
 
     def test_a_long_narrow_receipt_is_kept_whole(self):
         data, edit, paper = crop_for(0, width=60, height=480, size=(300, 600), centre=(150, 300))
@@ -205,7 +205,9 @@ class TestTheCropErrsOutwards:
         frame_w, frame_h = documents.frame_size(*SIZE, total)
         framed = [documents.to_frame(x * SIZE[0], y * SIZE[1], *SIZE, total) for x, y in corners]
         x, y, w, h = edit['crop']
-        margin = 0.01 * 300 + 1.5  # 1% of the receipt's width, and the 4-place rounding
+        margin = (
+            0.01 * max(SIZE) + 1.5
+        )  # the margin's floor (1% of the longer side), and the rounding
         slack = 1e-3
         for u, v in framed:
             assert x * frame_w - slack <= u <= (x + w) * frame_w + slack
@@ -217,11 +219,21 @@ class TestTheCropErrsOutwards:
 
     def test_the_margin_is_a_fraction_of_the_receipts_width(self):
         _, corners, _ = photographed()
-        narrow = image_edit.edit_from_outline(*SIZE, outline_of(corners), margin=0)
-        wide = image_edit.edit_from_outline(*SIZE, outline_of(corners), margin=0.1)
+        narrow = image_edit.edit_from_outline(*SIZE, outline_of(corners), margin=0, floor=0)
+        wide = image_edit.edit_from_outline(*SIZE, outline_of(corners), margin=0.1, floor=0)
 
         assert narrow is not None and wide is not None
         assert wide['crop'][2] * SIZE[0] - narrow['crop'][2] * SIZE[0] == pytest.approx(60, abs=2)
+
+    def test_a_narrow_receipt_gets_a_margin_of_a_hundredth_of_the_photos_longer_side(self):
+        # 60 px wide in an 800 x 600 photo: 1% of its width is under a pixel.
+        corners = [(0.4, 0.2), (0.475, 0.2), (0.475, 0.8), (0.4, 0.8)]
+        plain = image_edit.edit_from_outline(*SIZE, outline_of(corners), floor=0)
+        padded = image_edit.edit_from_outline(*SIZE, outline_of(corners))
+
+        assert plain is not None and padded is not None
+        gain = padded['crop'][2] * SIZE[0] - plain['crop'][2] * SIZE[0]
+        assert gain == pytest.approx(2 * (0.01 * 800 - 0.6), abs=2)  # 8 px on each side
 
     def test_the_crop_is_kept_inside_the_image(self):
         corners = [(0.0, 0.0), (0.4, 0.0), (0.4, 0.5), (0.0, 0.5)]
@@ -233,7 +245,7 @@ class TestTheCropErrsOutwards:
 
     def test_the_crop_is_never_below_the_minimum(self):
         corners = [(0.5, 0.5), (0.505, 0.5), (0.505, 0.9), (0.5, 0.9)]
-        edit = image_edit.edit_from_outline(*SIZE, outline_of(corners), margin=0)
+        edit = image_edit.edit_from_outline(*SIZE, outline_of(corners), margin=0, floor=0)
 
         assert edit is not None
         x, _, w, _ = edit['crop']
@@ -320,7 +332,7 @@ class TestTheFrameHelpersMatchWhatIsApplied:
         assert edit is not None
         image = apply(data, edit)
         kept, background = counts(image)
-        assert kept >= paper * 0.985 and background <= paper * 0.12
+        assert kept >= paper * 0.985 and background <= paper * 0.16
 
 
 class TestTheAutoFlag:

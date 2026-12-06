@@ -317,7 +317,7 @@ def save_edit(
 
 
 def edit_from_outline(
-    width: int, height: int, outline: Any, margin: float = CROP_MARGIN
+    width: int, height: int, outline: Any, margin: float = CROP_MARGIN, floor: float = CROP_MARGIN
 ) -> dict | None:
     """The automatic edit (issue #388) for a receipt whose four corners the AI found in an image
     of `width` x `height` pixels (oriented, the frame the browser and `documents` work in).
@@ -332,8 +332,9 @@ def edit_from_outline(
       `FINE_STEP` and within `MAX_FINE` degrees.
     - The four corners are turned into the rotated frame (the very `documents.frame_size` and
       `to_frame` the server's and the browser's `image_edit` use); their bounding box, widened by
-      `margin` of the receipt's width on every side and kept inside the frame (and at least
-      `MIN_CROP`), is the crop. Perspective is not corrected: a trapezoid is covered by its
+      `margin` of the receipt's width on every side (and at least `floor` of the photo's longer
+      side, so a narrow receipt still gets a usable margin) and kept inside the frame (and at
+      least `MIN_CROP`), is the crop. Perspective is not corrected: a trapezoid is covered by its
       bounding box (some background is acceptable, a clipped receipt is not).
 
     Returns the edit (marked `"auto": true`), `{}` when the receipt fills the image and nothing
@@ -360,7 +361,7 @@ def edit_from_outline(
 
     frame_w, frame_h = frame_size(width, height, degrees)
     framed = [to_frame(x, y, width, height, degrees) for x, y in points]
-    pad = margin * edge
+    pad = max(margin * edge, floor * max(width, height))
     left = max(min(u for u, _ in framed) - pad, 0.0)
     top = max(min(v for _, v in framed) - pad, 0.0)
     right = min(max(u for u, _ in framed) + pad, frame_w)
@@ -398,7 +399,9 @@ def save_auto_edit(receipt: Receipt, number: int, edit: dict, file_key: str) -> 
     a page is never tried twice. The charge is `ReceiptsSettings.auto_crop_price` (nothing at 0)
     and only for a stored crop: an account that is paused or can't pay keeps the page as it is
     (still marked as tried: the reading goes on without a crop), and a failed attempt (`edit` is
-    `{}`) costs nothing, so there is never a refund to make."""
+    `{}`) costs nothing, so there is never a refund to make. **The crop credit is kept when the
+    reading that follows fails** (`unreadable`, `too_large`): only the reading's own charge is
+    refunded, since the crop was made and stored (the Costs page says so)."""
     with transaction.atomic():
         try:
             locked = _lock_receipt(receipt)

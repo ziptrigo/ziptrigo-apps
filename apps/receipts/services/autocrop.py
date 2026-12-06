@@ -21,7 +21,11 @@ is never a refund to make. A page that is a PDF or an email body is never croppe
 """
 
 import logging
+import threading
+from collections.abc import Generator
+from contextlib import contextmanager
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 
 from apps.billing.services import InsufficientCreditsError, get_balance
@@ -38,6 +42,29 @@ logger = logging.getLogger(__name__)
 UNAVAILABLE_MESSAGE = "Auto-crop isn't available right now."
 NOT_FOUND_MESSAGE = "Couldn't find the edges of the receipt. Adjust the crop by hand."
 ALREADY_CROPPED_MESSAGE = 'The photo is already cropped to the receipt.'
+BUSY_MESSAGE = 'Auto-crop is busy. Try again in a moment.'
+
+#: One web Auto-crop at a time per process (To-do's `parsing._slot`): the button holds a sync
+#: gunicorn worker for the S3 read, the child and the AI call, so a handful of clicks at the same
+#: moment must not take every worker. Taken without waiting.
+_slot = threading.BoundedSemaphore(1)
+
+
+class AutoCropBusyError(ValidationError):
+    """Another Auto-crop is running in this process: nothing was charged, try again."""
+
+
+@contextmanager
+def web_slot() -> Generator[None]:
+    """Hold this process's one Auto-crop slot, **taken without waiting** (`AutoCropBusyError` when
+    it is taken). The button takes it before it spends the rate limit or any credit, so a busy
+    answer costs nothing."""
+    if not _slot.acquire(blocking=False):
+        raise AutoCropBusyError(BUSY_MESSAGE)
+    try:
+        yield
+    finally:
+        _slot.release()
 
 
 def available() -> bool:
@@ -50,22 +77,33 @@ def price() -> int:
     return ReceiptsSettings.load().auto_crop_price
 
 
-def locate_edit(data: bytes, content_type: str) -> dict | None:
+def locate_edit(data: bytes, content_type: str, *, web: bool = False) -> dict | None:
     """The automatic edit for the receipt in the image `data` (of `content_type`, an original or a
     HEIC's stored JPEG): the sandboxed child prepares the picture the AI is shown (oriented,
     flattened, never edited, at most `documents.LOCATE_MAX_SIDE_PX`), the AI says where the
     receipt is and `image_edit.edit_from_outline` turns that into an edit. `{}` when the receipt
     fills the photo already, `None` when nothing usable was found or anything failed: this never
-    raises."""
+    raises. `web` (the dialog's button, inside a request) gives the child and the AI the tighter
+    `RECEIPTS_CROP_WEB_*` budgets; intake keeps the normal ones."""
     try:
-        prepared = documents.prepare_input(data, content_type, locate=True)
+        prepared = documents.prepare_input(
+            data,
+            content_type,
+            locate=True,
+            timeout=settings.RECEIPTS_CROP_WEB_CHILD_TIMEOUT_SECONDS if web else None,
+        )
         jpeg = prepared.images[0]
         size = documents.image_dimensions(jpeg)
         if size is None:
             return None
         width, height = size
         outline = ai.get_client().locate(
-            ai.LocateRequest(ai.ImagePart('image/jpeg', jpeg), width, height)
+            ai.LocateRequest(
+                ai.ImagePart('image/jpeg', jpeg),
+                width,
+                height,
+                timeout=settings.RECEIPTS_CROP_WEB_AI_TIMEOUT_SECONDS if web else None,
+            )
         )
         if outline is None:
             return None
@@ -156,7 +194,9 @@ def suggest(receipt: Receipt, number: int) -> dict | None:
     """The automatic edit for page `number` of `receipt` for the dialog's button: `None` when no
     receipt was found, `{}` when the photo is already cropped to it (nothing to suggest). Reads
     the stored file, calls the AI (the caller holds no transaction) and charges nothing:
-    `image_edit.charge_suggestion` does, once there is something to hand back. Never raises."""
+    `image_edit.charge_suggestion` does, once there is something to hand back. Runs inside a web
+    request, so under the tighter `RECEIPTS_CROP_WEB_*` budgets; the caller holds `web_slot()`.
+    Never raises."""
     try:
         page = image_edit.check_page(receipt, number, None)
         key, content_type = _source(page)
@@ -169,4 +209,4 @@ def suggest(receipt: Receipt, number: int) -> dict | None:
             'Receipt %s: auto-crop could not read the file (%s)', receipt.pk, type(exc).__name__
         )
         return None
-    return locate_edit(data, content_type)
+    return locate_edit(data, content_type, web=True)

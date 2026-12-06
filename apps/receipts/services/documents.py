@@ -640,6 +640,7 @@ def prepare_input(
     max_pdf_pages: int = 5,
     image_edit: dict | None = None,
     locate: bool = False,
+    timeout: float | None = None,
 ) -> PreparedInput:
     """Prepare `data` (of the detected `content_type`) for the AI. `image_edit` (a crop and a
     rotation, `services.image_edit`) applies to an image and is ignored for any other type; an
@@ -651,7 +652,9 @@ def prepare_input(
     off it runs in a child process under a memory, CPU and time budget. Raises
     `UnreadableDocumentError` for a file that can't be read, `DocumentTooComplexError` (a
     subclass) for one over the budget, `UnsupportedDocumentError` for a type it doesn't handle and
-    `DocumentChildError` when the failure says nothing about the file (the caller retries)."""
+    `DocumentChildError` when the failure says nothing about the file (the caller retries).
+    `timeout` (seconds) replaces the child's wall-clock budget for this call (a request that
+    can't wait the usual `RECEIPTS_DOCUMENT_TIMEOUT_SECONDS`: the auto-crop button)."""
     if content_type not in _SUPPORTED_TYPES:
         raise UnsupportedDocumentError(f'Cannot read {content_type or "this file type"}.')
     from django.conf import settings
@@ -668,7 +671,8 @@ def prepare_input(
         locate=locate,
         memory_mb=getattr(settings, 'RECEIPTS_DOCUMENT_MEMORY_MB', DOCUMENT_MEMORY_MB),
         cpu_seconds=getattr(settings, 'RECEIPTS_DOCUMENT_CPU_SECONDS', DOCUMENT_CPU_SECONDS),
-        timeout=getattr(settings, 'RECEIPTS_DOCUMENT_TIMEOUT_SECONDS', DOCUMENT_TIMEOUT_SECONDS),
+        timeout=timeout
+        or getattr(settings, 'RECEIPTS_DOCUMENT_TIMEOUT_SECONDS', DOCUMENT_TIMEOUT_SECONDS),
         child_user=getattr(settings, 'RECEIPTS_DOCUMENT_CHILD_USER', CHILD_USER),
     )
 

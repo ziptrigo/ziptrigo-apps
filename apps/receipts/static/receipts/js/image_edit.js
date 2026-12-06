@@ -283,7 +283,7 @@
     }
 
     function autoHint(price) {
-        return (price ? 'Uses ' + price + ' credit' + (price === 1 ? '' : 's') + '.' : 'Free.') +
+        return (price ? 'Uses ' + price + ' credit' + (price === 1 ? '' : 's') + ' when a crop is found, even if you then cancel.' : 'Free.') +
             ' You can adjust the result before saving.';
     }
 

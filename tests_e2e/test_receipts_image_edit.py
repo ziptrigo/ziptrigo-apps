@@ -265,7 +265,7 @@ def test_the_auto_crop_button_fills_the_controls_and_saves_nothing_until_save(
     button = page.locator('#image-edit-auto')
     expect(button).to_contain_text('Auto-crop (1 credit)')
     expect(page.locator('#image-edit-auto-hint')).to_contain_text(
-        'Uses 1 credit. You can adjust the result before saving.'
+        'Uses 1 credit when a crop is found, even if you then cancel. You can adjust the result before saving.'
     )
     assert page.locator('#image-edit-dialog [name="auto"]').input_value() == ''
 
