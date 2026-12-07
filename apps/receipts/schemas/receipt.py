@@ -19,7 +19,12 @@ class CategoryRefSchema(Schema):
 
 class ReceiptPageSchema(Schema):
     """One file (page) of a receipt: the receipt's own is page 1, a merged receipt has more. Fetch
-    a page's file with `GET /receipts/{id}/file?page=N`."""
+    a page's file with `GET /receipts/{id}/file?page=N`.
+
+    `original_filename`, `content_type` and `size_bytes` describe the stored file, which may have
+    been **shrunk** to save storage (issue #391: a smaller PNG, JPEG or PDF). `sha256` is always the
+    file **as it was uploaded** (what duplicates are found by), so it does not match the stored
+    file of a shrunk page."""
 
     number: int
     original_filename: str
@@ -39,7 +44,8 @@ class ReceiptSchema(Schema):
     A receipt has one or more files, its **pages** (`pages`, in order, page 1 first; `page_count`
     is how many). More than one means receipts were merged (`POST /receipts/merge`, or by
     themselves: `merge_kind` is `auto`, `manual`, or empty for a receipt never merged);
-    `original_filename`, `content_type`, `size_bytes` and `sha256` are page 1's. `POST
+    `original_filename`, `content_type`, `size_bytes` and `sha256` are page 1's (`sha256` is the file
+    as uploaded, the others the stored file, which may have been shrunk: see `ReceiptPageSchema`). `POST
     /receipts/{id}/split` takes pages out again and `POST /receipts/{id}/pages/reorder` puts them in
     another order.
 

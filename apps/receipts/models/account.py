@@ -65,8 +65,9 @@ class ReceiptsAccount(models.Model):
         models.BooleanField(
             default=True,
             db_default=True,
-            help_text='Shrink new image and PDF files once they have been read, to save storage '
-            '(issue #391). Files already stored are shrunk only from their page.',
+            help_text='Shrink image and PDF files that come in from now on once they have been '
+            'read, to save storage (issue #391; `Receipt.shrink_requested`). Files already stored '
+            'are shrunk only by hand.',
         ),
     )
     original_retention_days = cast(

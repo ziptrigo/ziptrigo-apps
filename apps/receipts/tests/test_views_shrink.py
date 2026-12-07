@@ -143,3 +143,59 @@ def test_the_account_settings_default_to_on_and_30_days(funded_user):
     assert account.original_retention_days == 30
     field = ReceiptsAccount._meta.get_field('original_retention_days')  # ty: ignore[missing-attribute]
     assert field.db_default == 30
+
+
+class TestSettings:
+    def test_the_settings_page_has_the_storage_section(self, web):
+        content = web.get(reverse('receipts:settings')).content.decode()
+        assert 'Shrink new files to save storage (free)' in content
+        assert 'name="original_retention_days" id="id_original_retention_days"' in content
+        assert 'value="30"' in content
+
+    def test_turning_it_off_and_changing_the_days(self, web, funded_user, shrunk):
+        from ..services.accounts import get_account
+
+        response = web.post(
+            reverse('receipts:settings-shrink'),
+            {'shrink_posted': '1', 'original_retention_days': '7'},
+            HTTP_HX_REQUEST='true',
+        )
+        assert response.status_code == 200
+        assert 'Saved' in response.content.decode()
+        account = get_account(funded_user)
+        assert account.shrink_new_files is False
+        assert account.original_retention_days == 7
+        before = shrunk.kept_until
+        shrunk.refresh_from_db()
+        assert before is not None and shrunk.kept_until is not None
+        assert round((before - shrunk.kept_until).total_seconds() / 86400) == 23
+
+    def test_a_bad_number_of_days_is_refused(self, web, funded_user):
+        from ..services.accounts import get_account
+
+        response = web.post(
+            reverse('receipts:settings-shrink'),
+            {'shrink_posted': '1', 'shrink_new_files': '1', 'original_retention_days': '400'},
+            HTTP_HX_REQUEST='true',
+        )
+        assert response.status_code == 422
+        assert 'Keep originals for: Keep originals for 0 to 365 days.' in response.content.decode()
+        assert get_account(funded_user).original_retention_days == 30
+
+    def test_without_htmx_it_redirects(self, web):
+        response = web.post(
+            reverse('receipts:settings-shrink'),
+            {'shrink_posted': '1', 'shrink_new_files': '1', 'original_retention_days': '0'},
+        )
+        assert response.status_code == 302
+        assert flashed(response) == ['Saved.']
+
+    def test_it_needs_a_session(self, client):
+        response = client.post(reverse('receipts:settings-shrink'), {'shrink_posted': '1'})
+        assert response.status_code == 302 and '/login' in response['Location']
+
+
+def test_the_privacy_policy_says_files_may_be_shrunk(client):
+    content = client.get(reverse('core:privacy')).content.decode()
+    assert 'shrunk' in content
+    assert 'never changed' not in content

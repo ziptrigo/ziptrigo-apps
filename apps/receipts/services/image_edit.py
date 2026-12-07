@@ -323,12 +323,13 @@ def save_edit(
         row, _ = _checked_page(locked, number, token)
         if row.kept_file_key:
             # A shrunk page whose original is kept (issue #391): the new crop is made on the
-            # original, which is put back with it and shrunk again (the crop baked in).
+            # original, which is put back with it and shrunk again (the crop baked in). The page
+            # is `pending` meanwhile, so a receipt being read now is shrunk once that settles.
             if stored(row.kept_image_edit) != edit:
                 from . import shrinking  # it imports this module
 
-                shrinking.restore_locked(locked, row, edit=edit)
-                shrinking.queue_page(locked, number)
+                original = shrinking.restore_locked(locked, row, edit=edit)
+                shrinking.queue_page(locked, original)
         elif row.image_edit != edit:
             row.image_edit = edit
             _save_row(locked, row, 'image_edit')

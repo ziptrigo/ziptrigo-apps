@@ -410,6 +410,16 @@ class Receipt(KeptOriginal):
             "account's setting then. Read when the receipt is first processed.",
         ),
     )
+    shrink_requested = cast(
+        bool,
+        models.BooleanField(
+            default=False,
+            db_default=False,
+            help_text='Whether the receipt came in while its account had "shrink new files" on '
+            '(issue #391): its files are then shrunk by themselves once it has been read. '
+            'Receipts stored before keep theirs until they are shrunk by hand.',
+        ),
+    )
     merge_blocked = cast(
         bool,
         models.BooleanField(

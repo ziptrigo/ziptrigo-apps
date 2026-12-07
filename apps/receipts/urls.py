@@ -41,6 +41,7 @@ urlpatterns = [
     path('settings/regenerate/', views.regenerate_address, name='regenerate'),
     path('settings/inbox/', views.update_inbox, name='settings-inbox'),
     path('settings/auto-crop/', views.update_auto_crop, name='settings-auto-crop'),
+    path('settings/shrink/', views.update_shrink, name='settings-shrink'),
     path('settings/categories/', views.category_create, name='category-create'),
     path(
         'settings/categories/<int:category_id>/rename/',

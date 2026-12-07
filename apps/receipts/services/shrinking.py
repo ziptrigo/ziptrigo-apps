@@ -12,40 +12,50 @@ while it is: `stored_bytes` counts both files until `delete_kept` removes it (th
 `receipts.purge_shrunk_originals` job, or at once for 0). Shrinking itself is free.
 
 **Never bigger, never lost.** A result that does not save enough, or any failure (a file that
-can't be read, the child's budget), leaves the file as it is and is remembered on the page
-(`shrink`: state `kept` / `failed`), never retried automatically.
+can't be read or written, the child's budget), leaves the file as it is and is remembered on the
+page (`shrink`: state `kept` / `failed`), never retried automatically. A kept original is
+forgotten (its columns cleared) *before* its objects are deleted, after commit: an object left
+behind by a failed delete is an orphan, never a page pointing at a file that is gone.
 
 **When.** Automatically once a receipt has been read (`queue_after_reading`, called by
-`processing` after the result is saved and the automatic merge has had its go), when the
-account's `shrink_new_files` is on, for pages that were never shrunk (any `shrink` state means
-"leave it": shrunk, kept, failed or undone). By hand from a page (`queue_page`, issue #391's
-button, also for files stored before the feature). The AI reads the kept original while there is
-one (`pages.PageFile.for_reading`).
+`processing` after the result is saved and the automatic merge has had its go), for a receipt that
+came in while its account had `shrink_new_files` on (`Receipt.shrink_requested`, recorded at
+intake like `auto_crop_requested`: receipts stored before, or re-read later, are not shrunk by
+themselves), for pages never shrunk (no `shrink` state). By hand from a page (`queue_page`, also for
+files stored before the feature). A page re-cropped on its kept original is `pending`: shrunk again
+at once, or, if the receipt is being read then, when that reading settles. Tasks name a page **by
+its file key**, so a page that moved (reordering, merging) is still the one shrunk. The AI reads the
+kept original while there is one (`pages.PageFile.for_reading`).
 
 **Undo** (`undo`) puts the original back, with its crop, while it is kept; the page's state
-becomes `undone` (never shrunk by itself again). **Cropping a shrunk page again** while the
-original is kept edits the original: `image_edit.save_edit` puts it back with the new edit
-(`restore_locked`) and the page is shrunk again from it (`queue_page`).
+becomes `undone` (never shrunk by itself again). A name given to the shrunk file is kept (with the
+original's extension). **Cropping a shrunk page again** while the original is kept edits the
+original: `image_edit.save_edit` puts it back with the new edit (`restore_locked`) and the page is
+shrunk again from it.
 
 **Races.** The child runs outside any transaction; the swap locks the receipt's row (what merge,
 split, reordering and `image_edit.save_edit` lock first) and finds the page again by the key it
 read: a page that moved, was re-cropped, put back or trashed meanwhile is not touched, and the
-object just written is deleted again.
+object just written is deleted again. A kept original is not deleted while its receipt is being
+read (the reading may be using it); the next run of the job does it.
 """
 
 import logging
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from botocore.exceptions import BotoCoreError, ClientError
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import F
 from django.http import Http404
 from django.tasks import task
 from django.utils import timezone
 
 from apps.core.services.filenames import split_extension
 from apps.core.services.queue import enqueue_after_commit
+from apps.core.services.storage import ObjectTooLargeError
 
 from ..models import (
     IN_PROGRESS_STATUSES,
@@ -61,11 +71,13 @@ from .storage import get_storage, shrunk_key
 
 logger = logging.getLogger(__name__)
 
-# The states a page's `shrink` can be in (any of them stops the automatic shrink).
+# The states a page's `shrink` can be in. `pending` (re-cropped, to shrink again) is the only one
+# the automatic shrink acts on besides no state at all.
 SHRUNK = 'shrunk'
 KEPT = 'kept'
 FAILED = 'failed'
 UNDONE = 'undone'
+PENDING = 'pending'
 
 SHRINKABLE_TYPES = documents.IMAGE_TYPES | {documents.PDF}
 
@@ -82,6 +94,26 @@ BEING_READ_MESSAGE = 'This receipt is being read. Try again in a moment.'
 NOT_SHRINKABLE_MESSAGE = 'Only an image or a PDF can be shrunk.'
 ALREADY_SHRUNK_MESSAGE = 'This file is already shrunk.'
 RETENTION_MESSAGE = f'Keep originals for 0 to {MAX_RETENTION_DAYS} days.'
+
+_KEPT_COLUMNS = [
+    'kept_file_key',
+    'kept_filename',
+    'kept_content_type',
+    'kept_size_bytes',
+    'kept_preview_key',
+    'kept_preview_size_bytes',
+    'kept_image_edit',
+    'kept_until',
+]
+_FILE_COLUMNS = [
+    'file_key',
+    'original_filename',
+    'content_type',
+    'size_bytes',
+    'preview_key',
+    'preview_size_bytes',
+    'image_edit',
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,23 +164,33 @@ def check_shrink(receipt: Receipt, page: PageFile) -> None:
         raise ValidationError(NOT_SHRINKABLE_MESSAGE)
 
 
+def _wanted_automatically(receipt: Receipt, page: PageFile) -> bool:
+    """Whether the automatic shrink should act on `page`: re-cropped on its original (`pending`),
+    or never shrunk at all in a receipt that came in with "shrink new files" on."""
+    state = (page.shrink or {}).get('state')
+    if state == PENDING:
+        return True
+    return not page.shrink and receipt.shrink_requested
+
+
 # -- Queueing -------------------------------------------------------------------------------------
 
 
 @task(queue_name='receipts')
-def shrink_page_task(receipt_id: str, number: int, automatic: bool = False) -> None:
-    shrink_page(receipt_id, number, automatic=automatic)
+def shrink_page_task(receipt_id: str, file_key: str, automatic: bool = False) -> None:
+    shrink_page(receipt_id, file_key=file_key, automatic=automatic)
 
 
-def queue_page(receipt: Receipt, number: int) -> None:
-    """Shrink page `number` of `receipt` (by hand: whatever its earlier state), after commit."""
-    enqueue_after_commit(shrink_page_task, str(receipt.pk), number, False)
+def queue_page(receipt: Receipt, file_key: str) -> None:
+    """Shrink the page of `receipt` whose file is `file_key` (by hand: whatever its earlier
+    state), after commit. By key, not by number: a reorder before the task runs moves numbers."""
+    enqueue_after_commit(shrink_page_task, str(receipt.pk), file_key, False)
 
 
 def queue_after_reading(receipt_id: object) -> None:
-    """Shrink, after a reading settled, the pages of the receipt that were never shrunk, when its
-    account has `shrink_new_files` on. The automatic merge may have folded the receipt into
-    another one meanwhile: that one's pages are looked at instead. Never raises."""
+    """After a reading settled, shrink the pages of the receipt the automatic shrink acts on
+    (`_wanted_automatically`). The automatic merge may have folded the receipt into another one
+    meanwhile: that one's pages are looked at instead. Never raises."""
     try:
         receipt = Receipt.objects.select_related('user').filter(pk=receipt_id).first()
         if receipt is None:
@@ -159,11 +201,11 @@ def queue_after_reading(receipt_id: object) -> None:
                 .first()
             )
             receipt = Receipt.objects.select_related('user').filter(pk=holder).first()
-        if receipt is None or not get_account(receipt.user).shrink_new_files:
+        if receipt is None:
             return
         for page in list_pages(receipt):
-            if not page.shrink and shrinkable(receipt, page):
-                enqueue_after_commit(shrink_page_task, str(receipt.pk), page.number, True)
+            if _wanted_automatically(receipt, page) and shrinkable(receipt, page):
+                enqueue_after_commit(shrink_page_task, str(receipt.pk), page.file_key, True)
     except Exception:
         logger.exception('Receipt %s: could not queue shrinking its files', receipt_id)
 
@@ -208,7 +250,7 @@ def _record(receipt_id: object, file_key: str, state: dict) -> None:
         if found is None or locked is None:
             return
         row, _ = found
-        row.shrink = state
+        row.shrink = {**state, 'at': timezone.now().isoformat()}
         _save_row(locked, row, ['shrink'])
 
 
@@ -243,19 +285,34 @@ def _validated(prepared: documents.PreparedInput, from_bytes: int) -> Swap | dic
     return Swap(data, content_type, kind, from_bytes)
 
 
-def shrink_page(receipt_id: object, number: int, *, automatic: bool = False) -> str | None:
-    """Shrink page `number` of the receipt `receipt_id` (see the module docstring) and return the
-    state it ends in (`shrunk`, `kept`, `failed`), or `None` when nothing was done: the receipt or
-    page is gone, it can't be shrunk now, or (`automatic`) it was shrunk, kept, undone or failed
-    before. Never raises for a file that can't be shrunk."""
+def _find_page(receipt: Receipt, number: int | None, file_key: str | None) -> PageFile | None:
+    for page in list_pages(receipt):
+        if (file_key is not None and page.file_key == file_key) or (
+            file_key is None and page.number == number
+        ):
+            return page
+    return None
+
+
+def shrink_page(
+    receipt_id: object,
+    number: int | None = None,
+    *,
+    file_key: str | None = None,
+    automatic: bool = False,
+) -> str | None:
+    """Shrink the page of the receipt `receipt_id` whose file is `file_key` (or, without one, page
+    `number`; see the module docstring) and return the state it ends in (`shrunk`, `kept`,
+    `failed`), or `None` when nothing was done: the receipt or page is gone, it can't be shrunk
+    now, or (`automatic`) the automatic shrink does not act on it. Never raises for a file that
+    can't be shrunk."""
     receipt = Receipt.objects.select_related('user').filter(pk=receipt_id, uploaded=True).first()
     if receipt is None:
         return None
-    try:
-        page = next(p for p in list_pages(receipt) if p.number == number)
-    except StopIteration:
+    page = _find_page(receipt, number, file_key)
+    if page is None or not shrinkable(receipt, page):
         return None
-    if not shrinkable(receipt, page) or (automatic and page.shrink):
+    if automatic and not _wanted_automatically(receipt, page):
         return None
 
     config = ReceiptsSettings.load()
@@ -263,8 +320,8 @@ def shrink_page(receipt_id: object, number: int, *, automatic: bool = False) -> 
         data = get_storage().get_object_bytes(
             page.file_key, max_bytes=max(config.max_file_bytes, page.size_bytes)
         )
-    except (ClientError, BotoCoreError) as exc:
-        logger.warning('Receipt %s: could not read page %s to shrink it', receipt.pk, number)
+    except (ObjectTooLargeError, ClientError, BotoCoreError) as exc:
+        logger.warning('Receipt %s: could not read page %s to shrink it', receipt.pk, page.number)
         _record(receipt.pk, page.file_key, {'state': FAILED, 'error': type(exc).__name__})
         return FAILED
     edit = image_edit.stored(page.image_edit) if page.content_type in documents.IMAGE_TYPES else {}
@@ -274,14 +331,17 @@ def shrink_page(receipt_id: object, number: int, *, automatic: bool = False) -> 
         )
     except documents.DocumentError as exc:
         logger.warning(
-            'Receipt %s: page %s could not be shrunk (%s)', receipt.pk, number, type(exc).__name__
+            'Receipt %s: page %s could not be shrunk (%s)',
+            receipt.pk,
+            page.number,
+            type(exc).__name__,
         )
         _record(receipt.pk, page.file_key, {'state': FAILED, 'error': type(exc).__name__})
         return FAILED
 
     result = _validated(prepared, len(data))
     if isinstance(result, dict):
-        _record(receipt.pk, page.file_key, {**result, 'at': timezone.now().isoformat()})
+        _record(receipt.pk, page.file_key, result)
         return result['state']
     return _store(receipt, page, edit, result)
 
@@ -291,7 +351,13 @@ def _store(receipt: Receipt, page: PageFile, edit: dict, swap: Swap) -> str | No
     storage = get_storage()
     row_id = page.page_id or receipt.pk
     key = shrunk_key(receipt.user_id, row_id)
-    storage.put_object(key, swap.data, content_type=swap.content_type)
+    try:
+        storage.put_object(key, swap.data, content_type=swap.content_type)
+    except (ClientError, BotoCoreError) as exc:
+        logger.warning('Receipt %s: could not write the shrunk page %s', receipt.pk, page.number)
+        _delete_quietly(key)
+        _record(receipt.pk, page.file_key, {'state': FAILED, 'error': type(exc).__name__})
+        return FAILED
     switched = False
     retention = 0
     try:
@@ -331,68 +397,71 @@ def _store(receipt: Receipt, page: PageFile, edit: dict, swap: Swap) -> str | No
                 'to_bytes': len(swap.data),
                 'at': now.isoformat(),
             }
-            _save_row(
-                locked,
-                row,
-                [
-                    'kept_file_key',
-                    'kept_filename',
-                    'kept_content_type',
-                    'kept_size_bytes',
-                    'kept_preview_key',
-                    'kept_preview_size_bytes',
-                    'kept_image_edit',
-                    'kept_until',
-                    'file_key',
-                    'original_filename',
-                    'content_type',
-                    'size_bytes',
-                    'preview_key',
-                    'preview_size_bytes',
-                    'image_edit',
-                    'shrink',
-                ],
-            )
-            # Both files are billed while the original is kept.
+            _save_row(locked, row, [*_KEPT_COLUMNS, *_FILE_COLUMNS, 'shrink'])
+            # Both are billed while the original is kept.
             add_stored_bytes(locked.user_id, len(swap.data))
             switched = True
     finally:
         if not switched:
             _delete_quietly(key)
     if retention == 0:
-        # No undo: the original goes at once (a storage error leaves it to the daily job, its
-        # `kept_until` being now).
-        try:
-            delete_kept(receipt.pk, key, force=True)
-        except Exception:
-            logger.exception("Receipt %s: could not delete a shrunk file's original", receipt.pk)
+        # No undo: the original goes at once (unless the receipt is being read meanwhile: its
+        # `kept_until` is now, so the daily job does it).
+        delete_kept(receipt.pk, key, force=True)
     return SHRUNK
 
 
-def _delete_quietly(key: str) -> None:
-    try:
-        get_storage().delete_object(key)
-    except ClientError, BotoCoreError:
-        logger.exception('Could not delete the object %s', key)
+def _delete_quietly(*keys: str) -> None:
+    for key in keys:
+        if not key:
+            continue
+        try:
+            get_storage().delete_object(key)
+        except Exception:
+            logger.exception('Could not delete the object %s', key)
 
 
 # -- Undoing, re-cropping --------------------------------------------------------------------------
 
 
+def _restored_name(current: str, kept: str) -> str:
+    """The name the original gets back: the shrunk file's (it may have been renamed) with the
+    original's extension; the original's own when the shrunk file has none."""
+    if not current:
+        return kept
+    stem, _ = split_extension(current)
+    _, extension = split_extension(kept)
+    return f'{stem}{extension}'[:255]
+
+
 def restore_locked(locked: Receipt, row: Receipt | ReceiptPage, *, edit: dict | None = None) -> str:
     """Put the kept original of `row` back as its file (with its crop, or `edit` when given: a new
-    crop made on it), inside the caller's transaction with `locked` (the receipt) row-locked.
-    Returns the shrunk file's key, which the caller deletes after commit; the page's state becomes
+    crop made on it, after which the page is `pending`, to shrink again), inside the caller's
+    transaction with `locked` (the receipt) row-locked. Returns the original's key (the page's file
+    now); the shrunk file is deleted after commit. Without `edit` the page's state becomes
     `undone`. The caller has checked there is a kept original."""
     shrunk = row.file_key
     shrunk_size = row.size_bytes
+    row.original_filename = _restored_name(row.original_filename, row.kept_filename)
     row.file_key = row.kept_file_key
-    row.original_filename = row.kept_filename
     row.content_type = row.kept_content_type
     row.size_bytes = row.kept_size_bytes
     row.preview_key = row.kept_preview_key
     row.preview_size_bytes = row.kept_preview_size_bytes
     row.image_edit = edit if edit is not None else (row.kept_image_edit or {})
+    _clear_kept(row)
+    now = timezone.now().isoformat()
+    if edit is None:
+        row.shrink = {**(row.shrink or {}), 'state': UNDONE, 'undone_at': now}
+    else:
+        row.shrink = {'state': PENDING, 'at': now}
+    _save_row(locked, row, [*_FILE_COLUMNS, *_KEPT_COLUMNS, 'shrink'])
+    add_stored_bytes(locked.user_id, -shrunk_size)
+    transaction.on_commit(lambda: _delete_quietly(shrunk))
+    return row.file_key
+
+
+def _clear_kept(row: Receipt | ReceiptPage) -> None:
     row.kept_file_key = ''
     row.kept_filename = ''
     row.kept_content_type = ''
@@ -401,32 +470,6 @@ def restore_locked(locked: Receipt, row: Receipt | ReceiptPage, *, edit: dict | 
     row.kept_preview_size_bytes = 0
     row.kept_image_edit = {}
     row.kept_until = None
-    row.shrink = {**(row.shrink or {}), 'state': UNDONE, 'undone_at': timezone.now().isoformat()}
-    _save_row(
-        locked,
-        row,
-        [
-            'file_key',
-            'original_filename',
-            'content_type',
-            'size_bytes',
-            'preview_key',
-            'preview_size_bytes',
-            'image_edit',
-            'kept_file_key',
-            'kept_filename',
-            'kept_content_type',
-            'kept_size_bytes',
-            'kept_preview_key',
-            'kept_preview_size_bytes',
-            'kept_image_edit',
-            'kept_until',
-            'shrink',
-        ],
-    )
-    add_stored_bytes(locked.user_id, -shrunk_size)
-    transaction.on_commit(lambda: _delete_quietly(shrunk))
-    return shrunk
 
 
 def _find(locked: Receipt, number: int) -> Receipt | ReceiptPage:
@@ -473,74 +516,61 @@ def undo(receipt: Receipt, number: int) -> None:
 
 def delete_kept(receipt_id: object, file_key: str, *, force: bool = False) -> bool:
     """Delete the kept original of the page of `receipt_id` whose file is `file_key`, when its
-    `kept_until` has passed (or `force`: retention 0). The objects are deleted under the receipt's
-    lock, before the columns are cleared (a storage error leaves everything for the next run).
-    Returns whether it was deleted."""
-    storage = get_storage()
+    `kept_until` has passed (or `force`: retention 0) and the receipt is not being read (a reading
+    may be using it; the next run does it). The page forgets the original and its bytes stop being
+    billed in one transaction; the objects are deleted after commit (a failed delete leaves an
+    orphan object, never a page pointing at nothing). Returns whether it was deleted."""
     with transaction.atomic():
         locked = _lock(receipt_id)
         found = _row_holding(locked, file_key) if locked is not None else None
         if found is None or locked is None:
             return False
         row, _ = found
-        if not row.kept_file_key:
+        if not row.kept_file_key or locked.status in IN_PROGRESS_STATUSES:
             return False
         if not force and (row.kept_until is None or row.kept_until > timezone.now()):
             return False
-        for key in (row.kept_file_key, row.kept_preview_key):
-            if key:
-                storage.delete_object(key)
+        keys = (row.kept_file_key, row.kept_preview_key)
         freed = row.kept_size_bytes + row.kept_preview_size_bytes
-        row.kept_file_key = ''
-        row.kept_filename = ''
-        row.kept_content_type = ''
-        row.kept_size_bytes = 0
-        row.kept_preview_key = ''
-        row.kept_preview_size_bytes = 0
-        row.kept_image_edit = {}
-        row.kept_until = None
-        _save_row(
-            locked,
-            row,
-            [
-                'kept_file_key',
-                'kept_filename',
-                'kept_content_type',
-                'kept_size_bytes',
-                'kept_preview_key',
-                'kept_preview_size_bytes',
-                'kept_image_edit',
-                'kept_until',
-            ],
-        )
+        _clear_kept(row)
+        _save_row(locked, row, _KEPT_COLUMNS)
         add_stored_bytes(locked.user_id, -freed)
+        transaction.on_commit(lambda: _delete_quietly(*keys))
     return True
 
 
-#: Rows looked at per run of the job, per table.
+#: Rows read per query of the job, and how long one run may go on.
 PURGE_BATCH = 500
+PURGE_TIME_BUDGET_SECONDS = 600
 
 
 def purge_expired_originals(now: datetime | None = None) -> int:
-    """Delete the kept originals whose `kept_until` has passed (the daily job); returns how many.
-    One that fails is logged and left for the next run."""
+    """Delete the kept originals whose `kept_until` has passed (the daily job), oldest first, in
+    batches until none is due or `PURGE_TIME_BUDGET_SECONDS` have gone; returns how many. One that
+    fails, or whose receipt is being read, is logged or left for the next run."""
     now = now or timezone.now()
-    due: list[tuple[object, str]] = list(
-        Receipt.objects.filter(kept_until__lte=now)
-        .exclude(kept_file_key='')
-        .values_list('pk', 'file_key')[:PURGE_BATCH]
-    )
-    due += list(
-        ReceiptPage.objects.filter(kept_until__lte=now)
-        .exclude(kept_file_key='')
-        .values_list('receipt_id', 'file_key')[:PURGE_BATCH]
-    )
+    started = time.monotonic()
     deleted = 0
-    for receipt_id, file_key in due:
-        try:
-            deleted += delete_kept(receipt_id, file_key)
-        except Exception:
-            logger.exception('Receipt %s: could not delete a kept original', receipt_id)
+    for model, owner in ((Receipt, 'pk'), (ReceiptPage, 'receipt_id')):
+        after: tuple[datetime, object] | None = None
+        while time.monotonic() - started < PURGE_TIME_BUDGET_SECONDS:
+            due = model.objects.filter(kept_until__lte=now).exclude(kept_file_key='')
+            if after is not None:
+                until, pk = after
+                due = due.filter(kept_until__gte=until).exclude(kept_until=until, pk__lte=pk)
+            batch = list(
+                due.order_by('kept_until', 'pk').values_list('pk', 'kept_until', owner, 'file_key')[
+                    :PURGE_BATCH
+                ]
+            )
+            if not batch:
+                break
+            for pk, until, receipt_id, file_key in batch:
+                try:
+                    deleted += delete_kept(receipt_id, file_key)
+                except Exception:
+                    logger.exception('Receipt %s: could not delete a kept original', receipt_id)
+                after = (until, pk)
     return deleted
 
 
@@ -566,10 +596,11 @@ def clean_retention(value: object) -> int:
 
 def update_settings(
     user, *, shrink_new_files: bool | None = None, retention_days: object = None
-) -> None:
-    """Change the account's shrink settings (`None` leaves one as it is). A new retention applies
-    to the originals still kept, counted from when each was shrunk: they are deleted at the next
-    run of the job when that time has passed (or at once with 0, by the job too).
+) -> bool:
+    """Change the account's shrink settings (`None` leaves one as it is) and return whether
+    anything changed. A new retention applies to the originals still kept: each `kept_until` moves
+    by the difference (one `UPDATE` per table), so it stays "when it was shrunk + the days"; one
+    whose time has then passed goes at the next run of the job.
 
     Raises:
         ValidationError: a retention outside 0 to `MAX_RETENTION_DAYS`.
@@ -577,32 +608,24 @@ def update_settings(
     days = clean_retention(retention_days) if retention_days is not None else None
     account = get_account(user)
     fields = []
+    shift = 0
     if shrink_new_files is not None and account.shrink_new_files != shrink_new_files:
         account.shrink_new_files = shrink_new_files
         fields.append('shrink_new_files')
     if days is not None and account.original_retention_days != days:
+        shift = days - account.original_retention_days
         account.original_retention_days = days
         fields.append('original_retention_days')
     if not fields:
-        return
+        return False
     with transaction.atomic():
         account.save(update_fields=fields)
-        if days is not None:
-            for model, owner in ((Receipt, 'user'), (ReceiptPage, 'receipt__user')):
-                rows = model.objects.filter(**{owner: user}).exclude(kept_file_key='')
-                for row in rows.only('pk', 'shrink', 'kept_until'):
-                    shrunk_at = _parse_time((row.shrink or {}).get('at'))
-                    if shrunk_at is None:
-                        continue
-                    model.objects.filter(pk=row.pk).update(
-                        kept_until=shrunk_at + timedelta(days=days)
-                    )
-
-
-def _parse_time(value: object) -> datetime | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        return datetime.fromisoformat(value)
-    except ValueError:
-        return None
+        if shift:
+            moved = F('kept_until') + timedelta(days=shift)
+            Receipt.objects.filter(user=user, kept_until__isnull=False).exclude(
+                kept_file_key=''
+            ).update(kept_until=moved)
+            ReceiptPage.objects.filter(receipt__user=user, kept_until__isnull=False).exclude(
+                kept_file_key=''
+            ).update(kept_until=moved)
+    return True

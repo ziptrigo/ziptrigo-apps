@@ -748,7 +748,9 @@ def _store_round(
         storage.put_object(email.raw_key, eml, content_type='message/rfc822')
         written.append(email.raw_key)
 
-        crop_requested = get_account(user).auto_crop_on_upload
+        intake_account = get_account(user)
+        crop_requested = intake_account.auto_crop_on_upload
+        shrink_requested = intake_account.shrink_new_files
         with transaction.atomic():
             for _ in planned:
                 try:
@@ -772,6 +774,7 @@ def _store_round(
                     # The account's setting when the mail arrived (issue #388): it applies to a
                     # photo attached to it, whatever the setting is when it is read.
                     auto_crop_requested=crop_requested,
+                    shrink_requested=shrink_requested,  # likewise (issue #391)
                 )
                 for item in planned
             )

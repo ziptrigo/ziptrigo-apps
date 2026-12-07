@@ -634,23 +634,24 @@ def _shrink_engine():
     return module
 
 
-def _shrink_work_side(
-    edit: tuple[int, float, tuple[float, float, float, float]] | None, target: int
-) -> int:
-    """`_work_side` for a shrink: long enough that a crop still comes out at `target` pixels (the
-    engine's `MAX_LONG_EDGE_PX`), at most three times that."""
-    if not edit:
-        return target
-    _, _, (_, _, w, h) = edit
-    return round(min(3 * target, max(target, target / max(w, h))))
+def _shrink_work_size(width: int, height: int, max_pixels: int) -> tuple[int, int]:
+    """The size an image of `width` x `height` is decoded and kept at for shrinking: at most
+    `max_pixels` (the engine's `MAX_WORK_PIXELS`), its shape kept. Not a long-edge cap: the crop
+    comes after it and the engine's own `target_size` decides the final size, which keeps a narrow
+    receipt readable."""
+    pixels = width * height
+    if pixels <= max_pixels:
+        return width, height
+    scale = (max_pixels / pixels) ** 0.5
+    return max(1, int(width * scale)), max(1, int(height * scale))
 
 
 def _image_for_shrinking(
-    data: bytes, image_edit: dict | None, target: int
+    data: bytes, image_edit: dict | None, max_pixels: int
 ) -> tuple[Image.Image, float | None]:
     """The stored image decoded, oriented, flattened onto white and cut and turned by its edit (the
-    very steps the AI path and the browser use), at most a little over `target` pixels on the long
-    edge, and its resolution in dots per inch (`None` when the file doesn't say), scaled with it."""
+    very steps the AI path and the browser use), kept at most `max_pixels` before the cut, and its
+    resolution in dots per inch (`None` when the file doesn't say), scaled with it."""
     edit = _clean_image_edit(image_edit)
     _ensure_heif()
     try:
@@ -665,15 +666,15 @@ def _image_for_shrinking(
                 dpi = float(dpi_info[0])
             except TypeError, ValueError:
                 dpi = None
-        work_side = _shrink_work_side(edit, target)
+        work = _shrink_work_size(full_w, full_h, max_pixels)
         if image.format == 'JPEG':
-            image.draft('RGB', (work_side, work_side))
+            image.draft('RGB', work)
         image.load()
         if image.mode in ('1', 'P', 'PA'):
-            image.thumbnail((2 * work_side, 2 * work_side), Image.Resampling.NEAREST)
+            image.thumbnail((2 * work[0], 2 * work[1]), Image.Resampling.NEAREST)
             has_alpha = image.mode == 'PA' or 'transparency' in image.info
             image = image.convert('RGBA' if has_alpha else 'RGB')
-        image.thumbnail((work_side, work_side), Image.Resampling.BOX)
+        image.thumbnail(work, Image.Resampling.BOX)
         if dpi is not None:
             dpi *= max(image.size) / max(full_w, full_h)
         image = ImageOps.exif_transpose(image) or image
@@ -697,7 +698,7 @@ def _shrink(data: bytes, content_type: str, image_edit: dict | None) -> Prepared
     """Shrink `data` (see `prepare_input`'s `shrink`)."""
     engine = _shrink_engine()
     if content_type in IMAGE_TYPES:
-        image, dpi = _image_for_shrinking(data, image_edit, engine.MAX_LONG_EDGE_PX)
+        image, dpi = _image_for_shrinking(data, image_edit, engine.MAX_WORK_PIXELS)
         outcome = engine.shrink_image(image, dpi=dpi, from_bytes=len(data))
     elif content_type == PDF:
         try:

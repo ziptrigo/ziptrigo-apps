@@ -115,12 +115,38 @@ class TestShrinking:
         receipt = make_receipt(data=b'%PDF-1.7 broken', status=ReceiptStatus.PROCESSED)
         assert shrink(receipt) == shrinking.FAILED
         assert receipt.kept_file_key == ''
-        assert receipt.shrink == {'state': 'failed', 'error': 'UnreadableDocumentError'}
+        assert receipt.shrink['state'] == 'failed'
+        assert receipt.shrink['error'] == 'UnreadableDocumentError'
 
     def test_a_missing_object_is_failed_not_raised(self, make_receipt, fake_storage):
         receipt = make_receipt(status=ReceiptStatus.PROCESSED)
         del fake_storage.objects[receipt.file_key]
         assert shrink(receipt) == shrinking.FAILED
+
+    def test_a_file_over_the_size_limit_is_failed(self, photo_receipt, monkeypatch):
+        from apps.core.services.storage import ObjectTooLargeError
+
+        def too_big(key, **kwargs):
+            raise ObjectTooLargeError('too big')
+
+        monkeypatch.setattr(shrinking.get_storage(), 'get_object_bytes', too_big)
+        assert shrink(photo_receipt) == shrinking.FAILED
+        assert photo_receipt.shrink['error'] == 'ObjectTooLargeError'
+
+    def test_a_write_that_fails_is_failed_and_leaves_nothing(
+        self, photo_receipt, fake_storage, monkeypatch
+    ):
+        from botocore.exceptions import ClientError
+
+        objects = set(fake_storage.objects)
+
+        def broken(key, body, **kwargs):
+            raise ClientError({'Error': {'Code': 'InternalError', 'Message': 'x'}}, 'PutObject')
+
+        monkeypatch.setattr(fake_storage, 'put_object', broken)
+        assert shrink(photo_receipt) == shrinking.FAILED
+        assert photo_receipt.kept_file_key == ''
+        assert set(fake_storage.objects) == objects
 
     def test_a_scanned_pdf_is_shrunk(self, make_receipt):
         receipt = make_receipt(
@@ -210,10 +236,13 @@ class TestShrinking:
 
 
 class TestRetention:
-    def test_zero_deletes_the_original_at_once(self, photo_receipt, fake_storage, funded_user):
+    def test_zero_deletes_the_original_at_once(
+        self, photo_receipt, fake_storage, funded_user, django_capture_on_commit_callbacks
+    ):
         ReceiptsAccount.objects.filter(pk=funded_user.pk).update(original_retention_days=0)
         original_key = photo_receipt.file_key
-        shrink(photo_receipt)
+        with django_capture_on_commit_callbacks(execute=True):
+            shrink(photo_receipt)
         assert photo_receipt.kept_file_key == ''
         assert original_key not in fake_storage.objects
         assert stored_bytes(funded_user) == photo_receipt.size_bytes
@@ -221,7 +250,7 @@ class TestRetention:
             shrinking.undo(photo_receipt, 1)
 
     def test_the_job_deletes_originals_whose_time_is_up(
-        self, photo_receipt, fake_storage, funded_user
+        self, photo_receipt, fake_storage, funded_user, django_capture_on_commit_callbacks
     ):
         shrink(photo_receipt)
         original_key = photo_receipt.kept_file_key
@@ -229,37 +258,82 @@ class TestRetention:
         Receipt.objects.filter(pk=photo_receipt.pk).update(
             kept_until=timezone.now() - timedelta(seconds=1)
         )
-        assert shrinking.purge_expired_originals() == 1
+        with django_capture_on_commit_callbacks(execute=True):
+            assert shrinking.purge_expired_originals() == 1
         photo_receipt.refresh_from_db()
         assert photo_receipt.kept_file_key == ''
         assert photo_receipt.shrink['state'] == 'shrunk'
         assert original_key not in fake_storage.objects
         assert stored_bytes(funded_user) == photo_receipt.size_bytes
 
-    def test_a_storage_error_leaves_the_original_for_the_next_run(
-        self, photo_receipt, fake_storage, monkeypatch
+    def test_a_failed_delete_leaves_an_orphan_never_a_dangling_page(
+        self, photo_receipt, fake_storage, funded_user, django_capture_on_commit_callbacks
     ):
+        """The page forgets the original before its objects are deleted: a delete that fails
+        (even half way) leaves an object nobody points at, never an Undo onto a missing file."""
         shrink(photo_receipt)
+        original_key = photo_receipt.kept_file_key
+        shrunk_key = photo_receipt.file_key
         Receipt.objects.filter(pk=photo_receipt.pk).update(
             kept_until=timezone.now() - timedelta(seconds=1)
         )
+        fake_storage.failing_deletes.add(original_key)
+        with django_capture_on_commit_callbacks(execute=True):
+            assert shrinking.purge_expired_originals() == 1
+        photo_receipt.refresh_from_db()
+        assert photo_receipt.kept_file_key == ''
+        assert photo_receipt.file_key == shrunk_key
+        assert shrunk_key in fake_storage.objects
+        assert stored_bytes(funded_user) == photo_receipt.size_bytes
+        with pytest.raises(ValidationError, match='no longer kept'):
+            shrinking.undo(photo_receipt, 1)
 
-        def broken(key):
-            raise RuntimeError('S3 is down')
-
-        monkeypatch.setattr(fake_storage, 'delete_object', broken)
+    def test_a_receipt_being_read_keeps_its_original_until_the_next_run(self, photo_receipt):
+        shrink(photo_receipt)
+        Receipt.objects.filter(pk=photo_receipt.pk).update(
+            kept_until=timezone.now() - timedelta(seconds=1), status=ReceiptStatus.PROCESSING
+        )
         assert shrinking.purge_expired_originals() == 0
         photo_receipt.refresh_from_db()
         assert photo_receipt.kept_file_key
+        Receipt.objects.filter(pk=photo_receipt.pk).update(status=ReceiptStatus.PROCESSED)
+        assert shrinking.purge_expired_originals() == 1
 
-    def test_changing_the_days_moves_the_kept_until(self, photo_receipt, funded_user):
-        shrink(photo_receipt)
-        shrinking.update_settings(funded_user, retention_days=5)
-        photo_receipt.refresh_from_db()
-        assert abs(photo_receipt.kept_until - (timezone.now() + timedelta(days=5))) < timedelta(
-            minutes=1
+    def test_the_job_goes_on_past_one_batch_oldest_first(self, make_receipt, monkeypatch):
+        monkeypatch.setattr(shrinking, 'PURGE_BATCH', 2)
+        receipts = []
+        for number in range(5):
+            receipt = make_receipt(
+                data=shrink_samples.encode(
+                    shrink_samples.receipt_image((600, 1500), seed=number), 'JPEG', quality=95
+                ),
+                status=ReceiptStatus.PROCESSED,
+            )
+            assert shrink(receipt) == shrinking.SHRUNK
+            receipts.append(receipt)
+        Receipt.objects.filter(pk__in=[r.pk for r in receipts]).update(
+            kept_until=timezone.now() - timedelta(seconds=1)
         )
+        assert shrinking.purge_expired_originals() == 5
+        assert not Receipt.objects.exclude(kept_file_key='').exists()
+
+    def test_changing_the_days_moves_the_kept_until(
+        self, photo_receipt, make_receipt, funded_user, django_assert_max_num_queries
+    ):
+        shrink(photo_receipt)
+        first = settled(make_receipt, data=samples.jpeg_bytes((210, 300)))
+        second = settled(make_receipt, data=shrink_samples.noisy_gray_png())
+        merged = merging.merge_receipts(funded_user, [first.pk, second.pk])
+        shrinking.shrink_page(merged.pk, 2)
+        before = photo_receipt.kept_until
+        with django_assert_max_num_queries(8):  # one UPDATE per table, however many rows
+            assert shrinking.update_settings(funded_user, retention_days=5)
+        photo_receipt.refresh_from_db()
+        assert photo_receipt.kept_until == before - timedelta(days=25)
+        page = ReceiptPage.objects.get(receipt=merged, number=2)
+        assert abs(page.kept_until - (timezone.now() + timedelta(days=5))) < timedelta(minutes=1)
         assert get_account(funded_user).original_retention_days == 5
+        assert not shrinking.update_settings(funded_user, retention_days=5)
 
     @pytest.mark.parametrize('value', [-1, 366, 'ten', True, 1.5])
     def test_the_days_must_be_0_to_365(self, funded_user, value):
@@ -297,6 +371,56 @@ class TestUndo:
         assert receipt.shrink['state'] == 'undone'
         assert shrunk_key not in fake_storage.objects
         assert stored_bytes(funded_user) == before
+
+    def test_a_name_given_to_the_shrunk_file_is_kept(self, photo_receipt):
+        from ..services.actions import rename_file
+
+        shrink(photo_receipt)
+        rename_file(photo_receipt, 'Coffee')
+        photo_receipt.refresh_from_db()
+        assert photo_receipt.original_filename == 'Coffee.png'
+        shrinking.undo(photo_receipt, 1)
+        photo_receipt.refresh_from_db()
+        assert photo_receipt.original_filename == 'Coffee.jpg'
+
+    def test_a_page_after_the_first_is_undone_on_its_own(self, make_receipt, funded_user):
+        first = settled(make_receipt, data=shrink_samples.clean_photo())
+        second = settled(make_receipt, data=shrink_samples.noisy_gray_png())
+        merged = merging.merge_receipts(funded_user, [first.pk, second.pk])
+        shrinking.shrink_page(merged.pk, 1)
+        shrinking.shrink_page(merged.pk, 2)
+        page = ReceiptPage.objects.get(receipt=merged, number=2)
+        original = page.kept_file_key
+        shrinking.undo(merged, 2)
+        page.refresh_from_db()
+        merged.refresh_from_db()
+        assert page.file_key == original and page.kept_file_key == ''
+        assert merged.kept_file_key  # page 1 is still shrunk
+
+    def test_a_heic_original_keeps_its_preview_through_shrink_undo_and_purge(
+        self, make_receipt, fake_storage, funded_user, django_capture_on_commit_callbacks
+    ):
+        image = shrink_samples.receipt_image((900, 1800), shade=False)
+        preview = samples.jpeg_bytes((90, 180))
+        receipt = make_receipt(
+            data=shrink_samples.encode(image, 'HEIF'),
+            status=ReceiptStatus.PROCESSED,
+            preview_key='receipts/users/x/previews/one.jpg',
+            preview_size_bytes=len(preview),
+        )
+        fake_storage.seed(receipt.preview_key, preview)
+        assert shrink(receipt) == shrinking.SHRUNK
+        assert receipt.preview_key == '' and receipt.kept_preview_key
+        assert receipt.kept_content_type == 'image/heic'
+        shrinking.undo(receipt, 1)
+        receipt.refresh_from_db()
+        assert receipt.preview_key == 'receipts/users/x/previews/one.jpg'
+        assert receipt.content_type == 'image/heic'
+        shrink(receipt)
+        Receipt.objects.filter(pk=receipt.pk).update(deleted_at=timezone.now())
+        with django_capture_on_commit_callbacks(execute=True):
+            assert lifecycle.purge_receipt(receipt)
+        assert 'receipts/users/x/previews/one.jpg' not in fake_storage.objects
 
     def test_nothing_to_undo_without_a_kept_original(self, photo_receipt):
         with pytest.raises(ValidationError, match='no longer kept'):
@@ -340,6 +464,37 @@ class TestCroppingAgain:
         assert receipt.shrink['state'] == 'shrunk'
         shrunk = Image.open(io.BytesIO(fake_storage.objects[receipt.file_key]))
         assert shrunk.size == (1000, 1000)
+
+    @pytest.mark.auto_shrink
+    def test_a_crop_made_while_the_receipt_is_read_is_shrunk_once_the_reading_settles(
+        self, photo_receipt, fake_storage, django_capture_on_commit_callbacks
+    ):
+        shrink(photo_receipt)
+        token = image_edit.page_token(page_file(photo_receipt, 1))
+        Receipt.objects.filter(pk=photo_receipt.pk).update(status=ReceiptStatus.PROCESSING)
+        photo_receipt.refresh_from_db()
+        new_edit = {'quarter': 0, 'fine': 0, 'crop': [0.0, 0.0, 1.0, 0.5]}
+        with django_capture_on_commit_callbacks(execute=True):
+            image_edit.save_edit(photo_receipt, 1, new_edit, token)
+        photo_receipt.refresh_from_db()
+        assert photo_receipt.kept_file_key == ''  # put back, not shrunk yet: it is being read
+        assert photo_receipt.shrink['state'] == 'pending'
+        Receipt.objects.filter(pk=photo_receipt.pk).update(status=ReceiptStatus.PROCESSED)
+        with django_capture_on_commit_callbacks(execute=True):
+            shrinking.queue_after_reading(photo_receipt.pk)
+        photo_receipt.refresh_from_db()
+        assert photo_receipt.shrink['state'] == 'shrunk'
+        assert photo_receipt.kept_image_edit == new_edit
+
+    def test_a_page_is_found_by_its_file_wherever_it_moved(self, make_receipt, funded_user):
+        first = settled(make_receipt, data=samples.jpeg_bytes((210, 300)))
+        second = settled(make_receipt, data=shrink_samples.clean_photo())
+        key = second.file_key
+        merged = merging.merge_receipts(funded_user, [first.pk, second.pk])
+        page_order.reorder_pages(merged, [2, 1])
+        assert shrinking.shrink_page(merged.pk, file_key=key) == shrinking.SHRUNK
+        merged.refresh_from_db()
+        assert merged.kept_file_key == key
 
     def test_the_same_crop_changes_nothing(self, photo_receipt):
         shrink(photo_receipt)
@@ -427,21 +582,22 @@ class TestTheRestOfReceipts:
 
 @pytest.mark.auto_shrink
 class TestAfterReading:
-    def test_a_receipt_read_is_shrunk_when_the_account_says_so(
+    def test_a_receipt_read_is_shrunk_when_it_came_in_with_the_setting_on(
         self, make_receipt, django_capture_on_commit_callbacks
     ):
-        receipt = make_receipt(data=shrink_samples.clean_photo())
+        receipt = make_receipt(data=shrink_samples.clean_photo(), shrink_requested=True)
         with django_capture_on_commit_callbacks(execute=True):
             processing.process(str(receipt.pk))
         receipt.refresh_from_db()
         assert receipt.status in (ReceiptStatus.PROCESSED, ReceiptStatus.NEEDS_REVIEW)
         assert receipt.shrink['state'] == 'shrunk'
 
-    def test_not_when_it_is_turned_off(
-        self, make_receipt, funded_user, django_capture_on_commit_callbacks
+    def test_not_a_receipt_stored_before_or_without_it(
+        self, make_receipt, django_capture_on_commit_callbacks
     ):
-        shrinking.update_settings(funded_user, shrink_new_files=False)
-        receipt = make_receipt(data=shrink_samples.clean_photo())
+        """A re-run of a receipt that came in without the setting (stored before the feature, or
+        while it was off) does not shrink it: stored files are shrunk only by hand."""
+        receipt = make_receipt(data=shrink_samples.clean_photo(), shrink_requested=False)
         with django_capture_on_commit_callbacks(execute=True):
             processing.process(str(receipt.pk))
         receipt.refresh_from_db()
@@ -453,12 +609,35 @@ class TestAfterReading:
         from .fakes import sample_extraction
 
         fake_ai.default = sample_extraction(is_receipt=False)
-        receipt = make_receipt(data=shrink_samples.clean_photo())
+        receipt = make_receipt(data=shrink_samples.clean_photo(), shrink_requested=True)
         with django_capture_on_commit_callbacks(execute=True):
             processing.process(str(receipt.pk))
         receipt.refresh_from_db()
         assert receipt.status == ReceiptStatus.FAILED
         assert receipt.shrink == {}
+
+
+class TestIntake:
+    def test_an_upload_records_the_accounts_choice(self, funded_user):
+        from ..services.uploads import start_upload
+
+        ticket = start_upload(
+            funded_user,
+            filename='a.jpg',
+            size=100,
+            content_type='image/jpeg',
+            checksum_sha256='47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=',
+        )
+        assert ticket.receipt.shrink_requested is True
+        shrinking.update_settings(funded_user, shrink_new_files=False)
+        ticket = start_upload(
+            funded_user,
+            filename='b.jpg',
+            size=100,
+            content_type='image/jpeg',
+            checksum_sha256='47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=',
+        )
+        assert ticket.receipt.shrink_requested is False
 
 
 def test_the_engine_constants_are_what_the_issue_asks():

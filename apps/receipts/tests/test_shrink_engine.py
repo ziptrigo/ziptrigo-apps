@@ -111,6 +111,27 @@ class TestImages:
         ink = shrink_engine.binarize(image, 300)
         assert ink.histogram()[255] == 0
 
+    def test_a_long_narrow_receipt_keeps_a_readable_width(self):
+        """A strip scan cut to 2000 px on its long edge would be about 200 px wide: it keeps
+        `MIN_SHORT_EDGE_PX` instead."""
+        image = receipt_image((945, 9000), shade=False)
+        data = shrink_samples.encode(image, 'PNG')
+        shrunk = _image(_outcome(data, 'image/png'))
+        assert min(shrunk.size) >= shrink_engine.MIN_SHORT_EDGE_PX
+        assert shrunk.size[0] < 945
+
+    @pytest.mark.parametrize(
+        ('size', 'expected'),
+        [
+            ((3000, 4000), (1500, 2000)),
+            ((945, 9000), (800, 7619)),
+            ((600, 6000), (600, 6000)),
+            ((1500, 1800), (1500, 1800)),
+        ],
+    )
+    def test_the_target_size(self, size, expected):
+        assert shrink_engine.target_size(*size) == expected
+
     def test_the_crop_and_rotation_are_baked_in(self):
         image = receipt_image((1000, 2000), shade=False)
         data = shrink_samples.encode(image, 'PNG')
@@ -156,7 +177,9 @@ class TestRules:
     def test_legibility(self, metrics, expected):
         assert shrink_engine.legible(metrics) is expected
 
-    @pytest.mark.parametrize(('dpi', 'expected'), [(None, 200), (72, 200), (300, 300)])
+    @pytest.mark.parametrize(
+        ('dpi', 'expected'), [(None, 200), (72, 200), (300, 300), (1200, 1200), (60000, 200)]
+    )
     def test_an_untrusted_resolution_is_assumed(self, dpi, expected):
         assert shrink_engine.effective_dpi(dpi) == expected
 
@@ -236,6 +259,19 @@ class TestPdfs:
         out = io.BytesIO()
         writer.write(out)
         assert meta(_outcome(out.getvalue(), 'application/pdf'))['kind'] == shrink_engine.KEPT
+
+    def test_a_signed_pdf_is_kept_as_it_is(self):
+        from pypdf.generic import DictionaryObject, NameObject, NumberObject
+
+        writer = PdfWriter(clone_from=PdfReader(io.BytesIO(shrink_samples.colour_scan_pdf())))
+        writer._root_object[NameObject('/AcroForm')] = DictionaryObject(
+            {NameObject('/SigFlags'): NumberObject(3)}
+        )
+        out = io.BytesIO()
+        writer.write(out)
+        prepared = _outcome(out.getvalue(), 'application/pdf')
+        assert meta(prepared)['kind'] == shrink_engine.KEPT
+        assert meta(prepared)['metrics'] == {'reason': 'signed'}
 
     def test_a_broken_pdf_is_unreadable(self):
         with pytest.raises(documents.UnreadableDocumentError):

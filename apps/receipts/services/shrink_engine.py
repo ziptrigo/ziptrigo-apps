@@ -8,7 +8,8 @@ functions the AI path uses, so the shrunk file looks exactly like the preview di
 gets the resulting RGB image, or a PDF's bytes.
 
 **Images.** Shrunk to at most `MAX_LONG_EDGE_PX` on the long edge (area averaging, never made
-larger), then turned black and white:
+larger), but never narrower than `MIN_SHORT_EDGE_PX` (`target_size`: a long strip receipt keeps a
+readable width), then turned black and white:
 
 - an adaptive threshold: a pixel is ink when it is darker than the Gaussian-weighted mean around
   it by at least `ADAPTIVE_OFFSET` (which copes with shadows and uneven light), with a window of
@@ -34,7 +35,9 @@ original size (black and white as CCITT Group 4, the rest as JPEG, both by Pillo
 then the pages are put together in their order. Any other PDF gets a lossless rewrite only
 (content streams compressed, duplicate and orphan objects dropped). pypdf cannot write object
 streams, so that is all a lossless rewrite does (accepted when the issue was planned). JBIG2 is
-never written.
+never written. An encrypted or **digitally signed** PDF is kept as it is (`is_signed`: a rewrite
+would break its signature). Scanned pages are checked first and decoded one at a time while they
+are re-encoded, so a long scan never holds every page's bitmap at once.
 
 **Never bigger.** `MIN_GAIN`: a result is used only when it is at least that much smaller than the
 stored file; otherwise the outcome is `KEPT` and the caller keeps the file as it is.
@@ -49,13 +52,22 @@ from dataclasses import dataclass, field
 
 from PIL import Image, ImageChops, ImageFilter
 
-#: The long edge of a shrunk image (and of a re-encoded PDF page's image), in pixels.
+#: The long edge of a shrunk image (and of a re-encoded PDF page's image), in pixels ...
 MAX_LONG_EDGE_PX = 2000
+#: ... unless that would make its short edge narrower than this: a long strip receipt (a 945 x
+#: 9000 scan) cut to 2000 on its long edge would be 210 px wide and unreadable, so it keeps this
+#: width instead (an 80 mm till roll at about 250 dpi).
+MIN_SHORT_EDGE_PX = 800
+#: How many pixels `documents` keeps when it decodes an image for shrinking, before the crop: room
+#: for a small crop of a big photo to keep its detail, and far inside the child's memory budget.
+MAX_WORK_PIXELS = 24_000_000
 #: The resolution written into an image whose own is unknown (a phone photo says 72 or nothing):
 #: a receipt cropped to the paper and shrunk to `MAX_LONG_EDGE_PX` is about this.
 ASSUMED_DPI = 200
-#: A resolution under this in a file's metadata is not trusted (cameras write 72).
+#: A resolution outside these in a file's metadata is not trusted (cameras write 72; a huge value
+#: would blow up the threshold's window and overflow PNG's resolution field).
 MIN_TRUSTED_DPI = 100
+MAX_TRUSTED_DPI = 1200
 #: JPEG settings of the fallback (an image that is not legible in black and white).
 JPEG_QUALITY = 75
 #: A result must be at least this much smaller than the stored file to replace it.
@@ -169,19 +181,30 @@ def _decide(encoded_data: bytes, content_type: str, kind: str, dpi: int, from_by
 
 def effective_dpi(dpi: float | None) -> float:
     """The resolution to work with: `dpi` when it can be trusted, else `ASSUMED_DPI`."""
-    if dpi is None or not math.isfinite(dpi) or dpi < MIN_TRUSTED_DPI:
+    if dpi is None or not math.isfinite(dpi) or not MIN_TRUSTED_DPI <= dpi <= MAX_TRUSTED_DPI:
         return float(ASSUMED_DPI)
     return float(dpi)
 
 
-def downscale(image: Image.Image, dpi: float | None) -> tuple[Image.Image, float | None]:
-    """`image` shrunk with area averaging so its long edge is at most `MAX_LONG_EDGE_PX` (never
-    made larger), and `dpi` scaled with it (`None` stays `None`)."""
-    long_edge = max(image.size)
+def target_size(width: int, height: int) -> tuple[int, int]:
+    """The size a `width` x `height` image is shrunk to: long edge at most `MAX_LONG_EDGE_PX`,
+    but the short edge never below `MIN_SHORT_EDGE_PX` (nor above what it is: never enlarged)."""
+    long_edge, short_edge = max(width, height), min(width, height)
     if long_edge <= MAX_LONG_EDGE_PX:
+        return width, height
+    scale = max(MAX_LONG_EDGE_PX / long_edge, min(1.0, MIN_SHORT_EDGE_PX / short_edge))
+    if scale >= 1:
+        return width, height
+    return max(1, round(width * scale)), max(1, round(height * scale))
+
+
+def downscale(image: Image.Image, dpi: float | None) -> tuple[Image.Image, float | None]:
+    """`image` shrunk with area averaging to `target_size` (never made larger), and `dpi` scaled
+    with it (`None` stays `None`)."""
+    size = target_size(*image.size)
+    if size == image.size:
         return image, dpi
-    scale = MAX_LONG_EDGE_PX / long_edge
-    size = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
+    scale = size[0] / image.width
     factor = int(1 / scale)
     if factor >= 2:
         # `reduce` averages whole blocks at once (cheap); the resize finishes the job.
@@ -343,10 +366,21 @@ def shrink_image(image: Image.Image, *, dpi: float | None, from_bytes: int) -> O
 
 @dataclass(slots=True)
 class ScannedPage:
-    image: Image.Image
+    """A page that is a pure scan; its image is decoded only when it is re-encoded (`image`), one
+    page at a time, so a long scanned PDF never holds every page's bitmap at once."""
+
+    page: object
     width_pt: float
     height_pt: float
     rotate: int
+
+    def image(self) -> Image.Image:
+        images = self.page.images  # ty: ignore[missing-attribute]
+        if len(images) != 1:
+            raise ValueError('The page no longer has one image.')
+        image = images[0].image
+        image.load()
+        return image
 
 
 #: The operators a scanned page's content stream may use: save, place, draw the image, restore.
@@ -418,13 +452,8 @@ def scanned_page(page, reader) -> ScannedPage | None:
             or abs(d - height_pt) > tolerance
         ):
             return None
-        images = page.images
-        if len(images) != 1:
-            return None
-        image = images[0].image
-        image.load()
         rotate = int(page.get('/Rotate', 0) or 0) % 360
-        return ScannedPage(image, width_pt, height_pt, rotate)
+        return ScannedPage(page, width_pt, height_pt, rotate)
     except Exception:
         return None
 
@@ -460,8 +489,10 @@ def reencode_pdf(pages: list[ScannedPage]) -> tuple[bytes, int]:
     writer = PdfWriter()
     resolutions = []
     for scanned in pages:
-        dpi = scanned.image.width * 72 / scanned.width_pt if scanned.width_pt else None
-        encoded = encode_image(scanned.image, dpi)
+        image = scanned.image()
+        dpi = image.width * 72 / scanned.width_pt if scanned.width_pt else None
+        encoded = encode_image(image, dpi)
+        del image
         resolutions.append(encoded.dpi)
         single = _single_page_pdf(encoded.image, scanned.width_pt, scanned.height_pt)
         writer.add_page(PdfReader(io.BytesIO(single)).pages[0])
@@ -500,6 +531,24 @@ def _same_pages(data: bytes, sizes: list[tuple[float, float]]) -> bool:
     return True
 
 
+def is_signed(reader) -> bool:
+    """Whether the PDF has a digital signature (signature flags on its form, or a signature
+    field): rewriting it at all would break the signed byte ranges, so it is kept as it is."""
+    try:
+        form = reader.trailer['/Root'].get('/AcroForm')
+        if form is None:
+            return False
+        form = form.get_object()
+        if int(form.get('/SigFlags', 0) or 0):
+            return True
+        for field_ref in form.get('/Fields', []) or []:
+            if field_ref.get_object().get('/FT') == '/Sig':
+                return True
+    except Exception:
+        return True  # can't tell: leave it alone
+    return False
+
+
 def shrink_pdf(data: bytes) -> Outcome:
     """Shrink a PDF (see the module docstring). Raises whatever pypdf or Pillow raise on a file
     they can't read (the caller keeps the file); an encrypted PDF is kept as it is."""
@@ -509,6 +558,8 @@ def shrink_pdf(data: bytes) -> Outcome:
         reader = PdfReader(io.BytesIO(data), strict=False)
         if reader.is_encrypted:
             return Outcome(None, '', KEPT, 0, len(data), len(data), {'reason': 'encrypted'})
+        if is_signed(reader):
+            return Outcome(None, '', KEPT, 0, len(data), len(data), {'reason': 'signed'})
         pages = list(reader.pages)
         if not pages:
             return Outcome(None, '', KEPT, 0, len(data), len(data), {'reason': 'no pages'})

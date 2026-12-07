@@ -7,6 +7,7 @@ from .account_settings import (
     settings_page,
     update_auto_crop,
     update_inbox,
+    update_shrink,
 )
 from .dashboard import dashboard, export_csv, receipt_list
 from .detail import (
@@ -78,6 +79,7 @@ __all__ = [
     'rename_receipt_file',
     'trash_receipt',
     'update_auto_crop',
+    'update_shrink',
     'update_inbox',
     'upload_complete',
     'upload_page',

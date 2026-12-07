@@ -50,6 +50,7 @@ from .accounts import is_frozen
 from .documents import HTML, PLAIN
 from .duplicates import refresh_duplicate
 from .errors import AccountFrozenError
+from .pages import PageFile, own_file
 from .storage import get_storage
 
 logger = logging.getLogger(__name__)
@@ -123,6 +124,13 @@ class MoveResult:
     """Where the new item is."""
 
 
+def _moved_file(receipt: Receipt) -> PageFile:
+    """The file a move hands over: a shrunk file's kept original while there is one (issue #391:
+    the shrunk copy may be black and white, and the original goes when the moved receipt is
+    purged), else the stored file."""
+    return own_file(receipt).for_reading()
+
+
 def refusal(receipt: Receipt) -> str | None:
     """Why `receipt`'s file can't be moved at all, or `None` when it can: it needs a stored file
     of its own (not an email body), out of the Trash and not being read right now."""
@@ -147,7 +155,8 @@ def offers(user: Any, receipt: Receipt) -> list[MoveOffer]:
     if refusal(receipt) is not None or is_frozen(user):
         return []
     found: list[MoveOffer] = []
-    for target in document_targets.targets_for(user, receipt.content_type, receipt.size_bytes):
+    moved = _moved_file(receipt)
+    for target in document_targets.targets_for(user, moved.content_type, moved.size_bytes):
         cost = document_targets.quote(target, user)
         if cost is not None:
             found.append(MoveOffer(target, cost))
@@ -174,7 +183,8 @@ def check_move(receipt: Receipt, label: str, expected_cost: int | None) -> MoveP
         raise ValidationError(reason)
     if is_frozen(user):
         raise AccountFrozenError()
-    if target not in document_targets.targets_for(user, receipt.content_type, receipt.size_bytes):
+    moved = _moved_file(receipt)
+    if target not in document_targets.targets_for(user, moved.content_type, moved.size_bytes):
         raise ValidationError(f"{target.name} can't take this file right now.")
     cost = document_targets.quote(target, user)
     if cost is None:
@@ -188,11 +198,9 @@ def check_move(receipt: Receipt, label: str, expected_cost: int | None) -> MoveP
     return MovePlan(target, cost)
 
 
-def _read_file(receipt: Receipt) -> bytes:
+def _read_file(moved: PageFile, receipt: Receipt) -> bytes:
     try:
-        return get_storage().get_object_bytes(
-            receipt.file_key, max_bytes=max(receipt.size_bytes, 1)
-        )
+        return get_storage().get_object_bytes(moved.file_key, max_bytes=max(moved.size_bytes, 1))
     except ObjectTooLargeError, ClientError, BotoCoreError:
         logger.exception('Could not read the file of receipt %s to move it', receipt.pk)
         raise ValidationError('The file could not be read. Try again in a moment.') from None
@@ -252,12 +260,13 @@ def move_receipt(receipt: Receipt, plan: MovePlan) -> MoveResult:
         # What the receipt says now (the page it was clicked on may be older); the claim does not
         # touch these.
         current = Receipt.objects.get(pk=receipt.pk)
-        data = _read_file(current)
+        moved = _moved_file(current)
+        data = _read_file(moved, current)
         url = plan.target.receive(
             current.user,
             data=data,
-            filename=current.original_filename,
-            content_type=current.content_type,
+            filename=moved.original_filename,
+            content_type=moved.content_type,
             vendor_id=current.vendor_ref_id,
             source_label=SOURCE_LABEL,
         )
