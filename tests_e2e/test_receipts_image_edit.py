@@ -53,7 +53,7 @@ def _open_the_receipt(page: Page, server: ReceiptsServer, tmp_path, photo=_quadr
     page.goto(f'{server.url}/receipts/upload/')
     page.set_input_files('#file-input', photo(tmp_path / 'photo.png'))
     expect(page.locator('#upload-list')).to_contain_text('Uploaded')
-    page.goto(f'{server.url}/receipts/?date_range=any')
+    server.open_receipts(page)
     page.locator('#receipt-list li', has_text='Staples').first.click()
     expect(page.locator('h1')).to_contain_text('Staples')
 
@@ -257,7 +257,7 @@ def test_the_auto_crop_button_fills_the_controls_and_saves_nothing_until_save(
     checkbox.uncheck()
     page.set_input_files('#file-input', _wide_photo(tmp_path / 'photo.png'))
     expect(page.locator('#upload-list')).to_contain_text('Uploaded')
-    page.goto(f'{receipts_server.url}/receipts/?date_range=any')
+    receipts_server.open_receipts(page)
     page.locator('#receipt-list li', has_text='Staples').first.click()
     expect(page.locator('[data-edit-line]')).to_have_count(0)  # not cropped
 

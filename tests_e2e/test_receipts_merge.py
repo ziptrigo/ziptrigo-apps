@@ -67,7 +67,7 @@ def test_merge_by_hand_look_at_the_pages_and_split(
     newest, oldest = _latest_ids(receipts_server, 2)
 
     # Tick both rows: the bar appears and counts them.
-    page.goto(f'{url}/receipts/?date_range=any')
+    receipts_server.open_receipts(page)
     merge = page.locator('#merge-selected')
     expect(
         page.locator('[role=region][aria-label="Actions for the selected receipts"]')
@@ -139,7 +139,7 @@ def test_merge_by_hand_look_at_the_pages_and_split(
     assert page.locator('#receipt-preview img').get_attribute('src') == first_preview
 
     # On the dashboard it is one row, with the chip, and the folded receipt is gone.
-    page.goto(f'{url}/receipts/?date_range=any')
+    receipts_server.open_receipts(page)
     expect(page.locator(f'#receipt-{oldest}')).to_contain_text('2 pages')
     expect(page.locator(f'#receipt-{newest}')).to_have_count(0)
 
@@ -154,7 +154,7 @@ def test_merge_by_hand_look_at_the_pages_and_split(
     page.locator('#split-form button[type=submit]').click()
     expect(page.locator('body')).to_contain_text('Split 1 page into a receipt of its own.')
     expect(page.locator('#merge-banner')).to_have_count(0)
-    page.goto(f'{url}/receipts/?date_range=any')
+    receipts_server.open_receipts(page)
     expect(page.locator(f'#receipt-{newest}')).to_be_visible()
     expect(page.locator(f'#receipt-{oldest}')).not_to_contain_text('pages')
 
@@ -171,7 +171,7 @@ def test_two_receipts_that_look_like_one_are_merged_by_themselves(
         _upload(page, url, _photo(tmp_path / f'one-{token}.jpg', 'ONE', 270))
         _upload(page, url, _photo(tmp_path / f'two-{token}.jpg', 'TWO', 280))
 
-        page.goto(f'{url}/receipts/?date_range=any')
+        receipts_server.open_receipts(page)
         notice = page.locator('[id^=merge-notice-]').first
         expect(notice).to_contain_text('came in 2 parts that looked like one receipt')
         notice.get_by_role('button', name='Dismiss').click()
