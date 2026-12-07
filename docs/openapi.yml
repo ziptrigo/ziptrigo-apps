@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: ZipTrigo API
-  version: 2.29.1
+  version: 2.30.1
   description: API for every ZipTrigo app. Authenticate with a JWT from `/api/auth/login`.
 paths:
   /api/account:
@@ -2525,6 +2525,13 @@ paths:
           title: Page
           type: integer
         required: false
+      - in: query
+        name: original
+        schema:
+          default: false
+          title: Original
+          type: boolean
+        required: false
       responses:
         '200':
           description: OK
@@ -2532,7 +2539,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/FileUrlSchema'
-      description: 'A short-lived presigned URL for the original file: `attachment` (default) downloads it,
+      description: 'A short-lived presigned URL for the stored file: `attachment` (default) downloads it,
 
         `inline` is for showing it in a browser (a PDF or image; a HEIC original is shown as its JPEG
 
@@ -2541,7 +2548,12 @@ paths:
 
         A merged receipt has several files: `page` (1-based, default 1) picks one (`pages` on the
 
-        receipt lists them); a page it does not have is a 404.'
+        receipt lists them); a page it does not have is a 404.
+
+
+        `original=true` is the **original of a shrunk page** while it is kept (`pages[].shrink.
+
+        original_kept_until`), as an attachment only: 400 once it is gone or with `inline`.'
       tags:
       - Receipts
       security:
@@ -2614,6 +2626,148 @@ paths:
         the user confirmed. Amounts in different currencies are never added together: each row is a
 
         vendor (or category) in one currency, and there is one total per currency.'
+      tags:
+      - Receipts
+      security:
+      - JWTAuth: []
+  /api/receipts/shrink:
+    get:
+      operationId: apps_receipts_api_shrinking_shrink_summary
+      summary: Shrink Summary
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceiptShrinkSchema'
+      description: The account's shrink settings and how many files are never shrunk or waiting to be.
+      tags:
+      - Receipts
+      security:
+      - JWTAuth: []
+    patch:
+      operationId: apps_receipts_api_shrinking_update_shrink
+      summary: Update Shrink
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceiptShrinkSchema'
+      description: 'Change "shrink new files" and how long originals are kept (only the fields sent). Not rate
+
+        limited, like the Settings page: one row of the caller''s.'
+      tags:
+      - Receipts
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReceiptShrinkUpdateSchema'
+        required: true
+      security:
+      - JWTAuth: []
+  /api/receipts/shrink/all:
+    post:
+      operationId: apps_receipts_api_shrinking_shrink_all
+      summary: Shrink All
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceiptShrinkAllSchema'
+      description: 'Shrink every file never shrunk (what `unshrunk_count` counts): they are marked `pending` and
+
+        shrunk in the background, a few at a time; a receipt''s `pages[].shrink` shows each result.
+
+        Files already shrunk, kept as they were, failed or undone are left alone. With
+
+        `original_retention_days` at 0 every original is deleted as soon as its file is shrunk, with no
+
+        undo: ask the person first. `RECEIPTS_SHRINK_ALL_USER` is spent only when there is something
+
+        to shrink (`count` 0 otherwise).'
+      tags:
+      - Receipts
+      security:
+      - JWTAuth: []
+  /api/receipts/receipts/{receipt_id}/pages/{number}/shrink:
+    post:
+      operationId: apps_receipts_api_shrinking_shrink_page
+      summary: Shrink Page
+      parameters:
+      - in: path
+        name: receipt_id
+        schema:
+          format: uuid
+          title: Receipt Id
+          type: string
+        required: true
+      - in: path
+        name: number
+        schema:
+          title: Number
+          type: integer
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceiptSchema'
+      description: 'Shrink page `number` (1-based) of a receipt and return the receipt: the page''s `shrink` is
+
+        `pending` until the server has done it (read the receipt again a few seconds later). 400 for a
+
+        receipt in the Trash or being read, a file already shrunk or being shrunk, or one that is not an
+
+        image or a PDF; 404 for a page the receipt does not have. `RECEIPTS_SHRINK_USER` is charged
+
+        after those refusals. The page is the one at that number now: a reorder or merge since the
+
+        receipt was read shrinks whichever file is page `number` then (free, and undoable).'
+      tags:
+      - Receipts
+      security:
+      - JWTAuth: []
+  /api/receipts/receipts/{receipt_id}/pages/{number}/shrink/undo:
+    post:
+      operationId: apps_receipts_api_shrinking_undo_shrink
+      summary: Undo Shrink
+      parameters:
+      - in: path
+        name: receipt_id
+        schema:
+          format: uuid
+          title: Receipt Id
+          type: string
+        required: true
+      - in: path
+        name: number
+        schema:
+          title: Number
+          type: integer
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceiptSchema'
+      description: 'Put the kept original of page `number` back (with its crop) and return the receipt; the
+
+        shrunk file is deleted. 400 when the original is no longer kept, or the receipt is in the Trash
+
+        or being read; 404 for a page the receipt does not have. Not rate limited (one row).'
       tags:
       - Receipts
       security:
@@ -11348,7 +11502,7 @@ components:
 
         file **as it was uploaded** (what duplicates are found by), so it does not match the stored
 
-        file of a shrunk page.'
+        file of a shrunk page. `shrink` says what came of shrinking it (`null` when it never was).'
       properties:
         number:
           title: Number
@@ -11365,13 +11519,93 @@ components:
         sha256:
           title: Sha256
           type: string
+        shrink:
+          anyOf:
+          - $ref: '#/components/schemas/ReceiptPageShrinkSchema'
+          - type: 'null'
       required:
       - number
       - original_filename
       - content_type
       - size_bytes
       - sha256
+      - shrink
       title: ReceiptPageSchema
+      type: object
+    ReceiptPageShrinkSchema:
+      description: 'What shrinking a page''s file came to; `null` on a page never shrunk.
+
+
+        `state`: `pending` (queued: it is done in a moment on the server), `shrunk` (the stored file is
+
+        the smaller one), `kept` (it would have come out no smaller, so it was kept as it is), `failed`
+
+        (it could not be shrunk; it can be tried again) or `undone` (the original was put back).
+
+        `kind` (with `shrunk`): `bw` (black and white), `gray`, `color`, `pdf_reencoded` (scanned pages
+
+        re-encoded) or `pdf_lossless` (a PDF rewritten without loss); `kept` for a `kept` page, empty
+
+        for `pending` and `failed`. `from_bytes` / `to_bytes` are the sizes before and after, and `at`
+
+        when that happened (for `pending`, when it was asked for). An `undone` page keeps the `kind`,
+
+        sizes and `at` of the shrink that was undone. While the original is still kept, `original_kept_until` says until when
+
+        and `original_size_bytes` its size: download it with `GET /receipts/{id}/file?page=N&original=
+
+        true`, or put it back with `POST /receipts/{id}/pages/{N}/shrink/undo`. Both are `null` once it
+
+        is gone.'
+      properties:
+        state:
+          enum:
+          - pending
+          - shrunk
+          - kept
+          - failed
+          - undone
+          title: State
+          type: string
+        kind:
+          title: Kind
+          type: string
+        from_bytes:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: From Bytes
+        to_bytes:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: To Bytes
+        at:
+          anyOf:
+          - format: date-time
+            type: string
+          - type: 'null'
+          title: At
+        original_kept_until:
+          anyOf:
+          - format: date-time
+            type: string
+          - type: 'null'
+          title: Original Kept Until
+        original_size_bytes:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Original Size Bytes
+      required:
+      - state
+      - kind
+      - from_bytes
+      - to_bytes
+      - at
+      - original_kept_until
+      - original_size_bytes
+      title: ReceiptPageShrinkSchema
       type: object
     ReceiptSchema:
       description: 'One receipt, as every read and write endpoint returns it.
@@ -11928,6 +12162,69 @@ components:
       - total
       - average
       title: ReceiptReportTotalSchema
+      type: object
+    ReceiptShrinkSchema:
+      description: 'The account''s shrink settings and where its files stand.
+
+
+        `shrink_new_files`: a new photo or PDF is shrunk once it has been read. `original_retention_days`
+
+        (0 to 365): how long the original of a shrunk file is kept (and billed as storage) so it can be
+
+        put back; 0 deletes it at once, with no undo. `unshrunk_count`: the files `POST /shrink/all`
+
+        would shrink (never shrunk; not in the Trash, being read, an email body or a file that could
+
+        not be read); `pending_count`: the files waiting to be shrunk.'
+      properties:
+        shrink_new_files:
+          title: Shrink New Files
+          type: boolean
+        original_retention_days:
+          title: Original Retention Days
+          type: integer
+        unshrunk_count:
+          title: Unshrunk Count
+          type: integer
+        pending_count:
+          title: Pending Count
+          type: integer
+      required:
+      - shrink_new_files
+      - original_retention_days
+      - unshrunk_count
+      - pending_count
+      title: ReceiptShrinkSchema
+      type: object
+    ReceiptShrinkUpdateSchema:
+      additionalProperties: false
+      description: 'Body for `PATCH /shrink`; only the fields present are applied, an explicit `null` means
+
+        unchanged. A new `original_retention_days` also moves the dates of the originals kept now.'
+      properties:
+        shrink_new_files:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Shrink New Files
+        original_retention_days:
+          anyOf:
+          - maximum: 365
+            minimum: 0
+            type: integer
+          - type: 'null'
+          title: Original Retention Days
+      title: ReceiptShrinkUpdateSchema
+      type: object
+    ReceiptShrinkAllSchema:
+      description: 'Answer of `POST /shrink/all`: how many files were queued (0 when nothing was left).'
+      properties:
+        count:
+          title: Count
+          type: integer
+      required:
+      - count
+      title: ReceiptShrinkAllSchema
       type: object
     UploadTicketSchema:
       description: 'What a client needs to upload one file: `PUT` the bytes to `url` with exactly these

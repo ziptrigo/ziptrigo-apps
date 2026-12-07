@@ -92,15 +92,22 @@ def original_download_url(receipt: Receipt, page: int = 1) -> str:
     Raises:
         ValidationError: the page keeps no original (any more).
     """
+    return original_download(receipt, page)[0]
+
+
+def original_download(receipt: Receipt, page: int = 1) -> tuple[str, str]:
+    """`original_download_url` and the name the original downloads under.
+
+    Raises:
+        ValidationError: the page keeps no original (any more).
+    """
     found = page_file(receipt, page)
     _require_available(receipt)
     if not found.kept_file_key:
         raise ValidationError('The original of this file is no longer kept.')
-    return get_storage().presigned_get_url(
-        found.kept_file_key,
-        found.kept_filename or default_name_for(found.kept_content_type),
-        disposition='attachment',
-    )
+    name = found.kept_filename or default_name_for(found.kept_content_type)
+    url = get_storage().presigned_get_url(found.kept_file_key, name, disposition='attachment')
+    return url, name
 
 
 def original_preview_url(receipt: Receipt, page: PageFile) -> str | None:

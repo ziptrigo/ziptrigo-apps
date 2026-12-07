@@ -27,6 +27,12 @@ from .receipt import (
     ReceiptSplitSchema,
     ReceiptUpdateSchema,
 )
+from .shrink import (
+    ReceiptPageShrinkSchema,
+    ReceiptShrinkAllSchema,
+    ReceiptShrinkSchema,
+    ReceiptShrinkUpdateSchema,
+)
 from .upload import ReceiptUploadStartSchema, UploadTicketSchema
 from .vendor import (
     MAX_MERGE_IDS,
@@ -38,6 +44,10 @@ from .vendor import (
 )
 
 __all__ = [
+    'ReceiptPageShrinkSchema',
+    'ReceiptShrinkAllSchema',
+    'ReceiptShrinkSchema',
+    'ReceiptShrinkUpdateSchema',
     'MAX_MERGE_IDS',
     'CategoryNameSchema',
     'CategoryOrderSchema',

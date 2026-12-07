@@ -154,6 +154,8 @@ inv receipts vendor-merge local <keep-id> <id>... [--yes]
 inv receipts merge local <id> <id>... [--keep <id> --read-again --yes]   # fold receipts into the first one as its pages (issue #383); --read-again asks the price first
 inv receipts split local <id> <page>... [--yes]  # take pages 2 and up out again, each a receipt of its own
 inv receipts reorder local <id> <page>...        # put the pages in another order, e.g. `2 1 3` (nothing is read or charged)
+inv receipts shrink local <id> [--page 2] | shrink-undo local <id> [--page 2] | download-original local <id> [--page 2 --out DIR --force]   # issue #391
+inv receipts shrink-settings local [--new-files/--no-new-files --keep-days 30] | shrink-all local [--yes]   # shrink-all asks first, saying whether originals are kept
 inv receipts inbox local                        # the address receipts can be emailed to
 inv receipts regenerate local [--yes]           # retire the address and issue a new one
 inv shorturl login local <email>                # password: prompt, or SHORTURL_PASSWORD
@@ -2217,7 +2219,9 @@ merge) and never 403, **409** for a vendor rename that clashes with another vend
 **429** from the site-wide `RateLimitExceeded` handler with `Retry-After`. The rate limits are the
 web's, so the budgets are shared: `RECEIPTS_UPLOAD_USER` (`POST /uploads`),
 `RECEIPTS_UPLOAD_COMPLETE_USER` (`.../complete`), `RECEIPTS_REPROCESS_USER`, `RECEIPTS_EXPORT_USER`
-`RECEIPTS_REGENERATE_USER`, for `GET /reports` (issue #351, receipts by vendor or category: see
+`RECEIPTS_REGENERATE_USER`, for the shrink endpoints (issue #391: `POST /receipts/{id}/pages/{n}/shrink`, `.../undo`,
+`GET|PATCH /shrink`, `POST /shrink/all`, `GET /receipts/{id}/file?original=true`; see "Receipts" > "Shrinking stored
+files" > "API and CLI") `RECEIPTS_SHRINK_USER` and `RECEIPTS_SHRINK_ALL_USER`, for `GET /reports` (issue #351, receipts by vendor or category: see
 "Receipts" > "Reports") `RECEIPTS_REPORT_USER` and, for `POST /receipts/merge` and `POST
 /receipts/{id}/split` (issue #383, see "Receipts" > "Merging receipts"), `RECEIPTS_MERGE_USER` (a
 merge that also reads the receipt again spends `RECEIPTS_REPROCESS_USER` too), for `POST /receipts/{id}/pages/reorder`
@@ -5108,9 +5112,9 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     crop is still merged, a manual one is not), `apps/billing/tests/test_costs_page.py`, `admin/tests/test_receipts.py`, the Playwright
     `tests_e2e/test_receipts_image_edit.py` (auto-crop at upload, the button, Save and Reset; the e2e fake AI finds a receipt only in a 320 x 240
     photo, `receipts_fakes.AUTOCROP_PHOTO_SIZE`); AI cases RCPT-90 to RCPT-94, BILL-35, ADM-20.
-- **Shrinking stored files** (issue #391, PRs 1 and 2 of 3: the engine, the automatic shrink, undo, re-cropping, the
+- **Shrinking stored files** (issue #391, all three PRs: the engine, the automatic shrink, undo, re-cropping, the
   expiry of originals, the page's line and the settings section (PR 1); the Shrink file button, the bulk shrink, the
-  Costs line and the admin (PR 2); PR 3 is the API and CLI. `services/shrink_engine.py`, `services/shrinking.py`, `models/kept.py`, migration
+  Costs line and the admin (PR 2); the JWT API and the CLI (PR 3). `services/shrink_engine.py`, `services/shrinking.py`, `models/kept.py`, migration
   `0013_shrink`; the plan is the comment on issue #391, the review the comment on PR #392). A page's file is made smaller
   to save storage and **the original is kept for a while so it can be undone**.
   - *The engine* (`shrink_engine.py`, **pure Pillow + pypdf, no Django and no app import**: it runs in the sandboxed
@@ -5216,6 +5220,22 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     race leaves nothing). Costs page: **Shrink files to save storage**,
     free. Admin: `ShrinkFilter` (by the first page's state, or "Never shrunk") on `ReceiptAdmin`, a **Shrink** and
     **Kept until** column on the pages inline, `shrink_new_files` and `original_retention_days` on the accounts list.
+  - *API and CLI* (PR 3; `api/shrinking.py`, `schemas/shrink.py`; OpenAPI 2.30.0, additive). Every page of a receipt
+    (`pages[]`, so the list too) has `shrink`: `null` never shrunk, else `{state, kind, from_bytes, to_bytes, at,
+    original_kept_until, original_size_bytes}` (the last two `null` once the original is gone; `schemas.receipt.
+    shrink_data`). `POST /receipts/{id}/pages/{n}/shrink` (`check_request` with no token, then `RECEIPTS_SHRINK_USER`,
+    then `request_shrink`; answers the receipt with the page `pending`; 400 the refusals, 404 a page it doesn't have)
+    and `POST .../shrink/undo` (400 nothing kept, not rate limited); `GET /receipts/{id}/file?original=true` (the kept
+    original as an attachment, its own name; 400 once gone or with `inline`, 402 frozen); `GET|PATCH /shrink`
+    (`shrink_new_files`, `original_retention_days` 0-365 -- a 422 outside, `extra='forbid'`, `null` unchanged --,
+    `unshrunk_count`, `pending_count`) and `POST /shrink/all` (`{count}`; `RECEIPTS_SHRINK_ALL_USER` only when there
+    is something to shrink). CLI (`admin/receipts.py`): `shrink`, `shrink-undo`, `download-original` (no API token on the
+    storage URL, `.part` then rename, refuses to overwrite without `--force`), `shrink-settings`, `shrink-all` (asks,
+    saying plainly when the originals are deleted at once); `get` shows each page's shrink. Tests:
+    `test_api_shrink.py`, `admin/tests/test_receipts.py`; AI case RCPT-100. A shrink by number has no file check (a
+    reorder in between shrinks the file that is page N then: free and undoable). `update_settings` computes the shift of
+    the kept originals' dates from the account row read under `select_for_update`, so two changes at once can't both
+    shift by the same difference.
   - *Tests*: `test_shrink_engine.py` (synthetic clean, noisy, faint, 1-bit, narrow receipts and scanned, multi-page,
     rotated, text, mixed, signed and encrypted PDFs; `shrink_samples.py`), `test_shrinking.py`, `test_views_shrink.py`,
     `test_shrink_command.py`, `test_views_move.py::TestAShrunkFile`, `test_inbound.py::TestAutoCrop`. Receipts tests run

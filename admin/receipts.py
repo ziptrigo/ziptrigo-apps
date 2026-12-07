@@ -571,11 +571,15 @@ def receipts_get(environment: EnvironmentAnnotation, receipt_id: str):
             console.print(f'[cyan]{label}:[/cyan] {value}', highlight=False)
     if receipt.get('page_count', 1) > 1:
         for page in receipt['pages']:
+            shrink = _shrink_text(page.get('shrink'))
             console.print(
                 f'  [cyan]Page {page["number"]}:[/cyan] {escape(page["original_filename"])} '
-                f'({page["content_type"]}, {page["size_bytes"]} bytes)',
+                f'({page["content_type"]}, {page["size_bytes"]} bytes)'
+                + (f'; {escape(shrink)}' if shrink else ''),
                 highlight=False,
             )
+    elif receipt.get('pages') and (shrink := _shrink_text(receipt['pages'][0].get('shrink'))):
+        console.print(f'[cyan]Shrink:[/cyan] {escape(shrink)}', highlight=False)
 
 
 @app.command(name='export')
@@ -1036,6 +1040,242 @@ def receipts_reorder(
     _say(f'{receipt["id"]} now has its pages in this order:')
     for page in receipt['pages']:
         _say(f'  Page {page["number"]}: {page["original_filename"] or "email body"}')
+
+
+_SHRINK_KINDS = {
+    'bw': 'black and white',
+    'gray': 'grayscale',
+    'color': 'color',
+    'pdf_reencoded': 'scanned pages re-encoded',
+    'pdf_lossless': 'PDF optimized',
+}
+
+
+def _shrink_text(shrink: dict | None) -> str:
+    """What shrinking a page came to, in words (issue #391); empty for a page never shrunk."""
+    if not shrink:
+        return ''
+    state = shrink['state']
+    if state == 'shrunk':
+        kind = _SHRINK_KINDS.get(shrink.get('kind') or '', '')
+        text = f'shrunk from {_size_text(shrink["from_bytes"] or 0)} to {_size_text(shrink["to_bytes"] or 0)}'
+        text += f' ({kind})' if kind else ''
+        if shrink.get('original_kept_until'):
+            text += f'; original kept until {shrink["original_kept_until"][:10]}'
+        return text
+    return {
+        'pending': 'waiting to be shrunk',
+        'kept': 'kept as it was (it would come out no smaller)',
+        'failed': 'could not be shrunk',
+        'undone': 'shrink undone',
+    }.get(state, state)
+
+
+def _shrink_page_url(receipt_id: str, page: int, suffix: str = '') -> str:
+    return api_url(f'/receipts/receipts/{receipt_id}/pages/{page}/shrink{suffix}')
+
+
+@app.command(name='shrink')
+def receipts_shrink(
+    environment: EnvironmentAnnotation,
+    receipt_id: str,
+    page: int = typer.Option(1, '--page', min=1, help='Which page of a merged receipt.'),
+):
+    """
+    Shrink a receipt's file to save storage (free). It is done on the server in a moment; the
+    original is kept for the days of `shrink-settings` so it can be put back with `shrink-undo`.
+
+    Example:
+        receipts shrink local 1b6e2f4a-... --page 2
+    """
+    select_environment(environment)
+    response = _request('post', _shrink_page_url(receipt_id, page), headers=get_headers(CLI))
+    _raise_for_api_error(response)
+    _say(
+        f'Page {page} of {receipt_id} is being shrunk. Run `receipts get {environment} '
+        f'{receipt_id}` in a moment to see the result.'
+    )
+
+
+@app.command(name='shrink-undo')
+def receipts_shrink_undo(
+    environment: EnvironmentAnnotation,
+    receipt_id: str,
+    page: int = typer.Option(1, '--page', min=1, help='Which page of a merged receipt.'),
+):
+    """
+    Put the kept original of a shrunk file back (with its crop); the shrunk file is deleted.
+
+    Example:
+        receipts shrink-undo local 1b6e2f4a-...
+    """
+    select_environment(environment)
+    response = _request(
+        'post', _shrink_page_url(receipt_id, page, '/undo'), headers=get_headers(CLI)
+    )
+    _raise_for_api_error(response)
+    stored = response.json()['pages'][page - 1]
+    _say(
+        f'The original is back: page {page} is {stored["original_filename"] or "the file"} '
+        f'({_size_text(stored["size_bytes"])}).'
+    )
+
+
+@app.command(name='download-original')
+def receipts_download_original(
+    environment: EnvironmentAnnotation,
+    receipt_id: str,
+    page: int = typer.Option(1, '--page', min=1, help='Which page of a merged receipt.'),
+    out: str | None = typer.Option(
+        None,
+        '--out',
+        help='Where to save it: a file, or a folder (an existing one, or one ending in /, which '
+        'is created); default: its own name here.',
+    ),
+    force: bool = typer.Option(False, '--force', help='Overwrite a file that is already there.'),
+):
+    """
+    Download the original of a shrunk file while it is kept.
+
+    Example:
+        receipts download-original local 1b6e2f4a-... --out ./originals/
+    """
+    import requests
+
+    select_environment(environment)
+    headers = get_headers(CLI)
+    receipt = _request('get', api_url(f'/receipts/receipts/{receipt_id}'), headers=headers)
+    _raise_for_api_error(receipt)
+    pages = receipt.json().get('pages') or []
+    shrink = pages[page - 1].get('shrink') if page <= len(pages) else None
+    expected = (shrink or {}).get('original_size_bytes')
+    info = _request(
+        'get',
+        api_url(f'/receipts/receipts/{receipt_id}/file'),
+        params={'original': 'true', 'page': page},
+        headers=headers,
+    )
+    _raise_for_api_error(info)
+    ticket = info.json()
+    name = Path(ticket['filename']).name or 'original'
+    if out is None:
+        target = Path(name)
+    elif out.endswith(('/', '\\')) or Path(out).is_dir():
+        Path(out).mkdir(parents=True, exist_ok=True)
+        target = Path(out) / name
+    else:
+        target = Path(out)
+    if target.exists() and not force:
+        raise _fail(f'{target} already exists; use --force to overwrite it.')
+    partial = target.with_name(f'.{target.name}.part')
+    try:
+        # A presigned storage URL: never send the API token there.
+        response = _request('get', ticket['url'], stream=True)
+        if not response.ok:
+            raise _fail(f'The download from storage failed ({response.status_code}).')
+        size = 0
+        with partial.open('wb') as fh:
+            for chunk in response.iter_content(chunk_size=DOWNLOAD_CHUNK_BYTES):
+                fh.write(chunk)
+                size += len(chunk)
+        if expected is not None and size != expected:
+            raise _fail(f'Download failed: received {size} bytes, expected {expected}.')
+        partial.replace(target)
+    except (requests.exceptions.RequestException, OSError) as e:
+        partial.unlink(missing_ok=True)
+        raise _fail(f'Download failed: {e}') from e
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
+    _say(f'Saved {target}.')
+
+
+@app.command(name='shrink-settings')
+def receipts_shrink_settings(
+    environment: EnvironmentAnnotation,
+    new_files: bool | None = typer.Option(
+        None, '--new-files/--no-new-files', help='Shrink new files once they have been read.'
+    ),
+    keep_days: int | None = typer.Option(
+        None,
+        '--keep-days',
+        min=0,
+        max=365,
+        help='How long the original of a shrunk file is kept (0: deleted at once, no undo).',
+    ),
+):
+    """
+    Show the shrink settings and how many files are not shrunk yet; change them with the options.
+
+    Example:
+        receipts shrink-settings local --keep-days 10
+    """
+    select_environment(environment)
+    changes = {
+        key: value
+        for key, value in (('shrink_new_files', new_files), ('original_retention_days', keep_days))
+        if value is not None
+    }
+    if changes:
+        response = _request(
+            'patch', api_url('/receipts/shrink'), json=changes, headers=get_headers(CLI)
+        )
+    else:
+        response = _request('get', api_url('/receipts/shrink'), headers=get_headers(CLI))
+    _raise_for_api_error(response)
+    data = response.json()
+    days = data['original_retention_days']
+    _say(f'Shrink new files: {"on" if data["shrink_new_files"] else "off"}')
+    _say(
+        f'Keep originals for: {days} day{"" if days == 1 else "s"}'
+        + (' (deleted at once, no undo)' if days == 0 else '')
+    )
+    _say(f'Never shrunk: {data["unshrunk_count"]}; waiting to be shrunk: {data["pending_count"]}')
+
+
+@app.command(name='shrink-all')
+def receipts_shrink_all(
+    environment: EnvironmentAnnotation,
+    yes: bool = typer.Option(False, '--yes', '-y', help="Don't ask first."),
+):
+    """
+    Shrink every file never shrunk (free), in the background. Asks first, saying how many and
+    whether the originals are kept.
+
+    Example:
+        receipts shrink-all local
+    """
+    select_environment(environment)
+    headers = get_headers(CLI)
+    summary = _request('get', api_url('/receipts/shrink'), headers=headers)
+    _raise_for_api_error(summary)
+    data = summary.json()
+    count = data['unshrunk_count']
+    if not count:
+        _say('There is nothing left to shrink.')
+        return
+    days = data['original_retention_days']
+    keeping = (
+        f'The originals are kept {days} day{"" if days == 1 else "s"} '
+        'so each file can be put back with `shrink-undo`.'
+        if days
+        else 'Keep originals for is 0 days: every original is deleted as soon as its file is '
+        'shrunk, with no undo.'
+    )
+    _say(keeping)
+    if not yes and not typer.confirm(f'Shrink {count} file{"" if count == 1 else "s"}?'):
+        logger.info('Cancelled.')
+        raise typer.Exit(1)
+    response = _request('post', api_url('/receipts/shrink/all'), headers=headers)
+    _raise_for_api_error(response)
+    done = response.json()['count']
+    if not done:
+        _say('There is nothing left to shrink.')
+        return
+    _say(
+        f'Shrinking {done} file{"" if done == 1 else "s"} in the background; '
+        f'`receipts get {environment} <id>` shows each result.'
+    )
 
 
 @app.command(name='inbox')
