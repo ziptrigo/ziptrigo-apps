@@ -15,6 +15,7 @@ from apps.vendors.models import Vendor
 
 from .category import ReceiptCategory
 from .inbound import InboundEmail
+from .kept import KeptOriginal
 
 if TYPE_CHECKING:
     from django.db.models import Manager
@@ -94,7 +95,7 @@ EXTRACTED_FIELDS = (
 )
 
 
-class Receipt(models.Model):
+class Receipt(KeptOriginal):
     """One receipt or invoice: one stored file (an upload, an API upload, an email attachment, or
     an email body) and what was extracted from it.
 

@@ -133,6 +133,19 @@ class ReceiptsConfig(AppConfig):
         )
         register_job(
             JobSpec(
+                name='receipts.purge_shrunk_originals',
+                func=jobs.purge_shrunk_originals,
+                description=(
+                    'Deletes the originals of shrunk receipt files once they have been kept '
+                    'for the number of days the account chose, after which the shrink can '
+                    'no longer be undone.'
+                ),
+                interval=timedelta(hours=24),
+                lease=timedelta(hours=1),
+            )
+        )
+        register_job(
+            JobSpec(
                 name='receipts.cleanup_uploads',
                 func=jobs.cleanup_uploads,
                 description=(

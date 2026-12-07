@@ -220,6 +220,9 @@ class PreparedInput:
     text: str = ''
     images: list[bytes] = field(default_factory=list)
     preview_jpeg: bytes | None = None
+    shrunk: dict | None = None
+    """For a shrink request (Receipts, issue #391): what was done (`shrink_engine.Outcome.as_dict`);
+    the shrunk file is `images[0]`, and `images` is empty when the file is kept as it is."""
 
 
 def sniff_content_type(data: bytes, *, allow_text: bool = False) -> str | None:
@@ -601,6 +604,117 @@ def _render_pdf_pages(data: bytes, max_pages: int) -> list[bytes]:
         pdf.close()
 
 
+# -- Shrinking a stored file (issue #391) -------------------------------------------------------
+#
+# The work is `shrink_engine.py`'s (Pillow and pypdf, no Django). This file is run as a script by
+# the child (`python -I`, so its directory is not on `sys.path`): the engine is loaded by its path,
+# or, in a process that has the app loaded, imported normally (so a test that changes one of its
+# constants changes what runs here).
+
+_ENGINE_MODULE = 'apps.receipts.services.shrink_engine'
+
+
+def _shrink_engine():
+    import importlib
+    import importlib.util
+
+    if 'apps.receipts.services' in sys.modules:
+        return importlib.import_module(_ENGINE_MODULE)
+    found = sys.modules.get('receipts_shrink_engine')
+    if found is not None:
+        return found
+    spec = importlib.util.spec_from_file_location(
+        'receipts_shrink_engine', Path(__file__).resolve().with_name('shrink_engine.py')
+    )
+    if spec is None or spec.loader is None:
+        raise ImportError('shrink_engine.py could not be found.')
+    module = importlib.util.module_from_spec(spec)
+    sys.modules['receipts_shrink_engine'] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _shrink_work_side(
+    edit: tuple[int, float, tuple[float, float, float, float]] | None, target: int
+) -> int:
+    """`_work_side` for a shrink: long enough that a crop still comes out at `target` pixels (the
+    engine's `MAX_LONG_EDGE_PX`), at most three times that."""
+    if not edit:
+        return target
+    _, _, (_, _, w, h) = edit
+    return round(min(3 * target, max(target, target / max(w, h))))
+
+
+def _image_for_shrinking(
+    data: bytes, image_edit: dict | None, target: int
+) -> tuple[Image.Image, float | None]:
+    """The stored image decoded, oriented, flattened onto white and cut and turned by its edit (the
+    very steps the AI path and the browser use), at most a little over `target` pixels on the long
+    edge, and its resolution in dots per inch (`None` when the file doesn't say), scaled with it."""
+    edit = _clean_image_edit(image_edit)
+    _ensure_heif()
+    try:
+        image = Image.open(io.BytesIO(data))
+        full_w, full_h = image.size
+        if full_w * full_h > MAX_IMAGE_PIXELS:
+            raise DocumentTooComplexError('The image is too large to read.')
+        dpi_info = image.info.get('dpi')
+        dpi = None
+        if isinstance(dpi_info, tuple) and dpi_info:
+            try:
+                dpi = float(dpi_info[0])
+            except TypeError, ValueError:
+                dpi = None
+        work_side = _shrink_work_side(edit, target)
+        if image.format == 'JPEG':
+            image.draft('RGB', (work_side, work_side))
+        image.load()
+        if image.mode in ('1', 'P', 'PA'):
+            image.thumbnail((2 * work_side, 2 * work_side), Image.Resampling.NEAREST)
+            has_alpha = image.mode == 'PA' or 'transparency' in image.info
+            image = image.convert('RGBA' if has_alpha else 'RGB')
+        image.thumbnail((work_side, work_side), Image.Resampling.BOX)
+        if dpi is not None:
+            dpi *= max(image.size) / max(full_w, full_h)
+        image = ImageOps.exif_transpose(image) or image
+        if image.mode in ('RGBA', 'LA'):
+            rgba = image.convert('RGBA')
+            flattened = Image.new('RGB', rgba.size, (255, 255, 255))
+            flattened.paste(rgba, mask=rgba.getchannel('A'))
+            image = flattened
+        elif image.mode not in ('RGB', 'L'):
+            image = image.convert('RGB')
+        if edit:
+            image = _apply_image_edit(image.convert('RGB'), edit)
+        return image, dpi
+    except UnreadableDocumentError:
+        raise
+    except _IMAGE_ERRORS as exc:
+        raise UnreadableDocumentError(f'The image could not be read: {exc}') from exc
+
+
+def _shrink(data: bytes, content_type: str, image_edit: dict | None) -> PreparedInput:
+    """Shrink `data` (see `prepare_input`'s `shrink`)."""
+    engine = _shrink_engine()
+    if content_type in IMAGE_TYPES:
+        image, dpi = _image_for_shrinking(data, image_edit, engine.MAX_LONG_EDGE_PX)
+        outcome = engine.shrink_image(image, dpi=dpi, from_bytes=len(data))
+    elif content_type == PDF:
+        try:
+            outcome = engine.shrink_pdf(data)
+        except MemoryError:
+            raise
+        except Exception as exc:  # pypdf and Pillow raise a wide variety of errors on bad files
+            if _caused_by_memory_error(exc):
+                raise DocumentTooComplexError(_OVER_MEMORY) from exc
+            raise UnreadableDocumentError(f'The PDF could not be shrunk: {exc}') from exc
+    else:
+        raise UnsupportedDocumentError(f'Cannot shrink {content_type or "this file type"}.')
+    return PreparedInput(
+        images=[outcome.data] if outcome.data is not None else [], shrunk=outcome.as_dict()
+    )
+
+
 # -- HTML / text --------------------------------------------------------------------------------
 
 _SKIP_TAGS = frozenset({'script', 'style', 'head', 'title', 'noscript', 'template', 'svg'})
@@ -681,6 +795,7 @@ def prepare_input(
     max_pdf_pages: int = 5,
     image_edit: dict | None = None,
     locate: bool = False,
+    shrink: bool = False,
     timeout: float | None = None,
 ) -> PreparedInput:
     """Prepare `data` (of the detected `content_type`) for the AI. `image_edit` (a crop and a
@@ -695,14 +810,24 @@ def prepare_input(
     subclass) for one over the budget, `UnsupportedDocumentError` for a type it doesn't handle and
     `DocumentChildError` when the failure says nothing about the file (the caller retries).
     `timeout` (seconds) replaces the child's wall-clock budget for this call (a request that
-    can't wait the usual `RECEIPTS_DOCUMENT_TIMEOUT_SECONDS`: the auto-crop button)."""
+    can't wait the usual `RECEIPTS_DOCUMENT_TIMEOUT_SECONDS`: the auto-crop button).
+
+    `shrink` (issue #391) does not prepare anything for the AI: it shrinks the stored file to save
+    storage (`shrink_engine`, with `image_edit` baked into an image) and answers `shrunk` (what was
+    done) with the new file as `images[0]` (no image when the file is kept as it is). Only images
+    and PDFs can be shrunk (`UnsupportedDocumentError` otherwise)."""
     if content_type not in _SUPPORTED_TYPES:
         raise UnsupportedDocumentError(f'Cannot read {content_type or "this file type"}.')
     from django.conf import settings
 
     if not getattr(settings, 'RECEIPTS_DOCUMENT_SANDBOX', True):
         return _prepare_guarded(
-            data, content_type, max_pdf_pages=max_pdf_pages, image_edit=image_edit, locate=locate
+            data,
+            content_type,
+            max_pdf_pages=max_pdf_pages,
+            image_edit=image_edit,
+            locate=locate,
+            shrink=shrink,
         )
     return _prepare_in_child(
         data,
@@ -710,6 +835,7 @@ def prepare_input(
         max_pdf_pages=max_pdf_pages,
         image_edit=image_edit,
         locate=locate,
+        shrink=shrink,
         memory_mb=getattr(settings, 'RECEIPTS_DOCUMENT_MEMORY_MB', DOCUMENT_MEMORY_MB),
         cpu_seconds=getattr(settings, 'RECEIPTS_DOCUMENT_CPU_SECONDS', DOCUMENT_CPU_SECONDS),
         timeout=timeout
@@ -741,6 +867,7 @@ def _prepare_guarded(
     max_pdf_pages: int = 5,
     image_edit: dict | None = None,
     locate: bool = False,
+    shrink: bool = False,
 ) -> PreparedInput:
     """`_prepare_unsandboxed` with what a library throws mapped to this module's errors, the one
     place that decides it: the child (production) and the in-process path (tests) both call this,
@@ -750,7 +877,12 @@ def _prepare_guarded(
     (`UnreadableDocumentError`)."""
     try:
         return _prepare_unsandboxed(
-            data, content_type, max_pdf_pages=max_pdf_pages, image_edit=image_edit, locate=locate
+            data,
+            content_type,
+            max_pdf_pages=max_pdf_pages,
+            image_edit=image_edit,
+            locate=locate,
+            shrink=shrink,
         )
     except UnsupportedDocumentError, DocumentTooComplexError:
         raise
@@ -773,8 +905,11 @@ def _prepare_unsandboxed(
     max_pdf_pages: int = 5,
     image_edit: dict | None = None,
     locate: bool = False,
+    shrink: bool = False,
 ) -> PreparedInput:
     """The work of `prepare_input`, in this process and under no budget."""
+    if shrink:
+        return _shrink(data, content_type, image_edit)
     if content_type in IMAGE_TYPES and locate:
         return PreparedInput(images=[_normalize_image(data, max_side=LOCATE_MAX_SIDE_PX)])
     if content_type in IMAGE_TYPES:
@@ -810,9 +945,11 @@ def _prepare_unsandboxed(
 # -- The child process --------------------------------------------------------------------------
 #
 # Protocol: the parent writes one JSON line (`content_type`, `max_pdf_pages`, `memory_mb`,
-# `cpu_seconds` and, for an image the user cropped or rotated, `image_edit`) and then the file's
-# bytes to the child's stdin; once its limits are set the child
-# writes `_STARTED_MARKER`, and it then answers one JSON document on stdout: `{"ok": {"text", "images": [base64], "preview_jpeg": base64 | null}}` or
+# `cpu_seconds` and, for an image the user cropped or rotated, `image_edit`; `locate` and `shrink`
+# for auto-crop and for shrinking the stored file) and then the file's bytes to the child's stdin;
+# once its limits are set the child writes `_STARTED_MARKER`, and it then answers one JSON document
+# on stdout: `{"ok": {"text", "images": [base64], "preview_jpeg": base64 | null, "shrunk": {...} |
+# null}}` or
 # `{"error": "unreadable" | "too_complex" | "unsupported" | "failed", "message"}`. Anything else (a
 # non-zero exit, a signal, no or malformed output) means the child died; `_prepare_in_child` tells
 # a death that means "over the budget" from the rest.
@@ -909,6 +1046,7 @@ def _prepare_in_child(
     command: list[str] | None = None,
     image_edit: dict | None = None,
     locate: bool = False,
+    shrink: bool = False,
 ) -> PreparedInput:
     """Run `_prepare_guarded` in a child process; see the module docstring. `command` replaces the
     child's command line (tests only)."""
@@ -922,6 +1060,8 @@ def _prepare_in_child(
         request['image_edit'] = image_edit
     if locate:
         request['locate'] = True
+    if shrink:
+        request['shrink'] = True
     command = command or [sys.executable, '-I', str(Path(__file__).resolve())]
     # Only what the interpreter and its libraries need: no keys, tokens or database credentials in
     # a process that decodes files strangers sent.
@@ -1004,6 +1144,7 @@ def _prepare_in_child(
                     if ok['preview_jpeg'] is not None
                     else None
                 ),
+                shrunk=ok.get('shrunk'),
             )
         except ValueError as exc:  # invalid base64 (`binascii.Error` is one)
             logger.error('The child preparing a %s file sent undecodable data', content_type)
@@ -1041,6 +1182,7 @@ def _parse_reply(stdout: bytes) -> dict | None:
                 and isinstance(ok.get('images'), list)
                 and all(isinstance(image, str) for image in ok['images'])
                 and isinstance(ok.get('preview_jpeg'), str | None)
+                and isinstance(ok.get('shrunk'), dict | None)
             ):
                 return reply
     except ValueError:
@@ -1119,6 +1261,7 @@ def _reply_for(data: bytes, request: dict) -> dict:
             max_pdf_pages=request['max_pdf_pages'],
             image_edit=request.get('image_edit'),
             locate=bool(request.get('locate')),
+            shrink=bool(request.get('shrink')),
         )
     except UnsupportedDocumentError as exc:
         return {'error': 'unsupported', 'message': str(exc)}
@@ -1144,6 +1287,7 @@ def _reply_for(data: bytes, request: dict) -> dict:
                 if prepared.preview_jpeg is not None
                 else None
             ),
+            'shrunk': prepared.shrunk,
         }
     }
 

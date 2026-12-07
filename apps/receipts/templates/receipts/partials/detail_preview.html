@@ -7,6 +7,10 @@
     <img src="{{ preview.url }}" alt="Preview of {% firstof receipt.vendor receipt.original_filename 'the receipt' %}"
          data-edit-source{% if preview.edit %} data-edit="{{ preview.edit }}" data-edit-size="1600"{% endif %}
          class="mx-auto max-h-[70vh] w-auto max-w-full object-contain">
+    {% if image_edit.original_url %}
+    {% comment %} A shrunk page (issue #391) is cropped and rotated on its kept original: the dialog draws this image, never shown here. {% endcomment %}
+    <img src="{{ image_edit.original_url }}" alt="" hidden data-edit-original>
+    {% endif %}
 </div>
 {% if preview.edit %}
 {% comment %} An automatic edit (issue #388, `"auto": true`) says so until the person changes it; `data-shown-text` is what "Show edited" restores. {% endcomment %}

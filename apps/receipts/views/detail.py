@@ -53,6 +53,7 @@ from ..services import (
     preview_url,
     rename_file,
     reprocess,
+    shrinking,
     trash,
     update_receipt,
 )
@@ -60,7 +61,12 @@ from ..services.actions import NOT_REPROCESSABLE
 from ..services.currencies import ISO_4217_CODES
 from ..services.documents import HEIC, HTML, JPEG, PDF, PLAIN, PNG, WEBP
 from ..services.errors import AutoCropCostChangedError
-from ..services.files import default_name_for, thumbnail_url
+from ..services.files import (
+    default_name_for,
+    original_download_url,
+    original_preview_url,
+    thumbnail_url,
+)
 from ..services.merging import acknowledge_merge
 from ..services.move import offers as move_offers
 from ..services.pages import PageFile, folded_into, list_pages, page_file, unreadable_page
@@ -141,6 +147,42 @@ def edit_json(page: PageFile) -> str:
     return json.dumps(edit, separators=(',', ':')) if edit else ''
 
 
+#: How the page names what shrinking a file did (`shrink_engine` kinds).
+SHRINK_KINDS = {
+    'bw': 'black and white',
+    'gray': 'grayscale',
+    'color': 'color',
+    'pdf_reencoded': 'scanned pages re-encoded',
+    'pdf_lossless': 'PDF optimized',
+}
+
+
+def _shrink_context(receipt: Receipt, page: PageFile, *, frozen: bool, busy: bool) -> dict | None:
+    """What the page says about shrinking its file (issue #391), `None` for nothing to say: the
+    sizes and kind of a shrunk file, until when its original is kept (with Undo and Download
+    original), or that it could not be made smaller."""
+    state = (page.shrink or {}).get('state')
+    if state not in (shrinking.SHRUNK, shrinking.KEPT, shrinking.FAILED):
+        return None
+    number = f'?page={page.number}' if page.number > 1 else ''
+    kept = bool(page.kept_file_key)
+    return {
+        'state': state,
+        'kind': SHRINK_KINDS.get(page.shrink.get('kind', ''), ''),
+        'from_bytes': page.shrink.get('from_bytes'),
+        'to_bytes': page.shrink.get('to_bytes'),
+        'kept_until': page.kept_until if kept else None,
+        'can_undo': kept and not busy and receipt.deleted_at is None,
+        'undo_url': reverse('receipts:shrink-undo', args=[receipt.pk]),
+        'original_url': (
+            reverse('receipts:download', args=[receipt.pk])
+            + (f'{number}&original=1' if number else '?original=1')
+            if kept and not frozen
+            else ''
+        ),
+    }
+
+
 def _page_strip(receipt: Receipt, pages: list[PageFile], frozen: bool) -> list[dict]:
     """The page buttons of a merged receipt: the number, the file name, a small picture when the
     page is an image (a presigned URL: no request is made to sign it) and where it is shown."""
@@ -197,16 +239,28 @@ def _detail_context(request: AuthenticatedHttpRequest, receipt: Receipt) -> dict
         raise Http404('There is no such page.')
     preview = _preview(receipt, frozen, current)
     autocrop_price = config.auto_crop_price
-    edited_pages = [page.number for page in pages if image_edit.is_edited(page.image_edit)]
+    # A shrunk page's crop is baked into its file; the one it was made with (on the kept original,
+    # which is what the AI reads and the dialog edits) is the one that counts here (issue #391).
+    edited_pages = [page.number for page in pages if image_edit.editing_edit(page)]
+    original_image = (
+        original_preview_url(receipt, current)
+        if current.kept_file_key and preview['kind'] == 'image'
+        else None
+    )
+    editing = image_edit.editing_edit(current)
     return {
         **vendor_field_context(receipt),
         'receipt': receipt,
         'preview': preview,
         'image_edit': {
             # Only an image that is shown can be cropped and rotated, and not in the Trash.
-            'can_edit': preview['kind'] == 'image' and not trashed,
+            'can_edit': preview['kind'] == 'image'
+            and not trashed
+            and (not current.kept_file_key or bool(original_image)),
             'edited': current.number in edited_pages,
-            'json': edit_json(current) or '{}',
+            'json': json.dumps(editing, separators=(',', ':')) if editing else '{}',
+            # A shrunk page is edited on its kept original (issue #391).
+            'original_url': original_image or '',
             'url': reverse('receipts:image-edit', args=[receipt.pk]),
             'page_token': image_edit.page_token(current),
             'page_label': f'Page {current.number}' if len(pages) > 1 else 'The image',
@@ -224,6 +278,7 @@ def _detail_context(request: AuthenticatedHttpRequest, receipt: Receipt) -> dict
         'page': current,
         'page_total': len(pages),
         'merge_banner': merge_banner(receipt),
+        'shrink': _shrink_context(receipt, current, frozen=frozen, busy=in_progress),
         'can_merge': not trashed and not in_progress,
         'can_reorder': not trashed and not in_progress and len(pages) > 1,
         'open_split': request.GET.get('split') == '1',
@@ -416,6 +471,28 @@ def edit_image(request: AuthenticatedHttpRequest, receipt_id: str) -> HttpRespon
     return hx_redirect(request, back)
 
 
+@login_required
+@require_POST
+def undo_shrink(request: AuthenticatedHttpRequest, receipt_id: str) -> HttpResponse:
+    """Put the kept original of page `page` (default 1) back, with its crop (issue #391). No rate
+    limit: one owner-only write of one row."""
+    receipt = owned_receipt(request, receipt_id)
+    try:
+        number = int(request.POST.get('page', '1'))
+    except ValueError:
+        raise Http404('There is no such page.') from None
+    page_file(receipt, number)
+    back = reverse('receipts:detail', args=[receipt.pk]) + (f'?page={number}' if number > 1 else '')
+    try:
+        shrinking.undo(receipt, number)
+    except ValidationError as exc:
+        for line in exc.messages:
+            messages.error(request, line)
+        return hx_redirect(request, back)
+    messages.success(request, 'The original file is back.')
+    return hx_redirect(request, back)
+
+
 def _autocrop_error(exc: Exception) -> JsonResponse:
     """The JSON answer for a refusal of the Auto-crop button (a 422; the dialog shows the message
     in its slot, updates the button's label for a changed price and adds a Top up link)."""
@@ -521,10 +598,14 @@ def dismiss_duplicate_flag(request: AuthenticatedHttpRequest, receipt_id: str) -
 @login_required
 @require_GET
 def download(request: AuthenticatedHttpRequest, receipt_id: str) -> HttpResponse:
-    """Redirect to a short-lived "Save As" URL of the original file."""
+    """Redirect to a short-lived "Save As" URL of the stored file, or with `?original=1` of a
+    shrunk file's kept original (issue #391)."""
     receipt = owned_receipt(request, receipt_id)
     try:
-        url = download_url(receipt, _page_number(request))
+        if request.GET.get('original') == '1':
+            url = original_download_url(receipt, _page_number(request))
+        else:
+            url = download_url(receipt, _page_number(request))
     except AccountFrozenError as exc:
         messages.error(request, exc.message)
         return redirect('receipts:detail', receipt_id=receipt.pk)

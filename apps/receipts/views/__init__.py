@@ -19,6 +19,7 @@ from .detail import (
     rename_receipt_file,
     reprocess_receipt,
     trash_receipt,
+    undo_shrink,
 )
 from .exports import (
     export_delete,
@@ -37,6 +38,7 @@ from .vendors import vet_vendor
 
 __all__ = [
     'auto_crop_image',
+    'undo_shrink',
     'body_view',
     'category_create',
     'category_delete',

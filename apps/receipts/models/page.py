@@ -7,6 +7,7 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.db import models
 
 from .inbound import InboundEmail
+from .kept import KeptOriginal
 from .receipt import Receipt
 
 if TYPE_CHECKING:
@@ -16,7 +17,7 @@ if TYPE_CHECKING:
 MAX_PAGES = 20
 
 
-class ReceiptPage(models.Model):
+class ReceiptPage(KeptOriginal):
     """One more file of a merged receipt (issue #383). A receipt's own file (`Receipt.file_key`
     and its siblings) is **page 1**; the pages after it are these rows, numbered 2, 3, ... with no
     gaps (`number`, unique per receipt).

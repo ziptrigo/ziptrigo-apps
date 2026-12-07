@@ -218,13 +218,22 @@ def is_editable(page: PageFile) -> bool:
     return page.content_type != HEIC or bool(page.preview_key)
 
 
+def _token_for(key: str) -> str:
+    return salted_hmac('receipts.image_edit.page', key, algorithm='sha256').hexdigest()[:32]
+
+
 def page_token(page: PageFile) -> str:
     """Which file a page is, as an opaque value for the dialog to post back (`save_edit`): a keyed
     hash of the stored object's key, which is what stays with a file when a merge or a split moves
-    it to another page number or receipt (the key itself is never shown)."""
-    return salted_hmac('receipts.image_edit.page', page.file_key, algorithm='sha256').hexdigest()[
-        :32
-    ]
+    it to another page number or receipt (the key itself is never shown). A shrunk page whose
+    original is kept (issue #391) is edited on that original, so its token is the original's."""
+    return _token_for(page.kept_file_key or page.file_key)
+
+
+def editing_edit(page: PageFile) -> dict:
+    """The edit the dialog starts from: the original's while a shrunk page keeps it (the crop is
+    baked into the shrunk file; a new one is made on the original), else the page's own."""
+    return stored(page.kept_image_edit if page.kept_file_key else page.image_edit)
 
 
 def _find_page(receipt: Receipt, number: int) -> tuple[Receipt | ReceiptPage, PageFile]:
@@ -247,8 +256,10 @@ def _checked_page(
     if receipt.deleted_at is not None:
         raise ValidationError(TRASHED_MESSAGE)
     row, page_file = _find_page(receipt, number)
-    if token is not None and not hmac.compare_digest(
-        token.encode(), page_token(page_file).encode()
+    if token is not None and not any(
+        hmac.compare_digest(token.encode(), _token_for(key).encode())
+        for key in (page_file.file_key, page_file.kept_file_key)
+        if key
     ):
         raise ValidationError(CHANGED_MESSAGE)
     if not is_editable(page_file):
@@ -310,7 +321,15 @@ def save_edit(
     with transaction.atomic():
         locked = _lock_receipt(receipt)
         row, _ = _checked_page(locked, number, token)
-        if row.image_edit != edit:
+        if row.kept_file_key:
+            # A shrunk page whose original is kept (issue #391): the new crop is made on the
+            # original, which is put back with it and shrunk again (the crop baked in).
+            if stored(row.kept_image_edit) != edit:
+                from . import shrinking  # it imports this module
+
+                shrinking.restore_locked(locked, row, edit=edit)
+                shrinking.queue_page(locked, number)
+        elif row.image_edit != edit:
             row.image_edit = edit
             _save_row(locked, row, 'image_edit')
     return edit

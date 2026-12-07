@@ -1,0 +1,30 @@
+{% load datetime_format %}
+{% comment %} What shrinking the page's file came to (issue #391): sizes and kind of a shrunk file, until when its
+   original is kept (Download original, Undo shrink), or that it could not be made smaller. {% endcomment %}
+<div class="mt-2 text-sm text-gray-600 dark:text-gray-400" data-shrink-state="{{ shrink.state }}">
+    {% if shrink.state == 'shrunk' %}
+    <p>
+        <i class="fas fa-compress mr-1 text-sage-600 dark:text-sage-300" aria-hidden="true"></i>
+        Shrunk from {{ shrink.from_bytes|filesizeformat }} to {{ shrink.to_bytes|filesizeformat }}{% if shrink.kind %} ({{ shrink.kind }}){% endif %}.
+        {% if shrink.kept_until %}The original is kept until {{ shrink.kept_until|fdate }}.{% endif %}
+    </p>
+    {% if shrink.original_url or shrink.can_undo %}
+    <div class="mt-1 flex flex-wrap items-center gap-3">
+        {% if shrink.original_url %}
+        <a href="{{ shrink.original_url }}" class="text-sage-600 dark:text-sage-300 hover:underline">Download original</a>
+        {% endif %}
+        {% if shrink.can_undo %}
+        <form method="post" action="{{ shrink.undo_url }}" class="inline">
+            {% csrf_token %}
+            <input type="hidden" name="page" value="{{ page.number }}">
+            <button type="submit" class="text-sage-600 dark:text-sage-300 hover:underline">Undo shrink</button>
+        </form>
+        {% endif %}
+    </div>
+    {% endif %}
+    {% elif shrink.state == 'kept' %}
+    <p><i class="fas fa-compress mr-1 text-gray-400" aria-hidden="true"></i>Already as small as it gets: the file was kept as it is.</p>
+    {% else %}
+    <p><i class="fas fa-compress mr-1 text-gray-400" aria-hidden="true"></i>Couldn't shrink this file: it was kept as it is.</p>
+    {% endif %}
+</div>

@@ -151,6 +151,9 @@ class PreparedInput:
     text: str = ''
     images: list[bytes] = field(default_factory=list)
     preview_jpeg: bytes | None = None
+    shrunk: dict | None = None
+    """For a shrink request (Receipts, issue #391): what was done (`shrink_engine.Outcome.as_dict`);
+    the shrunk file is `images[0]`, and `images` is empty when the file is kept as it is."""
 
 
 # -- Images -------------------------------------------------------------------------------------
@@ -346,12 +349,14 @@ def _prepare_guarded(
     max_pdf_pages: int = 3,
     image_edit: dict | None = None,
     locate: bool = False,
+    shrink: bool = False,
 ) -> PreparedInput:
     """`_prepare_unsandboxed` with what a library throws mapped to this module's errors, the one
     place that decides it: the child (production) and the in-process path (tests) both call this,
-    so they can't disagree. `image_edit` and `locate` are part of the child's request, which is
-    shared with Receipts' copy (where a crop and a rotation of an image are applied, and an image
-    is prepared for auto-crop); W-9 Tracker never sends either and ignores them. A `MemoryError`, or an error caused by one, is over the budget
+    so they can't disagree. `image_edit`, `locate` and `shrink` are part of the child's request,
+    which is shared with Receipts' copy (where a crop and a rotation of an image are applied, an
+    image is prepared for auto-crop and a stored file is shrunk); W-9 Tracker never sends them and
+    ignores them. A `MemoryError`, or an error caused by one, is over the budget
     (`DocumentTooComplexError`); a library that could not be imported is the installation's fault,
     not the file's (`DocumentChildError`); any other unforeseen exception is taken to be the file's
     (`UnreadableDocumentError`)."""
@@ -492,6 +497,7 @@ def _prepare_in_child(
     command: list[str] | None = None,
     image_edit: dict | None = None,
     locate: bool = False,
+    shrink: bool = False,
 ) -> PreparedInput:
     """Run `_prepare_guarded` in a child process; see the module docstring. `command` replaces the
     child's command line (tests only)."""
@@ -505,6 +511,8 @@ def _prepare_in_child(
         request['image_edit'] = image_edit
     if locate:
         request['locate'] = True
+    if shrink:
+        request['shrink'] = True
     command = command or [sys.executable, '-I', str(Path(__file__).resolve())]
     # Only what the interpreter and its libraries need: no keys, tokens or database credentials in
     # a process that decodes files strangers sent.
@@ -587,6 +595,7 @@ def _prepare_in_child(
                     if ok['preview_jpeg'] is not None
                     else None
                 ),
+                shrunk=ok.get('shrunk'),
             )
         except ValueError as exc:  # invalid base64 (`binascii.Error` is one)
             logger.error('The child preparing a %s file sent undecodable data', content_type)
@@ -624,6 +633,7 @@ def _parse_reply(stdout: bytes) -> dict | None:
                 and isinstance(ok.get('images'), list)
                 and all(isinstance(image, str) for image in ok['images'])
                 and isinstance(ok.get('preview_jpeg'), str | None)
+                and isinstance(ok.get('shrunk'), dict | None)
             ):
                 return reply
     except ValueError:
@@ -702,6 +712,7 @@ def _reply_for(data: bytes, request: dict) -> dict:
             max_pdf_pages=request['max_pdf_pages'],
             image_edit=request.get('image_edit'),
             locate=bool(request.get('locate')),
+            shrink=bool(request.get('shrink')),
         )
     except UnsupportedDocumentError as exc:
         return {'error': 'unsupported', 'message': str(exc)}
@@ -727,6 +738,7 @@ def _reply_for(data: bytes, request: dict) -> dict:
                 if prepared.preview_jpeg is not None
                 else None
             ),
+            'shrunk': prepared.shrunk,
         }
     }
 

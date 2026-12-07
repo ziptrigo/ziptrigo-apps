@@ -42,6 +42,17 @@ def _no_auto_merge(request, monkeypatch):
         monkeypatch.setattr(auto_merge, 'is_enabled', lambda config: False)
 
 
+@pytest.fixture(autouse=True)
+def _no_auto_shrink(request, monkeypatch):
+    """Shrinking a receipt's files after it has been read (issue #391) is off for every test
+    unless it is marked `@pytest.mark.auto_shrink`: it changes a file's key, type and size, which
+    tests that are about something else check. The shrink itself (by hand) stays available."""
+    if request.node.get_closest_marker('auto_shrink') is None:
+        from ..services import shrinking
+
+        monkeypatch.setattr(shrinking, 'queue_after_reading', lambda receipt_id: None)
+
+
 @pytest.fixture
 def sent_emails(monkeypatch):
     """Capture what the receipts emails hand to `send_email` instead of sending anything."""

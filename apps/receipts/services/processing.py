@@ -255,6 +255,9 @@ def _prepare_page(
     can't be done: the caller stops."""
     attempt_id = receipt.attempt_id
     which = f' of page {page.number}' if page.number > 1 else ''
+    # A shrunk file is read from its kept original while there is one (issue #391), with the crop
+    # the original had: the best copy there is.
+    page = page.for_reading()
     try:
         data = get_storage().get_object_bytes(
             page.file_key, max_bytes=max(config.max_file_bytes, page.size_bytes)
@@ -311,7 +314,7 @@ def _prepare_page(
     prepared = _prepare_data(receipt, data, content_type, pending or edit, config)
     if prepared is None:
         return None
-    if prepared.preview_jpeg and not page.preview_key:
+    if prepared.preview_jpeg and not page.preview_key and not page.from_kept:
         if page.page_id is None:
             _store_preview(receipt, prepared.preview_jpeg)
         else:
@@ -539,9 +542,12 @@ def _apply_result(
     if settled:
         # After the commit, so whichever of two receipts settles last sees the other as settled
         # (see `services.auto_merge`). Imported here: it imports `actions`, which imports us.
-        from . import auto_merge
+        from . import auto_merge, shrinking
 
         auto_merge.attempt_safely(receipt_id)
+        # Then its files are shrunk, when the account says so (issue #391): after the merge, so a
+        # file folded into another receipt is shrunk there.
+        shrinking.queue_after_reading(receipt_id)
 
 
 def _fill_fields(
