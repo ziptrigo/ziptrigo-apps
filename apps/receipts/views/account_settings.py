@@ -21,8 +21,8 @@ from apps.core import ratelimit
 from apps.core.field_errors import message_lines
 from apps.core.htmx import hx_redirect, is_htmx
 
-from ..forms import AutoCropSettingsForm, CategoryNameForm, InboxSettingsForm
-from ..models import InboundEmail, InboundEmailStatus, ReceiptCategory
+from ..forms import AutoCropSettingsForm, CategoryNameForm, InboxSettingsForm, ShrinkSettingsForm
+from ..models import MAX_RETENTION_DAYS, InboundEmail, InboundEmailStatus, ReceiptCategory
 from ..services import (
     autocrop,
     create_category,
@@ -34,6 +34,7 @@ from ..services import (
     regenerate_inbox_code,
     rename_category,
     reorder_categories,
+    shrinking,
     update_inbox_settings,
 )
 from ..services.actions import set_auto_crop_on_upload
@@ -82,6 +83,16 @@ def _inbox_form_context(user, form: InboxSettingsForm | None = None, *, saved: b
     }
 
 
+def _shrink_context(user, *, saved: bool = False) -> dict:
+    account = get_account(user)
+    return {
+        'shrink_new_files': account.shrink_new_files,
+        'original_retention_days': account.original_retention_days,
+        'max_retention_days': MAX_RETENTION_DAYS,
+        'shrink_saved': saved,
+    }
+
+
 def _auto_crop_context(user, *, saved: bool = False) -> dict:
     return {
         'auto_crop_available': autocrop.available(),
@@ -97,6 +108,7 @@ def _auto_crop_context(user, *, saved: bool = False) -> dict:
 def settings_page(request: AuthenticatedHttpRequest) -> HttpResponse:
     context = {
         **_auto_crop_context(request.user),
+        **_shrink_context(request.user),
         'inbox_address': inbox_address_for(request.user),
         'categories': list_categories(request.user),
         'recent_emails': _recent_emails(request.user),
@@ -171,6 +183,35 @@ def update_auto_crop(request: AuthenticatedHttpRequest) -> HttpResponse:
     lines = form_error_lines(form)
     if is_htmx(request):
         return message_response(request, lines, retarget='#auto-crop-settings-msg')
+    for line in lines:
+        messages.error(request, line)
+    return redirect('receipts:settings')
+
+
+@login_required
+@require_POST
+def update_shrink(request: AuthenticatedHttpRequest) -> HttpResponse:
+    """Save "Shrink new files" and "Keep originals for" (issue #391). No rate limit, like the
+    auto-crop checkbox: one owner-only write (and, for new days, one update of the originals
+    kept)."""
+    form = ShrinkSettingsForm(request.POST)
+    if form.is_valid():
+        shrinking.update_settings(
+            request.user,
+            shrink_new_files=form.cleaned_data['shrink_new_files'],
+            retention_days=form.cleaned_data['original_retention_days'],
+        )
+        if not is_htmx(request):
+            messages.success(request, 'Saved.')
+            return redirect('receipts:settings')
+        return render(
+            request,
+            'receipts/partials/settings_shrink_form.html',
+            _shrink_context(request.user, saved=True),
+        )
+    lines = form_error_lines(form)
+    if is_htmx(request):
+        return message_response(request, lines, retarget='#shrink-settings-msg')
     for line in lines:
         messages.error(request, line)
     return redirect('receipts:settings')

@@ -1,4 +1,4 @@
-"""The eight jobs `receipts` registers with `apps.core.scheduler`, wired up from
+"""The nine jobs `receipts` registers with `apps.core.scheduler`, wired up from
 `apps/receipts/apps.py`. The scheduler is at-least-once, so every job is idempotent, and each does
 its per-row work in a `try`/`except` that logs and carries on, so one bad row can't abort the rest
 of a run.
@@ -19,6 +19,8 @@ of a run.
   left. See `services.vendors.link_unlinked_receipts`.
 - `purge_exports` (daily): delete the zip files of exports past their retention days, and finish
   deleting any ended export whose files are still there (issue #315). See `services.exports`.
+- `purge_shrunk_originals` (daily): delete the kept originals of shrunk files whose time is up
+  (issue #391). See `services.shrinking`.
 """
 
 import logging
@@ -29,7 +31,7 @@ from django.utils import timezone
 from apps.billing.services import get_storage_price_per_gb_per_day
 
 from .models import Receipt, ReceiptsAccount, ReceiptsSettings, ReceiptStatus
-from .services import exports, inbound, vendors
+from .services import exports, inbound, shrinking, vendors
 from .services.lifecycle import purge_receipt
 from .services.metering import meter_account, resume
 from .services.processing import enqueue_processing, requeue_stuck
@@ -167,3 +169,11 @@ def purge_inbound_messages() -> None:
     deleted = inbound.purge_done_messages()
     if deleted:
         logger.info('Deleted %s old inbound messages', deleted)
+
+
+def purge_shrunk_originals() -> None:
+    """Daily: delete the originals of shrunk files kept past the account's "keep originals for"
+    days (issue #391). Each one that fails is logged and left for the next run."""
+    deleted = shrinking.purge_expired_originals()
+    if deleted:
+        logger.info('Deleted %d kept original(s) of shrunk receipt files', deleted)

@@ -725,3 +725,26 @@ class TestRateLimit:
 
 def test_the_rule_exists(settings):
     assert settings.RATELIMIT_RULES['RECEIPTS_MOVE_USER'] == (30, 3600)
+
+
+class TestAShrunkFile:
+    def test_the_kept_original_is_what_moves(self, make_receipt, fake):
+        """Issue #391: a shrunk file may be black and white, and the original goes when the moved
+        receipt is purged: the original is handed over while it is kept."""
+        from ..services import move, shrinking
+        from . import shrink_samples
+
+        receipt = make_receipt(
+            data=shrink_samples.clean_photo(),
+            status=ReceiptStatus.FAILED,
+            failure_reason='not_a_receipt',
+            original_filename='w9.jpg',
+        )
+        assert shrinking.shrink_page(receipt.pk, 1) == shrinking.SHRUNK
+        receipt.refresh_from_db()
+        plan = move.check_move(receipt, 'fakeapp', 2)
+        move.move_receipt(receipt, plan)
+        [received] = fake.received
+        assert received['data'] == shrink_samples.clean_photo()
+        assert received['content_type'] == 'image/jpeg'
+        assert received['filename'] == 'w9.jpg'

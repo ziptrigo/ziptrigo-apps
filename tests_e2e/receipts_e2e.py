@@ -21,6 +21,7 @@ class E2EConfig(AppConfig):
         install_title_parser()
         # W-9 Tracker reads an uploaded W-9 with the AI: a fake scripted by the file's text.
         install_w9_reader()
+        _start_accounts_without_auto_shrink()
         if settings.E2E_SERVICES == 'real':
             # Postgres, Floci and SMTP/IMAP (`real_services.py`); the storages build themselves
             # from the settings, which point every product at the e2e bucket.
@@ -51,3 +52,19 @@ class E2EConfig(AppConfig):
         # W-9 Tracker's files: the same, a bucket at `/__e2e__/w9-s3/` (this also switches W-9 uploads on).
         w9_storage._storage = W9E2EStorage()
         install_mailbox()
+
+
+def _start_accounts_without_auto_shrink() -> None:
+    """A Receipts account made on this server starts with "shrink new files" off (issue #391),
+    unlike a real one: the shrink turns a photo black and white, and the browser tests and the AI
+    plan's other cases check the colours of what they uploaded. The cases about shrinking turn it
+    on for their account (`shrinking.update_settings`)."""
+    from django.db.models.signals import post_save
+
+    from apps.receipts.models import ReceiptsAccount
+
+    def off(sender, instance, created, **kwargs):
+        if created:
+            ReceiptsAccount.objects.filter(pk=instance.pk).update(shrink_new_files=False)
+
+    post_save.connect(off, sender=ReceiptsAccount, weak=False, dispatch_uid='e2e_no_auto_shrink')

@@ -55,7 +55,7 @@
             {% if can_download %}
             <a href="{% url 'receipts:download' receipt.pk %}{% if page.number > 1 %}?page={{ page.number }}{% endif %}"
                class="btn inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700">
-                <i class="fas fa-download mr-2" aria-hidden="true"></i>Download {% if page_total > 1 %}page {{ page.number }}{% else %}original{% endif %}
+                <i class="fas fa-download mr-2" aria-hidden="true"></i>Download {% if page_total > 1 %}page {{ page.number }}{% elif shrink.state != 'shrunk' %}original{% endif %}
             </a>
             {% endif %}
             {% comment %} Crop and rotate (issue #385): the button is hidden until `image_edit.js` runs, since the dialog needs it. The wrapper is always there (and `display: contents`) so that a page that was still waiting for a HEIC's preview gets the button when the polling swaps it in. {% endcomment %}
@@ -70,7 +70,8 @@
                class="text-sm text-sage-600 dark:text-sage-300 hover:underline">Open full size</a>
             {% endif %}
         </div>
-        <div id="receipt-image-note">{% if image_edit.can_edit %}
+        <div id="receipt-shrink">{% if shrink %}{% include 'receipts/partials/shrink_line.html' %}{% endif %}</div>
+        <div id="receipt-image-note">{% if image_edit.can_edit and shrink.state != 'shrunk' %}
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{% if can_download %}&ldquo;Download {% if page_total > 1 %}page {{ page.number }}{% else %}original{% endif %}&rdquo; and {% endif %}&ldquo;Open full size&rdquo; {% if can_download %}are{% else %}is{% endif %} always the original file.</p>
         {% endif %}</div>
 

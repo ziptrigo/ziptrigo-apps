@@ -36,7 +36,7 @@
                class="mt-0.5 h-4 w-4 rounded border-gray-300 accent-sage-500">
         <span>
             <span class="font-medium text-gray-900 dark:text-gray-100">Crop photos to the receipt{% if auto_crop_price %} ({{ auto_crop_price }} credit{{ auto_crop_price|pluralize }} each){% else %} (free){% endif %}</span>
-            <span id="auto-crop-hint" class="block text-xs text-gray-500 dark:text-gray-400">Photos are cropped and straightened to the paper before they are read. Your original is kept. Only for this upload; the default is in <a href="{% url 'receipts:settings' %}" class="text-sage-600 dark:text-sage-300 hover:underline">Receipts settings</a>.</span>
+            <span id="auto-crop-hint" class="block text-xs text-gray-500 dark:text-gray-400">Photos are cropped and straightened to the paper before they are read. Only for this upload; the default is in <a href="{% url 'receipts:settings' %}" class="text-sage-600 dark:text-sage-300 hover:underline">Receipts settings</a>.</span>
         </span>
     </label>
     {% endif %}

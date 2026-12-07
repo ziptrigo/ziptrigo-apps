@@ -147,6 +147,7 @@ markers = [
   'welcome_credits: Keep the welcome credits (issue #160) on; every other test has them off',
   'terms_gate: Keep the terms acceptance gate (issue #96) on; every other test has it off',
   'auto_merge: Keep the automatic merge of receipts (issue #383) on; every other Receipts test has it off',
+  'auto_shrink: Keep the automatic shrink of receipt files after reading (issue #391) on; every other Receipts test has it off',
 ]
 
 [tool.coverage.run]

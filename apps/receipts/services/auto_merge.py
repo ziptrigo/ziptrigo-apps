@@ -69,10 +69,15 @@ def eligible(receipt: Receipt) -> bool:
         and not receipt.user_edited_fields
         and not receipt.notes.strip()
         and not is_user_edit(receipt.image_edit)
+        # A shrunk file has its crop baked in (issue #391): the one the person made is kept here.
+        and not is_user_edit(receipt.kept_image_edit)
         and receipt.page_count < MAX_PAGES
         and not (
             receipt.page_count > 1
-            and any(is_user_edit(page.image_edit) for page in receipt.pages.all())
+            and any(
+                is_user_edit(page.image_edit) or is_user_edit(page.kept_image_edit)
+                for page in receipt.pages.all()
+            )
         )
     )
 

@@ -67,10 +67,10 @@ def purge_receipt(receipt: Receipt, *, trashed_before: datetime | None = None) -
             .order_by('pk')
         }
         for page in files:
-            for key in (page.file_key, page.preview_key):
-                if key:
-                    storage.delete_object(key)
-        freed = sum(page.size_bytes + page.preview_size_bytes for page in files)
+            # The file, its preview and a shrunk file's kept original (issue #391).
+            for key in page.keys:
+                storage.delete_object(key)
+        freed = sum(page.stored_bytes for page in files)
         for email in emails.values():
             still_needed = (
                 Receipt.objects.filter(inbound_email=email).exclude(pk=current.pk).exists()

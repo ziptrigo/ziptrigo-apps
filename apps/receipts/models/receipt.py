@@ -15,6 +15,7 @@ from apps.vendors.models import Vendor
 
 from .category import ReceiptCategory
 from .inbound import InboundEmail
+from .kept import KeptOriginal
 
 if TYPE_CHECKING:
     from django.db.models import Manager
@@ -94,7 +95,7 @@ EXTRACTED_FIELDS = (
 )
 
 
-class Receipt(models.Model):
+class Receipt(KeptOriginal):
     """One receipt or invoice: one stored file (an upload, an API upload, an email attachment, or
     an email body) and what was extracted from it.
 
@@ -407,6 +408,16 @@ class Receipt(models.Model):
             help_text='Whether the receipt was added with auto-crop on: the choice of that upload '
             "(the upload page's checkbox, the API's `auto_crop`) or, for an email, the "
             "account's setting then. Read when the receipt is first processed.",
+        ),
+    )
+    shrink_requested = cast(
+        bool,
+        models.BooleanField(
+            default=False,
+            db_default=False,
+            help_text='Whether the receipt came in while its account had "shrink new files" on '
+            '(issue #391): its files are then shrunk by themselves once it has been read. '
+            'Receipts stored before keep theirs until they are shrunk by hand.',
         ),
     )
     merge_blocked = cast(

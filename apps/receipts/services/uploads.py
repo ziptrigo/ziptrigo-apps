@@ -156,6 +156,9 @@ def start_upload(
         uploaded=False,
         status=ReceiptStatus.RECEIVED,
         auto_crop_requested=account.auto_crop_on_upload if auto_crop is None else auto_crop,
+        # The account's choice now: only a file that comes in while it is on is shrunk by itself
+        # once it has been read (issue #391).
+        shrink_requested=account.shrink_new_files,
     )
     receipt.file_key = file_key(user.pk, receipt.pk)
     with transaction.atomic():

@@ -57,6 +57,7 @@ __all__ = [
     'get_storage',
     'preview_key',
     'reset_storage_cache',
+    'shrunk_key',
     'user_prefix',
 ]
 
@@ -84,6 +85,15 @@ def user_prefix(user_id: object) -> str:
 
 def file_key(user_id: object, receipt_id: object) -> str:
     return f'{user_prefix(user_id)}files/{receipt_id}'
+
+
+def shrunk_key(user_id: object, row_id: object) -> str:
+    """Where a shrunk file is written (issue #391): a key of its own next to the original's, so
+    the original is never overwritten (it is kept for undoing the shrink). A random suffix keeps
+    a file shrunk again after an undo from landing on a key a late delete could still remove."""
+    import secrets
+
+    return f'{user_prefix(user_id)}files/{row_id}.s{secrets.token_hex(4)}'
 
 
 def preview_key(user_id: object, receipt_id: object) -> str:

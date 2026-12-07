@@ -7,7 +7,7 @@ from apps.vendors.models import (
     VendorAliasSource,
 )
 
-from .account import ReceiptsAccount
+from .account import MAX_RETENTION_DAYS, ReceiptsAccount
 from .category import (
     DEFAULT_CATEGORIES,
     MAX_CATEGORY_NAME_LENGTH,
@@ -27,6 +27,7 @@ from .inbound import (
     InboundMessageStatus,
 )
 from .inbox_code import CODE_ALPHABET, CODE_LENGTH, InboxCode, generate_code
+from .kept import KEPT_FIELDS, KeptOriginal
 from .page import MAX_PAGES, ReceiptPage
 from .receipt import (
     EXTRACTED_FIELDS,
@@ -50,9 +51,11 @@ __all__ = [
     'DEFAULT_CATEGORIES',
     'EXTRACTED_FIELDS',
     'IN_PROGRESS_STATUSES',
+    'KEPT_FIELDS',
     'MAX_CATEGORY_NAME_LENGTH',
     'MAX_NOTES_LENGTH',
     'MAX_PAGES',
+    'MAX_RETENTION_DAYS',
     'MAX_VENDOR_NAME_LENGTH',
     'REQUIRED_FIELDS',
     'SETTLED_STATUSES',
@@ -65,6 +68,7 @@ __all__ = [
     'InboundMessage',
     'InboundMessageStatus',
     'InboxCode',
+    'KeptOriginal',
     'MergeKind',
     'Receipt',
     'ReceiptCategory',

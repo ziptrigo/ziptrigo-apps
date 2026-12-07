@@ -31,6 +31,7 @@ from django.http import Http404
 
 from ..models import (
     IN_PROGRESS_STATUSES,
+    KEPT_FIELDS,
     FailureReason,
     Receipt,
     ReceiptPage,
@@ -51,6 +52,7 @@ _FILE_FIELDS = (
     'inbound_email_id',
     'image_edit',  # a page's crop and rotation belong to its file (issue #385)
     'auto_crop_checked',  # and so does "auto-crop was tried for it" (issue #388)
+    *KEPT_FIELDS,  # and a shrunk file's kept original (issue #391)
 )
 
 

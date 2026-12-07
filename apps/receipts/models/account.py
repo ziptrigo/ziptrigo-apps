@@ -5,9 +5,13 @@ from uuid import UUID
 
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
+from django.core.validators import MaxValueValidator
 from django.db import models
 
 from apps.accounts.models import User
+
+#: The longest an account can keep the originals of shrunk files (issue #391).
+MAX_RETENTION_DAYS = 365
 
 
 class ReceiptsAccount(models.Model):
@@ -53,6 +57,27 @@ class ReceiptsAccount(models.Model):
             db_default=True,
             help_text='Crop photos to the receipt automatically when they come in (issue #388). '
             'The default for new uploads and emails; an upload can turn it off for itself.',
+        ),
+    )
+
+    shrink_new_files = cast(
+        bool,
+        models.BooleanField(
+            default=True,
+            db_default=True,
+            help_text='Shrink image and PDF files that come in from now on once they have been '
+            'read, to save storage (issue #391; `Receipt.shrink_requested`). Files already stored '
+            'are shrunk only by hand.',
+        ),
+    )
+    original_retention_days = cast(
+        int,
+        models.PositiveSmallIntegerField(
+            default=30,
+            db_default=30,
+            validators=[MaxValueValidator(MAX_RETENTION_DAYS)],
+            help_text='How long the original of a shrunk file is kept so the shrink can be '
+            'undone, in days (0 to 365). 0 deletes it right away: no undo.',
         ),
     )
 

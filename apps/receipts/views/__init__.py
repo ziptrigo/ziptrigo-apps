@@ -7,6 +7,7 @@ from .account_settings import (
     settings_page,
     update_auto_crop,
     update_inbox,
+    update_shrink,
 )
 from .dashboard import dashboard, export_csv, receipt_list
 from .detail import (
@@ -19,6 +20,7 @@ from .detail import (
     rename_receipt_file,
     reprocess_receipt,
     trash_receipt,
+    undo_shrink,
 )
 from .exports import (
     export_delete,
@@ -37,6 +39,7 @@ from .vendors import vet_vendor
 
 __all__ = [
     'auto_crop_image',
+    'undo_shrink',
     'body_view',
     'category_create',
     'category_delete',
@@ -76,6 +79,7 @@ __all__ = [
     'rename_receipt_file',
     'trash_receipt',
     'update_auto_crop',
+    'update_shrink',
     'update_inbox',
     'upload_complete',
     'upload_page',

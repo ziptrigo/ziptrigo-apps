@@ -118,7 +118,9 @@ def locate_edit(data: bytes, content_type: str, *, web: bool = False) -> dict | 
 
 def _source(page: PageFile) -> tuple[str, str]:
     """The stored object to locate in and its type: a HEIC original is located from its stored
-    JPEG, which is the same oriented image (`image_edit.is_editable` needs it)."""
+    JPEG, which is the same oriented image (`image_edit.is_editable` needs it). A shrunk page is
+    located in its kept original (issue #391), which is what a crop is made on."""
+    page = page.for_reading()
     if page.content_type == documents.HEIC:
         return page.preview_key, documents.JPEG
     return page.file_key, page.content_type

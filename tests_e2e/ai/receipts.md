@@ -29,6 +29,9 @@ JWT API and the CLI. RCPT-85: putting the pages of a merged receipt in another o
 preview, one edit per page of a merged receipt, what an edit does and does not change, and the AI reading the edit.
 RCPT-90 to RCPT-94: **auto-crop** (issue #388): a photographed receipt cropped to the paper when it comes in, the setting
 and the per-upload choice, the dialog's **Auto-crop** button, and the same through the API and the CLI.
+RCPT-95 to RCPT-97: **shrinking stored files** (issue #391): a file shrunk after it is read, what the page says, Undo
+shrink and Download original, cropping a shrunk page again, and the kept original's retention. On this server a new
+account starts with "shrink new files" **off** (so the other cases keep their colours); these cases turn it on.
 
 Out of scope: inbound email through real SES (the shell steps feed `.eml` files to the real intake
 instead), the rest of the JWT API and the CLI (only the exports', RCPT-71 and RCPT-72), rate limits (off on this server), real AI extraction, and anything
@@ -1669,7 +1672,7 @@ ambiguity of two candidates are unit-tested: `apps/receipts/tests/test_merge_rul
 
 | # | Action | Expected result |
 |---|---|---|
-| 1 | Open `/receipts/upload/`. | Above the drop zone a ticked box **Crop photos to the receipt (1 credit each)** with the line "Photos are cropped and straightened to the paper before they are read. Your original is kept. Only for this upload; the default is in Receipts settings." (the link opens the settings). |
+| 1 | Open `/receipts/upload/`. | Above the drop zone a ticked box **Crop photos to the receipt (1 credit each)** with the line "Photos are cropped and straightened to the paper before they are read. Only for this upload; the default is in Receipts settings." (the link opens the settings). |
 | 2 | Upload `AUTOCROP_PHOTO`, open the receipt (**record** it as `A1`). | **Processed**. The preview is the **blue paper with only a sliver of red** (about 163 x 195 pixels, a canvas) and under it `Cropped automatically. The original file is unchanged.` with **Show original**. The button reads **Edit crop & rotation**. |
 | 3 | Open `/billing/credits/`. | Two Spend rows for the photo: "Receipt processing: table.png" (`-N`) and **"Receipts: auto-crop: table.png" (`-1`)**, source Receipts. The balance is `B0 - N - 1`. |
 | 4 | **Show original**; then **Show edited**. | The whole 320 x 240 photo with red around it and the line `Showing the original file.`; then the crop again. **Download original** and **Open full size** are the unchanged 320 x 240 file. |
@@ -1688,7 +1691,7 @@ ambiguity of two candidates are unit-tested: `apps/receipts/tests/test_merge_rul
 
 | # | Action | Expected result |
 |---|---|---|
-| 1 | Open `/receipts/settings/`. | A **Photos** section with a ticked box **Crop photos to the receipt automatically (1 credit per photo)** and "When a photo comes in, the AI finds the receipt in it and the photo is cropped and straightened to the paper before it is read. Your original is kept as it is, and you can undo the crop with Reset in Crop & rotate. You can also turn it off for a single upload on the upload page." |
+| 1 | Open `/receipts/settings/`. | A **Photos** section with a ticked box **Crop photos to the receipt automatically (1 credit per photo)** and "When a photo comes in, the AI finds the receipt in it and the photo is cropped and straightened to the paper before it is read. You can undo the crop with Reset in Crop & rotate. You can also turn it off for a single upload on the upload page." |
 | 2 | On `/receipts/upload/` **untick** the box, upload `AUTOCROP_PHOTO`. | The receipt is read and is **not cropped**: no line under the preview, no auto-crop row, the balance drops by `N`. Back on the settings page the box is still **ticked** (an upload's choice does not change the setting). |
 | 3 | Untick the setting on `/receipts/settings/` (it saves at once: "Saved"), reload. | The box is unticked and stays so. On `/receipts/upload/` the box is **unticked** now. |
 | 4 | Upload `AUTOCROP_PHOTO` with the upload page's box unticked. | Not cropped. |
@@ -1743,6 +1746,50 @@ ambiguity of two candidates are unit-tested: `apps/receipts/tests/test_merge_rul
 | 4 | Open `/api/docs`, the **Receipts** group, `POST /api/receipts/uploads`. | The body schema `ReceiptUploadStartSchema` lists the optional `auto_crop` boolean with its description. |
 | 5 | (Shell step) `python tests_e2e/ai/manage.py shell -c "from apps.receipts.models import Receipt; print(list(Receipt.objects.order_by('-created_at').values_list('original_filename','auto_crop_requested','auto_crop_checked')[:3]))"`. | The rows of steps 1 to 3 with the choice each upload made (`True`, `False`, `False` ...) and `auto_crop_checked` `True` only for those that were located. |
 
+### RCPT-95 A file is shrunk once it has been read
+
+**Purpose:** with "shrink new files" on, a photo is turned into a small black-and-white file after it is read, the original is kept (and billed) for 30 days, and the page says so (issue #391).
+**Preconditions:** `F` signed in; on `/receipts/settings/`, in **Storage**, tick **Shrink new files to save storage (free)** (it saves at once: "Saved"; on this server it starts unticked). Note one receipt `OLD` that was read before you ticked it. Make `RECEIPT_PHOTO`, a 1200 x 3000 JPEG of a receipt (dark text on cream paper): `python -c "import base64,io; from PIL import Image, ImageDraw; i=Image.new('RGB',(1200,3000),(236,229,214)); d=ImageDraw.Draw(i); [d.text((70,60+n*55),f'ITEM {n:02d} COFFEE 12.50',fill=(25,25,25)) for n in range(50)]; d.rectangle((100,2600,540,2850),fill=(10,10,10)); b=io.BytesIO(); i.save(b,'JPEG',quality=92); print(base64.b64encode(b.getvalue()).decode())"` and feed it with the helper of RCPT-47 (`rcptPick([{ name: 'IMG_1.jpg', type: 'image/jpeg', base64: RECEIPT_PHOTO }])`).
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Upload `RECEIPT_PHOTO`, open the receipt (**record** it as `S1`). | **Processed**. The preview is the receipt in **black and white**. Under the buttons: `Shrunk from <size> to <size> (black and white). The original is kept until <today + 30 days>.` (the date in your date format) with **Download original** and **Undo shrink**. The **Download** button no longer says "original". The file name under it reads `IMG_1.png`. |
+| 2 | Click **Download** (the button), then **Download original**. | The first is a small PNG (`IMG_1.png`, black and white, at most 2000 px on its long edge); the second is the uploaded `IMG_1.jpg`, unchanged. |
+| 3 | (Shell step) `python tests_e2e/ai/manage.py shell -c "from apps.receipts.models import Receipt, ReceiptsAccount; r=Receipt.objects.get(pk='<S1>'); print(r.content_type, r.size_bytes, r.kept_size_bytes, r.shrink); print(ReceiptsAccount.objects.get(pk=r.user_id).stored_bytes)"`. | `image/png`, a small size, the original's size, `{'state': 'shrunk', 'kind': 'bw', ...}`; `stored_bytes` counts **both** files (the original is billed while it is kept). |
+| 4 | Upload a PDF receipt and an ordinary text PDF. | A **scanned** PDF (one image per page) is shrunk (`Shrunk from ... (scanned pages re-encoded)`); a PDF with text either says `Already as small as it gets: the file was kept as it is.` or `(PDF optimized)`. Neither changes the page count. |
+| 5 | Upload the tiny `JPEG_A` (80 x 60). | `Already as small as it gets: ...` or shrunk; never an error. |
+| 6 | Open `OLD` and **Re-run extraction**. | It is read again and **not** shrunk (no shrink line): files stored before the setting was on are shrunk only by hand. |
+| 7 | Upload a long, narrow strip: a 945 x 9000 PNG of receipt text (`python -c "..."` as `RECEIPT_PHOTO` with `(945, 9000)`). | Shrunk, and **Download** gives a PNG at least 800 px wide (not 210): a narrow receipt keeps a readable width. |
+| 8 | Untick **Shrink new files** in Storage, upload `RECEIPT_PHOTO`. | No shrink line: the file stays a colour JPEG. |
+| 9 | As `qa.admin`, `/admin/core/scheduledjob/`. | A job **receipts.purge_shrunk_originals** (daily) with its description. |
+
+### RCPT-96 Undo shrink, and cropping a shrunk page again
+
+**Purpose:** while the original is kept the shrink can be undone, and a new crop is made on the original and shrunk again (issue #391).
+**Preconditions:** RCPT-95 (`S1` shrunk, automatic shrink on).
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Open `S1`, click **Crop & rotate**. | The dialog shows the **original colour photo** (not the black-and-white file), on the crop it had (none here). |
+| 2 | Cut it to the top half, **Save**. | `Crop and rotation saved.`; after a reload the preview is the **top half in black and white**, and the line says `Shrunk from ...` again (the shrink was redone from the original with the new crop baked in). **Download original** is still the whole uploaded JPEG. |
+| 3 | Open **Edit crop & rotation**. | The dialog opens on the original with the top-half crop. Cancel. |
+| 4 | Rename the file to `Coffee` (**Rename** next to the file name), then click **Undo shrink**. | `The original file is back.`; the preview is the colour photo **cut to the top half** (the crop is kept as an edit), the shrink line is gone, **Download original** is the button again and the file name is `Coffee.jpg` (your name, the original's extension). `stored_bytes` (shell step of RCPT-95) went down by the shrunk file's size. |
+| 5 | Reload a few times. | It is **not** shrunk again by itself (an undone file stays as it is). |
+| 6 | Move `S1` to the Trash with a shrunk copy (shrink it again with the shell step `from apps.receipts.services import shrinking; shrinking.shrink_page('<S1>', 1)`), open it from the Trash. | No **Undo shrink** in the Trash. Restore it: **Undo shrink** is back. |
+| 7 | (Shell step) delete it for good from the Trash (RCPT-23), then list the objects under the user's prefix. | Both the shrunk file and the original are gone. |
+
+### RCPT-97 How long the original is kept
+
+**Purpose:** the original goes when its days are up, and 0 days means no undo (issue #391).
+**Preconditions:** RCPT-95 (automatic shrink on); a fresh shrunk receipt `S2`.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | (Shell step) `python tests_e2e/ai/manage.py shell -c "from datetime import timedelta; from django.utils import timezone; from apps.receipts.models import Receipt; from apps.receipts.services import shrinking; Receipt.objects.filter(pk='<S2>').update(kept_until=timezone.now()-timedelta(seconds=1)); print(shrinking.purge_expired_originals())"`. | `1`. On `S2`'s page the line says only `Shrunk from ... to ...` (no "kept until", no **Undo shrink**, no **Download original**); `stored_bytes` went down by the original's size. |
+| 2 | In Storage set **Keep originals for** to `0` (it saves when you leave the box); upload `RECEIPT_PHOTO`. | The new receipt is shrunk and its page offers **no** undo: the original was deleted at once. |
+| 3 | Set **Keep originals for** to `400`. | `Keep originals for: Keep originals for 0 to 365 days.` above the section and under the box; nothing saved. Set it to `10`: every original still kept now goes 20 days earlier (the "kept until" date on a shrunk receipt moves back by 20 days). Put it back to `30` and untick **Shrink new files**. |
+| 4 | Open `/privacy/`. | Section 1, **Receipts**, says a receipt's photo or PDF is shrunk once read unless you turn it off, and the original is kept for the days you choose (30 by default). |
+
 ## Out of scope
 
 - **Watching a receipt being read.** Processing runs inline during the upload's `complete`, so the
@@ -1765,6 +1812,7 @@ ambiguity of two candidates are unit-tested: `apps/receipts/tests/test_merge_rul
 - **The Vendors page's pagination** (50 per page) and the dashboard beyond two pages: they need far
   more vendors or receipts than a run creates.
 - Cropping and rotating through the JWT API or the CLI (there is none: the receipt page only; auto-crop's only API surface is the upload's `auto_crop`, RCPT-94), and what the real AI makes of a cut image (the fake model reads every file the same).
+- **How legible the black-and-white files are on real scans** (faint thermal prints, shadows, logos): the test files are drawn by Pillow. Run `./manage.py receipts_shrink_try <files or folders> --out <dir>` on 20-30 real scans and look at every output; the thresholds are the constants of `shrink_engine.py`.
 - **How good the real model is at finding a receipt** (corners, the margin, the confidence threshold, perspective): the fake model answers a fixed outline for a 320 x 240 photo and nothing otherwise. Try real photos with `./manage.py receipts_autocrop_try <image>... --out <dir>`; the mapping from corners to a crop is unit-tested (`test_image_edit_auto.py`).
 - The JWT API (`/api/receipts/`) and the `inv receipts` CLI (unit-tested), except the exports' (RCPT-71, RCPT-72) and merging's (RCPT-84).
 - The automatic merge's rule on real model output (a vendor-less half, differing amounts, ambiguity: unit-tested), and a merged

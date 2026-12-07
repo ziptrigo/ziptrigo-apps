@@ -3,7 +3,8 @@ has `ReceiptPage` rows for pages 2, 3, ... (`services.merging`). Everything that
 exports or deletes "the receipt's file" asks here for the list of its files, so a merged receipt is
 handled the same way everywhere and a receipt with one page costs no extra query."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import datetime
 from uuid import UUID
 
 from django.http import Http404
@@ -35,6 +36,68 @@ class PageFile:
     raw stored value: read it with `image_edit.stored`."""
     auto_crop_checked: bool = False
     """Auto-crop (issue #388) was tried for this file, whatever came of it."""
+    # The kept original of a shrunk file (issue #391; `models.kept`): empty `kept_file_key` for none.
+    kept_file_key: str = ''
+    kept_filename: str = ''
+    kept_content_type: str = ''
+    kept_size_bytes: int = 0
+    kept_preview_key: str = ''
+    kept_preview_size_bytes: int = 0
+    kept_image_edit: dict = field(default_factory=dict)
+    kept_until: datetime | None = None
+    shrink: dict = field(default_factory=dict)
+    from_kept: bool = False
+    """This value describes the kept original, not the stored file (`for_reading`)."""
+
+    @property
+    def stored_bytes(self) -> int:
+        """Everything this page has stored: the file, its preview and a kept original."""
+        return (
+            self.size_bytes
+            + self.preview_size_bytes
+            + self.kept_size_bytes
+            + self.kept_preview_size_bytes
+        )
+
+    @property
+    def keys(self) -> list[str]:
+        """Every stored object of this page (what deleting it must delete)."""
+        return [
+            key
+            for key in (self.file_key, self.preview_key, self.kept_file_key, self.kept_preview_key)
+            if key
+        ]
+
+    def for_reading(self) -> 'PageFile':
+        """The file the AI reads: the kept original while there is one (issue #391: a shrunk file
+        is read at its best for as long as it lasts), with the crop it had, else this one."""
+        if not self.kept_file_key:
+            return self
+        return replace(
+            self,
+            file_key=self.kept_file_key,
+            original_filename=self.kept_filename,
+            content_type=self.kept_content_type,
+            size_bytes=self.kept_size_bytes,
+            preview_key=self.kept_preview_key,
+            preview_size_bytes=self.kept_preview_size_bytes,
+            image_edit=self.kept_image_edit,
+            from_kept=True,
+        )
+
+
+def _kept(row) -> dict:
+    return {
+        'kept_file_key': row.kept_file_key,
+        'kept_filename': row.kept_filename,
+        'kept_content_type': row.kept_content_type,
+        'kept_size_bytes': row.kept_size_bytes,
+        'kept_preview_key': row.kept_preview_key,
+        'kept_preview_size_bytes': row.kept_preview_size_bytes,
+        'kept_image_edit': row.kept_image_edit or {},
+        'kept_until': row.kept_until,
+        'shrink': row.shrink or {},
+    }
 
 
 def own_file(receipt: Receipt) -> PageFile:
@@ -51,6 +114,7 @@ def own_file(receipt: Receipt) -> PageFile:
         inbound_email_id=receipt.inbound_email_id,
         image_edit=receipt.image_edit,
         auto_crop_checked=receipt.auto_crop_checked,
+        **_kept(receipt),
     )
 
 
@@ -69,6 +133,7 @@ def row_file(page: ReceiptPage) -> PageFile:
         inbound_email_id=page.inbound_email_id,
         image_edit=page.image_edit,
         auto_crop_checked=page.auto_crop_checked,
+        **_kept(page),
     )
 
 
@@ -100,8 +165,8 @@ def page_file(receipt: Receipt, number: int = 1) -> PageFile:
 
 
 def total_bytes(receipt: Receipt) -> int:
-    """What the receipt's files and previews add up to (what its purge frees)."""
-    return sum(page.size_bytes + page.preview_size_bytes for page in list_pages(receipt))
+    """What the receipt's files, previews and kept originals add up to (what its purge frees)."""
+    return sum(page.stored_bytes for page in list_pages(receipt))
 
 
 def folded_into(user, receipt_id: object) -> UUID | None:

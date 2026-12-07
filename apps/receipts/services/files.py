@@ -86,6 +86,49 @@ def preview_url(receipt: Receipt, page: int = 1) -> str:
     )
 
 
+def original_download_url(receipt: Receipt, page: int = 1) -> str:
+    """A short-lived "Save As" URL for the kept original of a shrunk page (issue #391).
+
+    Raises:
+        ValidationError: the page keeps no original (any more).
+    """
+    found = page_file(receipt, page)
+    _require_available(receipt)
+    if not found.kept_file_key:
+        raise ValidationError('The original of this file is no longer kept.')
+    return get_storage().presigned_get_url(
+        found.kept_file_key,
+        found.kept_filename or default_name_for(found.kept_content_type),
+        disposition='attachment',
+    )
+
+
+def original_preview_url(receipt: Receipt, page: PageFile) -> str | None:
+    """A short-lived inline URL of the kept original of a shrunk `page` (what the Crop & rotate
+    dialog edits, issue #391), or `None` when there is none a browser can show. The caller has
+    checked that the account is not frozen."""
+    if not page.kept_file_key:
+        return None
+    original = page.for_reading()
+    if original.content_type == HEIC:
+        key, content_type = original.preview_key, JPEG
+    elif original.content_type in INLINE_CONTENT_TYPES and original.content_type.startswith(
+        'image/'
+    ):
+        key, content_type = original.file_key, original.content_type
+    else:
+        return None
+    if not key:
+        return None
+    disposition: Disposition = 'inline'
+    return get_storage().presigned_get_url(
+        key,
+        original.original_filename or 'receipt',
+        disposition=disposition,
+        content_type=content_type,
+    )
+
+
 def thumbnail_url(page: PageFile) -> str | None:
     """A short-lived inline URL to use as a small picture of `page`, or `None` when it is not an
     image a browser shows (a PDF, an email body). Signing makes no request; the caller has already

@@ -70,7 +70,8 @@ apps/receipts/        Receipts (issue #98): receipts and invoices in, extracted 
                       (issue #383, see "Receipts" > "Merging receipts") and cropping and rotating an
                       image page for display and for the AI (issue #385, see "Receipts" > "Cutting
                       and turning an image"), also done by itself for a photographed receipt
-                      (auto-crop, issue #388, see "Receipts" > "Auto-crop").
+                      (auto-crop, issue #388, see "Receipts" > "Auto-crop"), and shrinking stored files to save
+                      storage, black and white where legible (issue #391, see "Receipts" > "Shrinking stored files").
 apps/short_url/       Short URLs (issue #162): links with editable destinations, the public `/s/<code>`
                       redirect (root-mounted), click analytics, password and preview pages, abuse
                       tooling, one-off billing of its extras, dashboard/stats pages, the JWT API
@@ -5105,6 +5106,92 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     crop is still merged, a manual one is not), `apps/billing/tests/test_costs_page.py`, `admin/tests/test_receipts.py`, the Playwright
     `tests_e2e/test_receipts_image_edit.py` (auto-crop at upload, the button, Save and Reset; the e2e fake AI finds a receipt only in a 320 x 240
     photo, `receipts_fakes.AUTOCROP_PHOTO_SIZE`); AI cases RCPT-90 to RCPT-94, BILL-35, ADM-20.
+- **Shrinking stored files** (issue #391, PR 1 of 3: the engine, the automatic shrink, undo, re-cropping, the expiry
+  of originals, the page's line and the settings section; PR 2 adds the Shrink button and the bulk shrink, the Costs line
+  and the admin; PR 3 the API and CLI. `services/shrink_engine.py`, `services/shrinking.py`, `models/kept.py`, migration
+  `0013_shrink`; the plan is the comment on issue #391, the review the comment on PR #392). A page's file is made smaller
+  to save storage and **the original is kept for a while so it can be undone**.
+  - *The engine* (`shrink_engine.py`, **pure Pillow + pypdf, no Django and no app import**: it runs in the sandboxed
+    document child, `documents.prepare_input(..., shrink=True)`, which loads it by its path since the child runs with
+    `python -I`). An image is shrunk to `target_size`: at most `MAX_LONG_EDGE_PX` (2000) on the long edge, but **never
+    narrower than `MIN_SHORT_EDGE_PX` (800)**, so a long strip receipt (945 x 9000) stays readable (800 x 7619), never
+    enlarged, area averaging. `documents._image_for_shrinking` decodes it to at most `MAX_WORK_PIXELS` (24 MP) before the
+    crop, so a small crop of a big photo keeps detail. Then binarized (adaptive Gaussian threshold, window
+    `ADAPTIVE_BLOCK_AT_300` scaled with the resolution, `ADAPTIVE_OFFSET`; pixels under `DARK_INK_FRACTION` of Otsu are ink
+    too, so logos stay solid; specks removed by a 5 x 5 neighbour count, an approximation of connected components,
+    accepted) and checked for legibility with no OCR (ink between `INK_COVER_MIN` and `INK_COVER_MAX`, paper minus ink
+    median > `MIN_PAPER_INK_GAP`). Legible: a **1-bit PNG** (optimized); else a **JPEG** q75, optimized, progressive,
+    8-bit grey without real colour (`has_colour`), else colour 4:2:0. Every output carries dpi (the file's own, scaled,
+    when it is between `MIN_TRUSTED_DPI` and `MAX_TRUSTED_DPI`, else `ASSUMED_DPI` 200). **PDFs stay PDFs**: every page a
+    pure scan (`scanned_page`, a structural check: one image filling the media box, a content stream of only `q cm Do Q`,
+    no font, annotation or mask) -> each page decoded **one at a time** and re-encoded (black and white as **CCITT Group
+    4**, the rest JPEG, by Pillow's PDF writer, one page at a time at its exact size, `/Rotate` copied, then put together
+    with pypdf; page count and sizes checked); anything else -> a lossless rewrite only (content streams compressed,
+    duplicates and unreferenced objects dropped; **pypdf can't write object streams**, accepted); encrypted and
+    **digitally signed** PDFs (`is_signed`: `/SigFlags` or a `/Sig` field) are kept; no JBIG2. **A result is used only
+    when it is at least `MIN_GAIN` (10%) smaller**, else `KEPT`. All thresholds are module constants;
+    `./manage.py receipts_shrink_try <files or folders> --out <dir>` runs the real thing on local files into a separate
+    folder and prints, per file, what was done, the sizes and the legibility numbers (the tuning tool: **test on 20-30
+    real scans, faint thermal prints included, before trusting the legibility check**).
+  - *The child protocol* (both copies of `documents.py`, kept identical by `apps/w9/tests/test_documents_drift.py`): the
+    request may carry `shrink: true`; the reply's `ok` has `shrunk` (`Outcome.as_dict()`: content type, kind, dpi,
+    sizes, metrics) with the new file as `images[0]` (none when kept); `PreparedInput.shrunk` in both. W-9's
+    `_prepare_guarded` ignores it. A Receipts image is decoded, oriented, flattened and **its crop and rotation applied**
+    in `documents._image_for_shrinking` (the very `_apply_image_edit` of the AI path) before the engine sees it.
+  - *The kept original* (`models.kept.KeptOriginal`, an abstract model `Receipt` and `ReceiptPage` inherit; `KEPT_FIELDS`
+    travel with a file through merge, split and reordering, `pages.PageFile` carries them): when a page is shrunk its file
+    columns describe the **shrunk** file (new key `storage.shrunk_key`, `<id>.s<hex>` next to the original, the name's
+    extension changed, `image_edit` `{}` since the crop is baked in, no preview) and `kept_file_key`, `kept_filename`,
+    `kept_content_type`, `kept_size_bytes`, `kept_preview_key`/`_size_bytes`, `kept_image_edit` hold the original until
+    `kept_until`. `sha256` stays the upload's (duplicate detection unchanged; the API's `ReceiptPageSchema` says so,
+    OpenAPI 2.29.1). `shrink` is the per-file report: `{state: shrunk|kept|failed|undone|pending, kind, from_bytes,
+    to_bytes, at, error}`.
+  - *The flow* (`services/shrinking.py`, its docstring is the long version). `shrink_page(receipt_id, number=None, *,
+    file_key=None, automatic=)` (task `shrink_page_task` on the **`receipts` queue**, which names a page **by its file
+    key**, so a page moved by a reorder or merge is still the one shrunk): `shrinkable` (finished, out of the Trash, not
+    being read, an image or PDF of its own, no kept original, not `too_large`/`unsupported_type`), read, the child
+    **outside any transaction**, validate the reply (the sniffed type must be the one claimed, and the 10% rule again),
+    write the new object, then one transaction locking the receipt row (what merge, split, reorder and `save_edit` lock)
+    that finds the page **by the key it read** and checks its edit is unchanged: anything that moved, was re-cropped or
+    undone meanwhile is left alone and the new object deleted. `stored_bytes` **counts both files** while the original is
+    kept. A file that gains too little is `kept`; one that can't be read (too large included) or written is `failed`:
+    remembered, never retried by itself. **Automatic**: `processing._apply_result` calls `shrinking.queue_after_reading`
+    after a reading settles (after the automatic merge, so a folded file is shrunk in its new receipt) for pages of a
+    receipt that **came in with "shrink new files" on** (`Receipt.shrink_requested`, set at intake from
+    `ReceiptsAccount.shrink_new_files` like `auto_crop_requested`; default and `db_default` **True, existing accounts
+    included**) that have no `shrink` state, and for `pending` pages. **Receipts stored before the deploy are never shrunk
+    by themselves, a re-run included.** A failed reading is not shrunk. **The AI reads the kept original while there is
+    one** (`PageFile.for_reading`, with its crop; `processing._prepare_page` and auto-crop's `_source` use it), and so
+    does **Move to W-9 Tracker** (`move._moved_file`).
+  - *Undo, re-crop, expiry.* `undo(receipt, number)` (`POST /receipts/<id>/shrink/undo/`, `receipts:shrink-undo`, `page`;
+    no rate limit; refused in the Trash, while being read, or with no original kept) puts the original back with its
+    crop (`restore_locked`; a name given to the shrunk file is kept, with the original's extension), takes the shrunk
+    file's bytes off and deletes it after commit; the state becomes `undone` (never shrunk automatically again). **Crop &
+    rotate on a shrunk page edits the kept original**: `page_token` is the original's (both tokens are accepted),
+    `image_edit.editing_edit` is the original's edit, the dialog draws the original (`<img data-edit-original>` in the
+    preview, `files.original_preview_url`) and `save_edit` restores it with the new edit, marks it `pending` and queues a
+    new shrink by key (a receipt being read then is shrunk when its reading settles). `ReceiptsAccount.
+    original_retention_days` (0 to 365, default 30; `shrinking.update_settings`/`clean_retention`; a change moves every
+    kept original's `kept_until` by the difference, one `F()` update per table): **0 deletes the original right after
+    the shrink, no undo**. `delete_kept` **clears the columns and the bytes in the transaction and deletes the objects
+    after commit** (an orphan, never a page pointing at nothing) and skips a receipt being read. The daily job
+    **`receipts.purge_shrunk_originals`** (`purge_expired_originals`: oldest first, keyset batches of `PURGE_BATCH` until
+    none is due or `PURGE_TIME_BUDGET_SECONDS`). Purging a receipt deletes both files (`PageFile.keys`,
+    `stored_bytes`); auto-merge treats a kept original's hand-made crop as the person's.
+  - *The pages.* The receipt page (`views.detail._shrink_context`, `partials/shrink_line.html`): `Shrunk from 3.2 MB to
+    180.0 KB (black and white). The original is kept until 01/05/2027.` with **Download original**
+    (`receipts:download?original=1`, `files.original_download_url`; not while frozen) and **Undo shrink**; `Already as
+    small as it gets: ...` / `Couldn't shrink this file: ...`. The Download button drops "original" for a shrunk file.
+    The Receipts settings page's **Storage** section (`partials/settings_shrink_form.html`, `POST /receipts/settings/
+    shrink/`, `receipts:settings-shrink`, `forms.ShrinkSettingsForm` with a hidden `shrink_posted`; htmx on change, a 422
+    into `#shrink-settings-msg`; no rate limit): "Shrink new files to save storage (free)" and "Keep originals for N days".
+    The Privacy Policy says files may be shrunk and how long the original is kept (`TERMS_VERSION` not bumped: the
+    owner decides).
+  - *Tests*: `test_shrink_engine.py` (synthetic clean, noisy, faint, 1-bit, narrow receipts and scanned, multi-page,
+    rotated, text, mixed, signed and encrypted PDFs; `shrink_samples.py`), `test_shrinking.py`, `test_views_shrink.py`,
+    `test_shrink_command.py`, `test_views_move.py::TestAShrunkFile`, `test_inbound.py::TestAutoCrop`. Receipts tests run
+    with the automatic shrink off unless marked `@pytest.mark.auto_shrink` (`_no_auto_shrink` in `conftest.py`), and
+    **the e2e server starts every new account with it off** (`tests_e2e/receipts_e2e.py`); AI cases RCPT-95 to RCPT-97.
 - **Queue.** `TASKS['default']['QUEUES']` is `['default', 'receipts']`; every receipts task is
   `@task(queue_name='receipts')`, served by its own `db_worker --queue-name receipts` process (see
   "Queue and scheduler" and "Docker"). Tests: `ImmediateBackend` runs a task inline at

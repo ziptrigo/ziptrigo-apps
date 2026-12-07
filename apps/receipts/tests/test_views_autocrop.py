@@ -680,7 +680,7 @@ class TestTheSettingsPage:
         content = web.get(reverse('receipts:settings')).content.decode()
 
         assert 'Crop photos to the receipt automatically (1 credit per photo)' in content
-        assert 'Your original is kept as it is' in content and 'Reset in Crop' in content
+        assert 'You can undo the crop with Reset in Crop' in content
         box = re.search(r'<input[^>]*id="id_auto_crop_on_upload"[^>]*>', content)
         assert box is not None and ' checked' in box.group(0)
 

@@ -417,7 +417,9 @@
 
     function open(button) {
         var root = dialog();
-        var source = document.querySelector('#receipt-preview [data-edit-source]');
+        // A shrunk page (issue #391) is edited on its kept original, which the page loads hidden.
+        var source = document.querySelector('#receipt-preview [data-edit-original]')
+            || document.querySelector('#receipt-preview [data-edit-source]');
         if (!root || !source) return;
         whenLoaded(source, function () {
             var saved = parseEdit(root.dataset.edit) || identity();

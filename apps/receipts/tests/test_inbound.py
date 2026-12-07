@@ -2298,6 +2298,19 @@ class TestAutoCrop:
 
         assert receipt.auto_crop_requested is False
 
+    def test_the_shrink_setting_is_kept_on_each_receipt_too(self, deliver, inbox, funded_user):
+        """Issue #391: likewise "shrink new files", read when the mail arrives."""
+        raw = build_email(attachments=[jpeg()], ses=Ses(recipient=inbox))
+        [receipt] = list(one_email(deliver(raw)).receipts.all())
+        assert receipt.shrink_requested is True
+
+        account = get_account(funded_user)
+        account.shrink_new_files = False
+        account.save()
+        raw = build_email(attachments=[jpeg(size=(220, 300))], ses=Ses(recipient=inbox))
+        [receipt] = list(one_email(deliver(raw)).receipts.all())
+        assert receipt.shrink_requested is False
+
     def test_an_emailed_photo_is_cropped_before_it_is_read(
         self, deliver, inbox, funded_user, fake_ai
     ):
