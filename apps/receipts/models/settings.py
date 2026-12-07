@@ -29,6 +29,8 @@ TYPE_EXTENSIONS = {
     'image/webp': ('.webp',),
 }
 TYPE_BROWSER_TYPES = {'image/heic': ('image/heic', 'image/heif')}
+#: The longest the originals of shrunk files can be kept (issue #391).
+MAX_RETENTION_DAYS = 365
 
 
 class ReceiptsSettings(models.Model):
@@ -158,6 +160,20 @@ class ReceiptsSettings(models.Model):
             help_text='Credits charged for each photo that is cropped to the receipt (issue #388), '
             'at upload or from the Crop & rotate dialog; on top of the reading. Only charged when '
             'a crop is made. 0 makes auto-crop free.',
+        ),
+    )
+    original_retention_days = cast(
+        int,
+        models.PositiveSmallIntegerField(
+            default=30,
+            db_default=30,
+            validators=[MaxValueValidator(MAX_RETENTION_DAYS)],
+            verbose_name='Keep originals for (days)',
+            help_text='How long the original of a shrunk file is kept so its owner can undo the '
+            'shrink, for every user (issue #391; 0 to 365). WARNING: 0 deletes each original as '
+            'soon as its file is shrunk, with no undo. A change also moves the date of every '
+            'original kept now, so lowering it deletes the ones whose new date has passed at the '
+            'next daily run.',
         ),
     )
     export_price_per_file = cast(

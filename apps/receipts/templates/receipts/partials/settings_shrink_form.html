@@ -1,4 +1,4 @@
-{# Shrinking stored files (issue #391): "Shrink new files" and "Keep originals for", saved on change. Replaced as a whole after a save. #}
+{# Shrinking stored files (issue #391): "Shrink new files", saved on change, and how long originals are kept (the site's setting, in the admin). Replaced as a whole after a save. #}
 <form method="post" action="{% url 'receipts:settings-shrink' %}"
       hx-post="{% url 'receipts:settings-shrink' %}" hx-target="#shrink-settings" hx-swap="innerHTML"
       hx-trigger="change, submit" hx-sync="this:queue last">
@@ -16,21 +16,17 @@
                 <span class="font-medium text-gray-900 dark:text-gray-100">Shrink new files to save storage (free)</span>
                 <span id="shrink-help" class="mt-1 block text-xs text-gray-500 dark:text-gray-400">
                     Once a new photo or PDF has been read, it is made smaller: black and white where the text stays legible, with your crop and rotation built in.
-                    The original is kept for the days below so you can undo it, and is billed as storage until then. Files you already have are not changed.
+                    {% if original_retention_days %}The original is kept for {{ original_retention_days }} day{{ original_retention_days|pluralize }} so you can undo it, and is billed as storage until then.{% else %}The original is deleted as soon as the file is shrunk: there is no undo.{% endif %} Files you already have are not changed.
                 </span>
             </span>
         </label>
-        <div class="mt-4">
-            <label for="id_original_retention_days" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Keep originals for</label>
-            <div class="mt-1 flex items-center gap-2">
-                <input type="number" name="original_retention_days" id="id_original_retention_days"
-                       value="{{ original_retention_days }}" min="0" max="{{ max_retention_days }}" step="1" required
-                       aria-describedby="retention-help"
-                       class="w-24 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm">
-                <span class="text-sm text-gray-600 dark:text-gray-400">days</span>
-            </div>
-            <p id="retention-help" class="mt-1 text-xs text-gray-500 dark:text-gray-400">0 to {{ max_retention_days }}. With 0 the original is deleted as soon as the file is shrunk, and there is no undo. A change applies to the originals kept now too.</p>
-        </div>
+        <p id="retention-note" class="mt-4 text-sm {% if original_retention_days %}text-gray-600 dark:text-gray-400{% else %}text-red-700 dark:text-red-300{% endif %}" data-retention="{{ original_retention_days }}">
+            {% if original_retention_days %}
+            <i class="fas fa-clock-rotate-left mr-1" aria-hidden="true"></i>Originals of shrunk files are kept for {{ original_retention_days }} day{{ original_retention_days|pluralize }}, then deleted.
+            {% else %}
+            <i class="fas fa-triangle-exclamation mr-1" aria-hidden="true"></i>Originals of shrunk files are not kept: shrinking a file deletes its original at once, with no undo.
+            {% endif %}
+        </p>
         <div class="mt-3 flex items-center gap-3">
             <noscript>
                 <button type="submit" class="btn inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg text-gray-900 bg-brand-primary hover:bg-sage-400">Save</button>

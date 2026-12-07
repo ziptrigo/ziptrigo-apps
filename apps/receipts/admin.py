@@ -4,6 +4,7 @@
 orphan its S3 objects and leave the account's stored-bytes count wrong.
 """
 
+from django import forms
 from django.contrib import admin, messages
 from django.http import HttpRequest
 
@@ -22,6 +23,7 @@ from .models import (
     ReceiptsAccount,
     ReceiptsSettings,
 )
+from .services import shrinking
 from .services.inbound import reset_message_for_retry
 
 
@@ -38,9 +40,109 @@ class ReadOnlyModelAdmin(admin.ModelAdmin):
         return False
 
 
+#: What the settings page says while originals are not kept, and why a change to 0 asks first.
+NO_UNDO_WARNING = (
+    'Keep originals for is 0 days: every original is deleted as soon as its file is shrunk, and '
+    'nobody can undo a shrink.'
+)
+
+
+def _originals(count: int) -> str:
+    return f'{count} original{"" if count == 1 else "s"}'
+
+
+def deletion_confirmation(days: int, expiring: int) -> str:
+    """The error that asks staff to confirm a "Keep originals for" that deletes originals: 0 days
+    (no undo from then on), or fewer days that put some kept now past their date."""
+    gone = (
+        f' The {_originals(expiring)} kept now that '
+        f'{"is" if expiring == 1 else "are"} then past {"its" if expiring == 1 else "their"} date '
+        f'{"is" if expiring == 1 else "are"} deleted at the next daily run, with no undo.'
+        if expiring
+        else ''
+    )
+    first = NO_UNDO_WARNING if days == 0 else f'Keep originals for {days} days deletes originals.'
+    return f'{first}{gone} Tick this box to save it anyway.'
+
+
+class ReceiptsSettingsForm(forms.ModelForm):
+    """The settings page's form, with a box to tick before "Keep originals for" deletes
+    originals (issue #391): a change to 0 (every original is deleted at once from then on, and no
+    shrink can be undone), or fewer days that put some of the originals kept now past their date."""
+
+    confirm_no_undo = forms.BooleanField(
+        required=False,
+        label='Confirm deleting originals',
+        help_text='Needed to change Keep originals for to 0, or to fewer days when that deletes '
+        'some of the originals kept now.',
+    )
+
+    class Meta:
+        model = ReceiptsSettings
+        fields = '__all__'
+
+    def clean(self):
+        cleaned = super().clean()
+        days = cleaned.get('original_retention_days')
+        before = self.initial.get('original_retention_days')
+        if days is None or days == before or cleaned.get('confirm_no_undo'):
+            return cleaned
+        expiring = shrinking.originals_expiring(days)
+        if days == 0 or expiring:
+            self.add_error('confirm_no_undo', deletion_confirmation(days, expiring))
+        return cleaned
+
+
 class ReceiptsSettingsAdmin(SingletonSettingsAdmin):
     """Singleton settings page: there's only ever the one row `ReceiptsSettings.load()` creates.
-    The storage price is on the Billing settings page, shared with file transfer."""
+    The storage price is on the Billing settings page, shared with file transfer.
+
+    "Keep originals for" (issue #391) is the site's, for every user: a change goes through
+    `shrinking.set_retention`, which moves the date of every original kept now; a change that
+    deletes originals (to 0, or fewer days that expire some) needs `confirm_no_undo` ticked, and
+    the page warns while it is 0."""
+
+    form = ReceiptsSettingsForm
+
+    def get_fields(self, request: HttpRequest, obj=None) -> list[str]:
+        # The confirmation box right under the field it confirms, not at the end of the form.
+        fields = [name for name in super().get_fields(request, obj) if name != 'confirm_no_undo']
+        place = fields.index('original_retention_days') + 1
+        return [*fields[:place], 'confirm_no_undo', *fields[place:]]
+
+    def save_model(self, request: HttpRequest, obj: ReceiptsSettings, form, change) -> None:
+        days = obj.original_retention_days
+        # Everything else is saved as usual, with the days as they are now (read under a lock, in
+        # the change view's transaction, so a concurrent save can't be written back stale); the
+        # new days through the service, which moves the dates of the originals kept now.
+        current = ReceiptsSettings.objects.select_for_update().get(pk=obj.pk)
+        obj.original_retention_days = current.original_retention_days
+        super().save_model(request, obj, form, change)
+        expired = shrinking.originals_expiring(days)  # Before the change, against the old days.
+        moved = shrinking.set_retention(days)
+        obj.original_retention_days = days
+        if not moved or not days:
+            return  # Unchanged, nothing kept, or 0: the page warns about 0 when it opens again.
+        self.message_user(
+            request,
+            f'The {_originals(moved)} kept now {"is" if moved == 1 else "are"} kept for {days} '
+            f'day{"" if days == 1 else "s"} from when each file was shrunk'
+            + (
+                f'; {expired} of them {"is" if expired == 1 else "are"} past that and '
+                f'{"is" if expired == 1 else "are"} deleted at the next daily run.'
+                if expired
+                else '.'
+            ),
+            messages.INFO,
+        )
+
+    def render_change_form(
+        self, request: HttpRequest, context, add=False, change=False, form_url='', obj=None
+    ):
+        # Here, not in `change_view`: only a page that is really shown (permission checked) warns.
+        if request.method == 'GET' and obj is not None and not obj.original_retention_days:
+            self.message_user(request, NO_UNDO_WARNING, messages.WARNING)
+        return super().render_change_form(request, context, add, change, form_url, obj)
 
 
 class ReceiptPageInline(admin.TabularInline):
@@ -263,7 +365,6 @@ class ReceiptsAccountAdmin(ReadOnlyModelAdmin):
         'stored_bytes',
         'auto_crop_on_upload',
         'shrink_new_files',
-        'original_retention_days',
         'frozen_at',
         'last_billed_at',
         'billed_days',

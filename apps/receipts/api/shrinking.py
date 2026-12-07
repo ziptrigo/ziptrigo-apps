@@ -1,5 +1,5 @@
 """Shrinking stored files through the JWT API (issue #391): shrink a page by hand, undo a shrink,
-the account's shrink settings and **shrink every file never shrunk**. The same services as the
+the account's shrink setting and **shrink every file never shrunk**. The same services as the
 receipt page and the Settings page, with the same rate limits. A page's original, while it is kept,
 is fetched with `GET /receipts/{id}/file?original=true` (`receipts.py`)."""
 
@@ -7,6 +7,7 @@ from uuid import UUID
 
 from apps.core import ratelimit
 
+from ..models import ReceiptsSettings
 from ..schemas import (
     ReceiptSchema,
     ReceiptShrinkAllSchema,
@@ -23,7 +24,7 @@ def _summary(user) -> dict:
     account = get_account(user)
     return {
         'shrink_new_files': account.shrink_new_files,
-        'original_retention_days': account.original_retention_days,
+        'original_retention_days': ReceiptsSettings.load().original_retention_days,
         'unshrunk_count': shrinking.count_unshrunk(user),
         'pending_count': shrinking.count_pending(user),
     }
@@ -31,21 +32,16 @@ def _summary(user) -> dict:
 
 @router.get('/shrink', response=ReceiptShrinkSchema)
 def shrink_summary(request):
-    """The account's shrink settings and how many files are never shrunk or waiting to be."""
+    """The account's shrink setting, how long the site keeps originals, and how many files are
+    never shrunk or waiting to be."""
     return _summary(request.auth)
 
 
 @router.patch('/shrink', response=ReceiptShrinkSchema)
 def update_shrink(request, payload: ReceiptShrinkUpdateSchema):
-    """Change "shrink new files" and how long originals are kept (only the fields sent). Not rate
-    limited, like the Settings page: one row of the caller's."""
-    data = payload.dict(exclude_unset=True)
-    with mapped_errors():
-        shrinking.update_settings(
-            request.auth,
-            shrink_new_files=data.get('shrink_new_files'),
-            retention_days=data.get('original_retention_days'),
-        )
+    """Change "shrink new files". How long originals are kept is the site's setting, changed by
+    staff only. Not rate limited, like the Settings page: one row of the caller's."""
+    shrinking.update_settings(request.auth, shrink_new_files=payload.shrink_new_files)
     return _summary(request.auth)
 
 

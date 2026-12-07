@@ -68,6 +68,13 @@ def receipts_settings(db) -> ReceiptsSettings:
     return ReceiptsSettings.load()
 
 
+def keep_originals(days: int) -> None:
+    """Set the site's "Keep originals for" (issue #391) without moving the kept originals' dates,
+    as a test's starting point (`shrinking.set_retention` is what moves them)."""
+    ReceiptsSettings.load()
+    ReceiptsSettings.objects.filter(pk=1).update(original_retention_days=days)
+
+
 @pytest.fixture
 def billing_settings(db) -> BillingSettings:
     return BillingSettings.load()

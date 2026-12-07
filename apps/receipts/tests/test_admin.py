@@ -44,6 +44,7 @@ class TestSettings:
                 'export_price_per_file': 5,
                 'export_retention_days': 14,
                 'export_part_bytes': 50 * 1024**2,
+                'original_retention_days': 30,
             },
         )
 
@@ -75,6 +76,7 @@ class TestSettings:
                 'export_price_per_file': 3,
                 'export_retention_days': 30,
                 'export_part_bytes': 100 * 1024**2,
+                'original_retention_days': 30,
             },
         )
 

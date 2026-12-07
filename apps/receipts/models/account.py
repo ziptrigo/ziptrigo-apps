@@ -5,13 +5,9 @@ from uuid import UUID
 
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
-from django.core.validators import MaxValueValidator
 from django.db import models
 
 from apps.accounts.models import User
-
-#: The longest an account can keep the originals of shrunk files (issue #391).
-MAX_RETENTION_DAYS = 365
 
 
 class ReceiptsAccount(models.Model):
@@ -70,14 +66,17 @@ class ReceiptsAccount(models.Model):
             'are shrunk only by hand.',
         ),
     )
+    # Unused since the days became the site's setting (`ReceiptsSettings.original_retention_days`,
+    # migration 0014). Kept in the model for one release so the previous container, which reads
+    # it, works during the deploy, and so a normal `RemoveField` drops it next: delete it then.
     original_retention_days = cast(
         int,
         models.PositiveSmallIntegerField(
             default=30,
             db_default=30,
-            validators=[MaxValueValidator(MAX_RETENTION_DAYS)],
-            help_text='How long the original of a shrunk file is kept so the shrink can be '
-            'undone, in days (0 to 365). 0 deletes it right away: no undo.',
+            editable=False,
+            help_text='Unused: how long originals are kept is ReceiptsSettings.'
+            'original_retention_days. Dropped in a later migration.',
         ),
     )
 

@@ -52,21 +52,12 @@ class AutoCropSettingsForm(forms.Form):
 
 
 class ShrinkSettingsForm(forms.Form):
-    """Shrinking stored files (issue #391): "shrink new files" and how long originals are kept.
-    The hidden `shrink_posted` tells an unticked checkbox (which posts nothing) from nothing sent.
-    The days are checked by the service's own rule (`shrinking.clean_retention`)."""
+    """Shrinking stored files (issue #391): "shrink new files". The hidden `shrink_posted` tells an
+    unticked checkbox (which posts nothing) from nothing sent. How long originals are kept is the
+    site's (`ReceiptsSettings.original_retention_days`, in the admin), not the user's."""
 
     shrink_posted = forms.CharField(error_messages={'required': 'Nothing to save.'})
     shrink_new_files = forms.BooleanField(required=False)
-    original_retention_days = forms.CharField(label='Keep originals for')
-
-    def clean_original_retention_days(self) -> int:
-        from ..services.shrinking import clean_retention
-
-        try:
-            return clean_retention(self.cleaned_data['original_retention_days'])
-        except forms.ValidationError as exc:
-            raise forms.ValidationError(exc.message_dict['original_retention_days']) from None
 
 
 class CategoryNameForm(forms.Form):

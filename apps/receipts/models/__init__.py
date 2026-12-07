@@ -7,7 +7,7 @@ from apps.vendors.models import (
     VendorAliasSource,
 )
 
-from .account import MAX_RETENTION_DAYS, ReceiptsAccount
+from .account import ReceiptsAccount
 from .category import (
     DEFAULT_CATEGORIES,
     MAX_CATEGORY_NAME_LENGTH,
@@ -42,7 +42,7 @@ from .receipt import (
     ReceiptSource,
     ReceiptStatus,
 )
-from .settings import DEFAULT_ALLOWED_TYPES, ReceiptsSettings
+from .settings import DEFAULT_ALLOWED_TYPES, MAX_RETENTION_DAYS, ReceiptsSettings
 
 __all__ = [
     'CODE_ALPHABET',
