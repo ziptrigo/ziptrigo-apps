@@ -1083,7 +1083,8 @@ def receipts_shrink(
 ):
     """
     Shrink a receipt's file to save storage (free). It is done on the server in a moment; the
-    original is kept for the days of `shrink-settings` so it can be put back with `shrink-undo`.
+    original is kept for the days the site keeps originals (`shrink-settings` shows them) so it can
+    be put back with `shrink-undo`.
 
     Example:
         receipts shrink local 1b6e2f4a-... --page 2
@@ -1196,29 +1197,21 @@ def receipts_shrink_settings(
     new_files: bool | None = typer.Option(
         None, '--new-files/--no-new-files', help='Shrink new files once they have been read.'
     ),
-    keep_days: int | None = typer.Option(
-        None,
-        '--keep-days',
-        min=0,
-        max=365,
-        help='How long the original of a shrunk file is kept (0: deleted at once, no undo).',
-    ),
 ):
     """
-    Show the shrink settings and how many files are not shrunk yet; change them with the options.
+    Show the shrink settings and how many files are not shrunk yet; turn shrinking new files on or
+    off. How long originals are kept is the site's setting, changed by staff in the admin.
 
     Example:
-        receipts shrink-settings local --keep-days 10
+        receipts shrink-settings local --no-new-files
     """
     select_environment(environment)
-    changes = {
-        key: value
-        for key, value in (('shrink_new_files', new_files), ('original_retention_days', keep_days))
-        if value is not None
-    }
-    if changes:
+    if new_files is not None:
         response = _request(
-            'patch', api_url('/receipts/shrink'), json=changes, headers=get_headers(CLI)
+            'patch',
+            api_url('/receipts/shrink'),
+            json={'shrink_new_files': new_files},
+            headers=get_headers(CLI),
         )
     else:
         response = _request('get', api_url('/receipts/shrink'), headers=get_headers(CLI))
@@ -1229,6 +1222,7 @@ def receipts_shrink_settings(
     _say(
         f'Keep originals for: {days} day{"" if days == 1 else "s"}'
         + (' (deleted at once, no undo)' if days == 0 else '')
+        + ' (set by the site)'
     )
     _say(f'Never shrunk: {data["unshrunk_count"]}; waiting to be shrunk: {data["pending_count"]}')
 

@@ -6,8 +6,9 @@ sandboxed document child (`documents.prepare_input(..., shrink=True)`, the work 
 When the result is at least `shrink_engine.MIN_GAIN` smaller, it is written under a new key
 (`storage.shrunk_key`) and the page's file columns are switched to it in one transaction; the
 columns of the file it replaces move to the page's `kept_*` columns (`models.kept`) together with
-the edit, which becomes `{}` (it is in the file now). The original is **kept** for the account's
-`original_retention_days` (0 to 365, default 30; 0 = deleted at once, no undo) and **billed**
+the edit, which becomes `{}` (it is in the file now). The original is **kept** for the site's
+`ReceiptsSettings.original_retention_days` (set in the admin, 0 to 365, default 30; 0 = deleted at
+once, no undo; `set_retention` moves the originals kept when it changes) and **billed**
 while it is: `stored_bytes` counts both files until `delete_kept` removes it (the daily
 `receipts.purge_shrunk_originals` job, or at once for 0). Shrinking itself is free.
 
@@ -600,7 +601,7 @@ def _store(receipt: Receipt, page: PageFile, edit: dict, swap: Swap) -> str | No
                 or row.kept_file_key
             ):
                 return None
-            retention = get_account(locked.user).original_retention_days
+            retention = ReceiptsSettings.load().original_retention_days
             now = timezone.now()
             row.kept_file_key = current.file_key
             row.kept_filename = current.original_filename
@@ -801,61 +802,52 @@ def purge_expired_originals(now: datetime | None = None) -> int:
     return deleted
 
 
-# -- The account's settings -----------------------------------------------------------------------
+# -- Settings -------------------------------------------------------------------------------------
 
 
-def clean_retention(value: object) -> int:
-    """`value` as a number of days to keep originals.
-
-    Raises:
-        ValidationError: not a whole number from 0 to `MAX_RETENTION_DAYS`.
-    """
-    if isinstance(value, bool):
-        raise ValidationError({'original_retention_days': RETENTION_MESSAGE})
-    try:
-        days = int(str(value).strip())
-    except TypeError, ValueError:
-        raise ValidationError({'original_retention_days': RETENTION_MESSAGE}) from None
-    if not 0 <= days <= MAX_RETENTION_DAYS:
-        raise ValidationError({'original_retention_days': RETENTION_MESSAGE})
-    return days
+def kept_original_count() -> int:
+    """How many originals of shrunk files are kept now, for every user (two counts)."""
+    return sum(
+        model.objects.filter(kept_until__isnull=False).exclude(kept_file_key='').count()
+        for model in (Receipt, ReceiptPage)
+    )
 
 
-def update_settings(
-    user, *, shrink_new_files: bool | None = None, retention_days: object = None
-) -> bool:
-    """Change the account's shrink settings (`None` leaves one as it is) and return whether
-    anything changed. A new retention applies to the originals still kept: each `kept_until` moves
-    by the difference (one `UPDATE` per table), so it stays "when it was shrunk + the days"; one
-    whose time has then passed goes at the next run of the job.
+def set_retention(days: int) -> bool:
+    """Make `days` the site's "Keep originals for" (the admin's settings page) and return whether
+    it changed. The originals kept now follow: each `kept_until` moves by the difference (one
+    `UPDATE` per table), so it stays "when it was shrunk + the days"; one whose time has then
+    passed goes at the next run of the daily job (with 0, every one of them).
 
     Raises:
-        ValidationError: a retention outside 0 to `MAX_RETENTION_DAYS`.
+        ValidationError: `days` outside 0 to `MAX_RETENTION_DAYS`.
     """
-    days = clean_retention(retention_days) if retention_days is not None else None
-    get_account(user)  # Make sure the row exists before locking it.
+    if isinstance(days, bool) or not isinstance(days, int) or not 0 <= days <= MAX_RETENTION_DAYS:
+        raise ValidationError({'original_retention_days': RETENTION_MESSAGE})
+    ReceiptsSettings.load()  # Make sure the row exists before locking it.
     with transaction.atomic():
-        # Locked, so two changes at once (an API client retrying) each shift the kept originals
-        # by what they really change, not both by the same difference from one stale read.
-        account = ReceiptsAccount.objects.select_for_update().get(pk=user.pk)
-        fields = []
-        shift = 0
-        if shrink_new_files is not None and account.shrink_new_files != shrink_new_files:
-            account.shrink_new_files = shrink_new_files
-            fields.append('shrink_new_files')
-        if days is not None and account.original_retention_days != days:
-            shift = days - account.original_retention_days
-            account.original_retention_days = days
-            fields.append('original_retention_days')
-        if not fields:
+        # Locked, so two saves at once each move the kept originals by what they really change.
+        config = ReceiptsSettings.objects.select_for_update().get(pk=1)
+        shift = days - config.original_retention_days
+        if not shift:
             return False
-        account.save(update_fields=fields)
-        if shift:
-            moved = F('kept_until') + timedelta(days=shift)
-            Receipt.objects.filter(user=user, kept_until__isnull=False).exclude(
-                kept_file_key=''
-            ).update(kept_until=moved)
-            ReceiptPage.objects.filter(receipt__user=user, kept_until__isnull=False).exclude(
-                kept_file_key=''
-            ).update(kept_until=moved)
+        config.original_retention_days = days
+        config.save(update_fields=['original_retention_days'])
+        moved = F('kept_until') + timedelta(days=shift)
+        for model in (Receipt, ReceiptPage):
+            model.objects.filter(kept_until__isnull=False).exclude(kept_file_key='').update(
+                kept_until=moved
+            )
+    return True
+
+
+def update_settings(user, *, shrink_new_files: bool | None = None) -> bool:
+    """Change the account's own shrink setting (`None` leaves it as it is) and return whether it
+    changed. How long originals are kept is the site's, not the account's (`set_retention`)."""
+    if shrink_new_files is None:
+        return False
+    account = get_account(user)
+    if account.shrink_new_files == shrink_new_files:
+        return False
+    ReceiptsAccount.objects.filter(pk=account.pk).update(shrink_new_files=shrink_new_files)
     return True

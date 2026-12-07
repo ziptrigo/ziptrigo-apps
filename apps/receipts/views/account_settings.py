@@ -22,7 +22,7 @@ from apps.core.field_errors import message_lines
 from apps.core.htmx import hx_redirect, is_htmx
 
 from ..forms import AutoCropSettingsForm, CategoryNameForm, InboxSettingsForm, ShrinkSettingsForm
-from ..models import MAX_RETENTION_DAYS, InboundEmail, InboundEmailStatus, Receipt, ReceiptCategory
+from ..models import InboundEmail, InboundEmailStatus, Receipt, ReceiptCategory, ReceiptsSettings
 from ..services import (
     autocrop,
     create_category,
@@ -87,8 +87,7 @@ def _shrink_context(user, *, saved: bool = False) -> dict:
     account = get_account(user)
     return {
         'shrink_new_files': account.shrink_new_files,
-        'original_retention_days': account.original_retention_days,
-        'max_retention_days': MAX_RETENTION_DAYS,
+        'original_retention_days': ReceiptsSettings.load().original_retention_days,
         'shrink_saved': saved,
     }
 
@@ -208,15 +207,13 @@ def update_auto_crop(request: AuthenticatedHttpRequest) -> HttpResponse:
 @login_required
 @require_POST
 def update_shrink(request: AuthenticatedHttpRequest) -> HttpResponse:
-    """Save "Shrink new files" and "Keep originals for" (issue #391). No rate limit, like the
-    auto-crop checkbox: one owner-only write (and, for new days, one update of the originals
-    kept)."""
+    """Save "Shrink new files" (issue #391). No rate limit, like the auto-crop checkbox: one
+    owner-only write. How long originals are kept is set in the admin."""
     form = ShrinkSettingsForm(request.POST)
     if form.is_valid():
         shrinking.update_settings(
             request.user,
             shrink_new_files=form.cleaned_data['shrink_new_files'],
-            retention_days=form.cleaned_data['original_retention_days'],
         )
         if not is_htmx(request):
             messages.success(request, 'Saved.')

@@ -2838,34 +2838,42 @@ def test_shrink_settings_shows_them(token_file, monkeypatch):
 
     assert result.exit_code == 0
     assert 'Shrink new files: on' in result.output
-    assert 'Keep originals for: 30 days' in result.output
+    assert 'Keep originals for: 30 days (set by the site)' in result.output
     assert 'Never shrunk: 3; waiting to be shrunk: 1' in result.output
 
 
-def test_shrink_settings_changes_only_what_is_given(token_file, monkeypatch):
+def test_shrink_settings_turns_new_files_off(token_file, monkeypatch):
     seen = {}
 
     def fake_patch(url, json=None, **kwargs):
         seen.update(url=url, json=json)
-        return FakeResponse(200, {**SHRINK_SUMMARY, 'original_retention_days': 0})
+        return FakeResponse(200, {**SHRINK_SUMMARY, 'shrink_new_files': False})
 
     monkeypatch.setattr('requests.patch', fake_patch)
 
-    result = runner.invoke(receipts.app, ['shrink-settings', 'local', '--keep-days', '0'])
+    result = runner.invoke(receipts.app, ['shrink-settings', 'local', '--no-new-files'])
 
     assert result.exit_code == 0
     assert seen['url'].endswith('/api/receipts/shrink')
-    assert seen['json'] == {'original_retention_days': 0}
+    assert seen['json'] == {'shrink_new_files': False}
+    assert 'Shrink new files: off' in result.output
+
+
+def test_shrink_settings_says_when_there_is_no_undo(token_file, monkeypatch):
+    summary = {**SHRINK_SUMMARY, 'original_retention_days': 0}
+    monkeypatch.setattr('requests.get', lambda *a, **k: FakeResponse(200, summary))
+
+    result = runner.invoke(receipts.app, ['shrink-settings', 'local'])
+
+    assert result.exit_code == 0
     assert '(deleted at once, no undo)' in result.output
 
 
-def test_shrink_settings_refuses_a_bad_value_before_any_request(token_file, monkeypatch):
-    patches = []
-    monkeypatch.setattr('requests.patch', lambda *a, **k: patches.append(a))
+def test_shrink_settings_has_no_keep_days_option(token_file):
+    """How long originals are kept is the site's setting, changed in the admin."""
+    result = runner.invoke(receipts.app, ['shrink-settings', 'local', '--keep-days', '10'])
 
-    result = runner.invoke(receipts.app, ['shrink-settings', 'local', '--keep-days', '400'])
-
-    assert result.exit_code == 2 and patches == []
+    assert result.exit_code == 2
 
 
 def test_shrink_all_asks_then_shrinks(token_file, monkeypatch):

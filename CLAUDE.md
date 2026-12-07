@@ -155,7 +155,7 @@ inv receipts merge local <id> <id>... [--keep <id> --read-again --yes]   # fold 
 inv receipts split local <id> <page>... [--yes]  # take pages 2 and up out again, each a receipt of its own
 inv receipts reorder local <id> <page>...        # put the pages in another order, e.g. `2 1 3` (nothing is read or charged)
 inv receipts shrink local <id> [--page 2] | shrink-undo local <id> [--page 2] | download-original local <id> [--page 2 --out DIR --force]   # issue #391
-inv receipts shrink-settings local [--new-files/--no-new-files --keep-days 30] | shrink-all local [--yes]   # shrink-all asks first, saying whether originals are kept
+inv receipts shrink-settings local [--new-files/--no-new-files] | shrink-all local [--yes]   # shrink-all asks first, saying whether originals are kept (how long is the site's setting, in the admin)
 inv receipts inbox local                        # the address receipts can be emailed to
 inv receipts regenerate local [--yes]           # retire the address and issue a new one
 inv shorturl login local <email>                # password: prompt, or SHORTURL_PASSWORD
@@ -5176,10 +5176,15 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     rotate on a shrunk page edits the kept original**: `page_token` is the original's (both tokens are accepted),
     `image_edit.editing_edit` is the original's edit, the dialog draws the original (`<img data-edit-original>` in the
     preview, `files.original_preview_url`) and `save_edit` restores it with the new edit, marks it `pending` and queues a
-    new shrink by key (a receipt being read then is shrunk when its reading settles). `ReceiptsAccount.
-    original_retention_days` (0 to 365, default 30; `shrinking.update_settings`/`clean_retention`; a change moves every
-    kept original's `kept_until` by the difference, one `F()` update per table): **0 deletes the original right after
-    the shrink, no undo**. `delete_kept` **clears the columns and the bytes in the transaction and deletes the objects
+    new shrink by key (a receipt being read then is shrunk when its reading settles). **How long originals are kept is
+    the site's, not the user's**: `ReceiptsSettings.original_retention_days` ("Keep originals for (days)" on the
+    Receipts settings page of the admin; 0 to 365, default 30; migration `0014` moved it there from `ReceiptsAccount`,
+    whose column is left in the database, state-only removal, for the previous container during the deploy: **drop it in
+    a later migration**). `shrinking.set_retention(days)` (the admin's `save_model` calls it; the settings row
+    `select_for_update`) moves every kept original's `kept_until`, every user's, by the difference, one `F()` update per
+    table. **0 deletes the original right after the shrink, no undo**: changing it to 0 needs the admin form's
+    **Confirm 0 days (no undo)** box ticked (`ReceiptsSettingsForm`, the error names how many originals are kept now and
+    are deleted at the next daily run), and the settings page shows a warning message while it is 0. `delete_kept` **clears the columns and the bytes in the transaction and deletes the objects
     after commit** (an orphan, never a page pointing at nothing) and skips a receipt being read. The daily job
     **`receipts.purge_shrunk_originals`** (`purge_expired_originals`: oldest first, keyset batches of `PURGE_BATCH` until
     none is due or `PURGE_TIME_BUDGET_SECONDS`). Purging a receipt deletes both files (`PageFile.keys`,
@@ -5190,7 +5195,8 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     small as it gets: ...` / `Couldn't shrink this file: ...`. The Download button drops "original" for a shrunk file.
     The Receipts settings page's **Storage** section (`partials/settings_shrink_form.html`, `POST /receipts/settings/
     shrink/`, `receipts:settings-shrink`, `forms.ShrinkSettingsForm` with a hidden `shrink_posted`; htmx on change, a 422
-    into `#shrink-settings-msg`; no rate limit): "Shrink new files to save storage (free)" and "Keep originals for N days".
+    into `#shrink-settings-msg`; no rate limit): "Shrink new files to save storage (free)" and a line saying how long the
+    site keeps originals (in red, "no undo", at 0); the user can't change the days.
     The Privacy Policy says files may be shrunk and how long the original is kept (`TERMS_VERSION` not bumped: the
     owner decides).
   - *By hand* (PR 2). **Shrink file** on the receipt page (`POST /receipts/<id>/shrink/`, `receipts:shrink`, `page` and
@@ -5219,7 +5225,7 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     (2/hour) is charged only when there is something to shrink ("There is nothing left to shrink." otherwise, also when a
     race leaves nothing). Costs page: **Shrink files to save storage**,
     free. Admin: `ShrinkFilter` (by the first page's state, or "Never shrunk") on `ReceiptAdmin`, a **Shrink** and
-    **Kept until** column on the pages inline, `shrink_new_files` and `original_retention_days` on the accounts list.
+    **Kept until** column on the pages inline, `shrink_new_files` on the accounts list.
   - *API and CLI* (PR 3; `api/shrinking.py`, `schemas/shrink.py`; OpenAPI 2.30.0, additive). Every page of a receipt
     (`pages[]`, so the list too) has `shrink`: `null` never shrunk, else `{state, kind, from_bytes, to_bytes, at,
     original_kept_until, original_size_bytes}` (the last two `null` once the original is gone; `schemas.receipt.
@@ -5227,16 +5233,17 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     then `request_shrink`; answers the receipt with the page `pending`; 400 the refusals, 404 a page it doesn't have)
     and `POST .../shrink/undo` (400 nothing kept, not rate limited); `GET /receipts/{id}/file?original=true` (the kept
     original as an attachment, its own name; 400 once gone or with `inline`, 402 frozen); `GET|PATCH /shrink`
-    (`shrink_new_files`, `original_retention_days` 0-365 -- a 422 outside, `extra='forbid'`, `null` unchanged --,
-    `unshrunk_count`, `pending_count`) and `POST /shrink/all` (`{count}`; `RECEIPTS_SHRINK_ALL_USER` only when there
+    (`shrink_new_files`, the site's `original_retention_days` read-only -- `PATCH` takes only `shrink_new_files`,
+    `extra='forbid'`, so sending the days is a 422 (OpenAPI 3.0.0, a breaking change of 2.30) --, `unshrunk_count`,
+    `pending_count`) and `POST /shrink/all` (`{count}`; `RECEIPTS_SHRINK_ALL_USER` only when there
     is something to shrink). CLI (`admin/receipts.py`): `shrink`, `shrink-undo`, `download-original` (no API token on the
     storage URL, `.part` then rename, refuses to overwrite without `--force`), `shrink-settings`, `shrink-all` (asks,
     saying plainly when the originals are deleted at once); `get` shows each page's shrink. Tests:
     `test_api_shrink.py`, `admin/tests/test_receipts.py`; AI case RCPT-100. A shrink by number has no file check (a
-    reorder in between shrinks the file that is page N then: free and undoable). `update_settings` computes the shift of
-    the kept originals' dates from the account row read under `select_for_update`, so two changes at once can't both
+    reorder in between shrinks the file that is page N then: free and undoable). `set_retention` computes the shift of
+    the kept originals' dates from the settings row read under `select_for_update`, so two changes at once can't both
     shift by the same difference.
-  - *Tests*: `test_shrink_engine.py` (synthetic clean, noisy, faint, 1-bit, narrow receipts and scanned, multi-page,
+  - *Tests*: `test_retention_setting.py` (the admin field, its warning and confirmation, the dates moving), `test_shrink_engine.py` (synthetic clean, noisy, faint, 1-bit, narrow receipts and scanned, multi-page,
     rotated, text, mixed, signed and encrypted PDFs; `shrink_samples.py`), `test_shrinking.py`, `test_views_shrink.py`,
     `test_shrink_command.py`, `test_views_move.py::TestAShrunkFile`, `test_inbound.py::TestAutoCrop`. Receipts tests run
     with the automatic shrink off unless marked `@pytest.mark.auto_shrink` (`_no_auto_shrink` in `conftest.py`), and

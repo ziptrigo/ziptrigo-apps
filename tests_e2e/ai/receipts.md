@@ -1781,15 +1781,17 @@ ambiguity of two candidates are unit-tested: `apps/receipts/tests/test_merge_rul
 
 ### RCPT-97 How long the original is kept
 
-**Purpose:** the original goes when its days are up, and 0 days means no undo (issue #391).
-**Preconditions:** RCPT-95 (automatic shrink on); a fresh shrunk receipt `S2`.
+**Purpose:** the original goes when its days are up, and 0 days means no undo; the days are the site's, set in the admin (issue #391).
+**Preconditions:** RCPT-95 (automatic shrink on); a fresh shrunk receipt `S2`; Session A (`qa.admin`) open for the admin steps.
 
 | # | Action | Expected result |
 |---|---|---|
 | 1 | (Shell step) `python tests_e2e/ai/manage.py shell -c "from datetime import timedelta; from django.utils import timezone; from apps.receipts.models import Receipt; from apps.receipts.services import shrinking; Receipt.objects.filter(pk='<S2>').update(kept_until=timezone.now()-timedelta(seconds=1)); print(shrinking.purge_expired_originals())"`. | `1`. On `S2`'s page the line says only `Shrunk from ... to ...` (no "kept until", no **Undo shrink**, no **Download original**); `stored_bytes` went down by the original's size. |
-| 2 | In Storage set **Keep originals for** to `0` (it saves when you leave the box); upload `RECEIPT_PHOTO`. | The new receipt is shrunk and its page offers **no** undo: the original was deleted at once. |
-| 3 | Set **Keep originals for** to `400`. | `Keep originals for: Keep originals for 0 to 365 days.` above the section and under the box; nothing saved. Set it to `10`: every original still kept now goes 20 days earlier (the "kept until" date on a shrunk receipt moves back by 20 days). Put it back to `30` and untick **Shrink new files**. |
-| 4 | Open `/privacy/`. | Section 1, **Receipts**, says a receipt's photo or PDF is shrunk once read unless you turn it off, and the original is kept for the days you choose (30 by default). |
+| 2 | Open `/receipts/settings/`, **Storage**. | `Originals of shrunk files are kept for 30 days, then deleted.` and **no** field to change the days (only **Shrink new files**). |
+| 3 | (Session A) On `/admin/receipts/receiptssettings/` set **Keep originals for (days)** to `0` and Save without ticking **Confirm 0 days (no undo)**. | Not saved: under the box `Keep originals for is 0 days: every original is deleted as soon as its file is shrunk, and nobody can undo a shrink. The N originals kept now are deleted at the next daily run. Tick this box to save it anyway.` Tick it and Save: saved, and the settings page now shows that warning at the top. |
+| 4 | (Session B) Reload Storage; upload `RECEIPT_PHOTO`. | Storage says in red that originals are not kept: `shrinking a file deletes its original at once, with no undo.` The new receipt is shrunk and its page offers **no** undo: the original was deleted at once. |
+| 5 | (Session A) Set **Keep originals for (days)** to `400`. | `Ensure this value is less than or equal to 365.`; nothing saved. Set it to `10`: `The N originals kept now are kept for 10 days from when each file was shrunk.` and every original still kept now goes 20 days earlier (the "kept until" date on a shrunk receipt moves back by 20 days). Put it back to `30`; in Session B untick **Shrink new files**. |
+| 6 | Open `/privacy/`. | Section 1, **Receipts**, says a receipt's photo or PDF is shrunk once read unless you turn it off, and the original is kept for the period shown in your Receipts settings (30 days). |
 
 ### RCPT-98 Shrink file, by hand
 
@@ -1803,7 +1805,7 @@ ambiguity of two candidates are unit-tested: `apps/receipts/tests/test_merge_rul
 | 3 | Click **Undo shrink**. | `The original file is back.`; the **Shrink file** button is back (an undone file can be shrunk again by hand). |
 | 4 | Open a merged receipt (RCPT-79) on **page 2** (`?page=2`) and click **Shrink file**. | Back on page 2 with page 2 shrunk (or `Already as small as it gets`); page 1 is unchanged. |
 | 5 | Open the tiny `JPEG_A` receipt of RCPT-95 step 5 if it said `Already as small as it gets`. | No **Shrink file** button (it would come out the same). |
-| 6 | In Storage set **Keep originals for** to `0`; open another never-shrunk photo. | The button's line says `Free. The original is deleted at once: no undo.` Put it back to `30`. |
+| 6 | (Session A, as in RCPT-97) set **Keep originals for (days)** to `0` with the box ticked; open another never-shrunk photo. | The button's line says `Free. The original is deleted at once: no undo.` Put it back to `30`. |
 | 7 | In the browser console on `S3`'s page (after Undo), change the form's hidden `page_token` to `x` and submit: `document.querySelector('#receipt-shrink input[name=page_token]').value='x'; document.querySelector('#receipt-shrink form').submit()`. | `This page changed since you opened it. Reload the page and try again.`; nothing is shrunk. |
 | 8 | Move a never-shrunk receipt to the Trash and open it. | No **Shrink file** button in the Trash. |
 | 9 | Shrink a never-shrunk receipt, then (shell step) delete its kept original: `python tests_e2e/ai/manage.py shell -c "from apps.receipts.models import Receipt; from apps.receipts.services import shrinking; r=Receipt.objects.get(pk='<id>'); print(shrinking.delete_kept(r.pk, r.file_key, force=True))"`, reload. | `True`; the line says `Shrunk from ...` with no undo and **no Shrink file button** (it would only re-encode the shrunk copy). |
@@ -1816,7 +1818,7 @@ ambiguity of two candidates are unit-tested: `apps/receipts/tests/test_merge_rul
 | # | Action | Expected result |
 |---|---|---|
 | 1 | Open `/receipts/settings/`, under **Storage**; also open it in a **second tab** now (for step 5). | **Files you already have** with a button **Shrink N existing files...** (N = the photos and PDFs never shrunk, the pages of merged receipts counted one by one, not counting receipts in the Trash or being read, email bodies, files already shrunk, kept as they were, failed or undone) and `Free. Each original is kept 30 days so you can undo it, then deleted. Receipts being read are left for later.` |
-| 2 | Set **Keep originals for** to `0`, reload, click the button. | A confirmation **Shrink N files?** (red button) saying `Keep originals for is 0 days, so every original is deleted as soon as its file is shrunk: there is no undo.` Cancel. Put it back to `30`, reload. |
+| 2 | (Session A) set **Keep originals for (days)** to `0` with the box ticked, reload, click the button. | A confirmation **Shrink N files?** (red button) saying `Keep originals for is 0 days, so every original is deleted as soon as its file is shrunk: there is no undo.` Cancel. Put it back to `30`, reload. |
 | 3 | Click the button. | A confirmation **Shrink N files?** saying the originals are kept 30 days so a file can be undone from its page. Confirm: `Shrinking N files. This runs in the background; each receipt shows the result when it is done.` and, the tasks running inline here, `Nothing to shrink: every photo and PDF you have was shrunk or tried.` |
 | 4 | Open `OLD`. | `Shrunk from ...` (or `Already as small as it gets` for a file that gains too little). |
 | 5 | In the second tab of step 1, click the button and confirm. | `There is nothing left to shrink.` |
@@ -1829,11 +1831,11 @@ ambiguity of two candidates are unit-tested: `apps/receipts/tests/test_merge_rul
 
 | # | Action | Expected result |
 |---|---|---|
-| 1 | `inv receipts shrink-settings local`. | `Shrink new files: off`, `Keep originals for: 30 days`, `Never shrunk: 1; waiting to be shrunk: 0` (after RCPT-99 only `S4` is never shrunk). |
+| 1 | `inv receipts shrink-settings local`. | `Shrink new files: off`, `Keep originals for: 30 days (set by the site)`, `Never shrunk: 1; waiting to be shrunk: 0` (after RCPT-99 only `S4` is never shrunk). |
 | 2 | `inv receipts shrink local <S4>`, then `inv receipts get local <S4>`. | `Page 1 of <S4> is being shrunk. ...`; `get` shows `Shrink: shrunk from <size> to <size> (black and white); original kept until <date>`. A second `inv receipts shrink local <S4>`: `This file is already shrunk.`, exit 1. |
 | 3 | `inv receipts download-original local <S4> --out /tmp`. | `Saved /tmp/IMG_1.jpg.` (the uploaded JPEG, unchanged). Again: `already exists; use --force to overwrite it.` |
 | 4 | `inv receipts shrink-undo local <S4>`. | `The original is back: page 1 is IMG_1.jpg (<size>).`; `download-original` now fails with `The original of this file is no longer kept.` |
-| 5 | Upload `RECEIPT_PHOTO` again (`S5`, never shrunk). `inv receipts shrink-settings local --keep-days 0`, then `inv receipts shrink-all local` and answer `n`. | The settings line says `(deleted at once, no undo)`; `shrink-all` says `every original is deleted as soon as its file is shrunk, with no undo.` and asks `Shrink 1 file?` (`S4` is undone, so left alone); `n` prints `Cancelled.` and exits 1 with nothing changed. Put it back: `--keep-days 30`. |
+| 5 | Upload `RECEIPT_PHOTO` again (`S5`, never shrunk). (Session A) set **Keep originals for (days)** to `0` with the box ticked, run `inv receipts shrink-settings local`, then `inv receipts shrink-all local` and answer `n`. | The settings line says `(deleted at once, no undo)`; `shrink-all` says `every original is deleted as soon as its file is shrunk, with no undo.` and asks `Shrink 1 file?` (`S4` is undone, so left alone); `n` prints `Cancelled.` and exits 1 with nothing changed. `inv receipts shrink-settings local --keep-days 10` is a usage error (exit 2): the days are the site's. Put it back to `30` in the admin. |
 | 6 | `inv receipts shrink-all local --yes`, then `inv receipts shrink local <S4>`. | `Shrinking 1 file in the background; ...`; a second `shrink-all`: `There is nothing left to shrink.` `S4` is shrunk again by hand (an undone file can be). |
 | 7 | `curl -s -H "Authorization: Bearer <token>" <site>/api/receipts/receipts/<S4>` (the token from `~/.receipts_token.local`). | `pages[0].shrink` is `{"state": "shrunk", "kind": ..., "from_bytes": ..., "to_bytes": ..., "at": ..., "original_kept_until": ..., "original_size_bytes": ...}`; a receipt never shrunk has `"shrink": null`. `GET .../file?original=true&disposition=inline` is a 400. |
 

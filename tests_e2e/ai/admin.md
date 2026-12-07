@@ -1339,4 +1339,5 @@ ADM-40, or ones made in the shell).
 |---|---|---|
 | 1 | `/admin/receipts/receipt/`, filter **By shrink**. | Choices Shrunk, Kept as it was (too little gain), Could not be shrunk, Shrink undone, Waiting to be shrunk, Never shrunk; each lists only the receipts whose first page is in that state. |
 | 2 | Open the merged receipt. | The **Receipt pages** table has a **Shrink** column (`Shrunk` for page 2) and **Kept until**; still no object key. |
-| 3 | `/admin/receipts/receiptsaccount/`. | Columns **Shrink new files** and **Original retention days**. |
+| 3 | `/admin/receipts/receiptsaccount/`. | A column **Shrink new files** and no retention column (how long originals are kept is the site's). |
+| 4 | `/admin/receipts/receiptssettings/`. | A field **Keep originals for (days)** (30) whose help says `WARNING: 0 deletes each original as soon as its file is shrunk, with no undo.`, and right under it **Confirm 0 days (no undo)**. Changing it to `0` without the box is refused, with it saved; while it is 0 the page shows a yellow warning `Keep originals for is 0 days: ...` (RCPT-97 has the steps). Put it back to `30`. |

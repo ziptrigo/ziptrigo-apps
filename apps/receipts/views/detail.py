@@ -324,7 +324,7 @@ def _detail_context(request: AuthenticatedHttpRequest, receipt: Receipt) -> dict
             current,
             frozen=frozen,
             busy=in_progress,
-            retention_days=account.original_retention_days,
+            retention_days=config.original_retention_days,
             polls=_shrink_polls(request),
         ),
         'can_merge': not trashed and not in_progress,

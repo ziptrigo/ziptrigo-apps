@@ -16,6 +16,7 @@ from ..services import image_edit, merging, shrinking
 from ..services.costs import cost_section
 from ..services.pages import page_file
 from . import shrink_samples
+from .conftest import keep_originals
 
 pytestmark = [pytest.mark.django_db, pytest.mark.unit]
 
@@ -155,8 +156,7 @@ class TestTheLine:
     def test_the_button_says_how_long_the_original_is_kept(self, web, photo, account):
         content = web.get(url('detail', photo)).content.decode()
         assert 'The original is kept 30 days so you can undo it.' in content
-        account.original_retention_days = 0
-        account.save()
+        keep_originals(0)
         content = web.get(url('detail', photo)).content.decode()
         assert 'The original is deleted at once: no undo.' in content
 
@@ -365,8 +365,7 @@ class TestSettingsPage:
         content = web.get(url('settings')).content.decode()
         assert 'data-title="Shrink 1 file?"' in content
         assert 'The originals are kept 30 days' in content
-        account.original_retention_days = 0
-        account.save()
+        keep_originals(0)
         content = web.get(url('settings')).content.decode()
         assert (
             'every original is deleted as soon as its file is shrunk: there is no undo.' in content

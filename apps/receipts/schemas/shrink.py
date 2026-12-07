@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Literal
 
 from ninja import Schema
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict
 
 
 class ReceiptPageShrinkSchema(Schema):
@@ -36,8 +36,9 @@ class ReceiptShrinkSchema(Schema):
     """The account's shrink settings and where its files stand.
 
     `shrink_new_files`: a new photo or PDF is shrunk once it has been read. `original_retention_days`
-    (0 to 365): how long the original of a shrunk file is kept (and billed as storage) so it can be
-    put back; 0 deletes it at once, with no undo. `unshrunk_count`: the files `POST /shrink/all`
+    (0 to 365, read-only): how long the original of a shrunk file is kept (and billed as storage) so
+    it can be put back; 0 deletes it at once, with no undo. It is the site's setting, the same for
+    every account, changed only by staff. `unshrunk_count`: the files `POST /shrink/all`
     would shrink (never shrunk; not in the Trash, being read, an email body or a file that could
     not be read); `pending_count`: the files waiting to be shrunk."""
 
@@ -48,13 +49,12 @@ class ReceiptShrinkSchema(Schema):
 
 
 class ReceiptShrinkUpdateSchema(Schema):
-    """Body for `PATCH /shrink`; only the fields present are applied, an explicit `null` means
-    unchanged. A new `original_retention_days` also moves the dates of the originals kept now."""
+    """Body for `PATCH /shrink`; an explicit `null` means unchanged. How long originals are kept
+    is the site's setting and can't be changed here (an unknown key is a 422)."""
 
     model_config = ConfigDict(extra='forbid')
 
     shrink_new_files: bool | None = None
-    original_retention_days: int | None = Field(default=None, ge=0, le=365)
 
 
 class ReceiptShrinkAllSchema(Schema):

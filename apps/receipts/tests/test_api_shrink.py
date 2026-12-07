@@ -8,6 +8,7 @@ from ..models import Receipt, ReceiptStatus
 from ..services import merging, shrinking
 from . import shrink_samples
 from .api_support import auth, get, limit_rule, other_auth, patch, post  # noqa: F401 -- fixtures
+from .conftest import keep_originals
 
 pytestmark = [pytest.mark.django_db, pytest.mark.unit]
 
@@ -189,24 +190,22 @@ class TestSettings:
             'pending_count': 0,
         }
 
-    def test_change(self, client, auth, shrunk):
-        before = shrunk.kept_until
-        response = patch(client, '/shrink', auth, {'original_retention_days': 10})
-        assert response.status_code == 200
-        assert response.json()['original_retention_days'] == 10
-        assert response.json()['shrink_new_files'] is True
-        shrunk.refresh_from_db()
-        assert (before - shrunk.kept_until).days == 20
+    def test_change(self, client, auth):
         response = patch(client, '/shrink', auth, {'shrink_new_files': False})
+        assert response.status_code == 200
         assert response.json()['shrink_new_files'] is False
-        assert response.json()['original_retention_days'] == 10
+        assert response.json()['original_retention_days'] == 30
+
+    def test_the_days_are_the_sites(self, client, auth):
+        keep_originals(0)
+        assert get(client, '/shrink', auth).json()['original_retention_days'] == 0
 
     def test_null_is_unchanged(self, client, auth):
         response = patch(client, '/shrink', auth, {'shrink_new_files': None})
         assert response.json()['shrink_new_files'] is True
 
     @pytest.mark.parametrize(
-        'payload', [{'original_retention_days': 400}, {'original_retention_days': -1}, {'x': 1}]
+        'payload', [{'original_retention_days': 10}, {'original_retention_days': 0}, {'x': 1}]
     )
     def test_bad_bodies_are_a_422(self, client, auth, payload):
         assert patch(client, '/shrink', auth, payload).status_code == 422
@@ -236,22 +235,22 @@ class TestShrinkAll:
 
 
 class TestSettingsAreLocked:
-    def test_the_account_row_is_locked_and_the_shift_read_from_it(self, funded_user, monkeypatch):
+    def test_the_settings_row_is_locked_and_the_shift_read_from_it(self, db, monkeypatch):
         """Two changes at once must not both shift from the same stale value: the shift is
         computed from the row read under `select_for_update` (SQLite has no row locks, so the
         lock is checked by spying on the call)."""
-        from ..models import ReceiptsAccount
+        from ..models import ReceiptsSettings
 
-        shrinking.get_account(funded_user)
+        ReceiptsSettings.load()
         locked = []
-        original = ReceiptsAccount.objects.select_for_update
+        original = ReceiptsSettings.objects.select_for_update
 
         def spy(*args, **kwargs):
             locked.append(True)
             return original(*args, **kwargs)
 
-        monkeypatch.setattr(ReceiptsAccount.objects, 'select_for_update', spy)
+        monkeypatch.setattr(ReceiptsSettings.objects, 'select_for_update', spy)
         # A stale copy says 30; another request already saved 10.
-        ReceiptsAccount.objects.filter(pk=funded_user.pk).update(original_retention_days=10)
-        assert shrinking.update_settings(funded_user, retention_days=10) is False
+        keep_originals(10)
+        assert shrinking.set_retention(10) is False
         assert locked

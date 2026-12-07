@@ -6,10 +6,11 @@ from django.contrib.messages import get_messages
 from django.urls import reverse
 from django.utils import timezone
 
-from ..models import Receipt, ReceiptsAccount, ReceiptStatus
+from ..models import Receipt, ReceiptStatus
 from ..services import image_edit, shrinking
 from ..services.pages import page_file
 from . import shrink_samples
+from .conftest import keep_originals
 
 pytestmark = [pytest.mark.django_db, pytest.mark.unit]
 
@@ -138,13 +139,13 @@ class TestDownloadOriginal:
         assert 'no longer kept' in flashed(response)[0]
 
 
-def test_the_account_settings_default_to_on_and_30_days(funded_user):
+def test_the_settings_default_to_on_and_30_days(funded_user):
+    from ..models import ReceiptsSettings
     from ..services.accounts import get_account
 
-    account = get_account(funded_user)
-    assert account.shrink_new_files is True
-    assert account.original_retention_days == 30
-    field = ReceiptsAccount._meta.get_field('original_retention_days')  # ty: ignore[missing-attribute]
+    assert get_account(funded_user).shrink_new_files is True
+    assert ReceiptsSettings.load().original_retention_days == 30
+    field = ReceiptsSettings._meta.get_field('original_retention_days')  # ty: ignore[missing-attribute]
     assert field.db_default == 30
 
 
@@ -152,12 +153,20 @@ class TestSettings:
     def test_the_settings_page_has_the_storage_section(self, web):
         content = web.get(reverse('receipts:settings')).content.decode()
         assert 'Shrink new files to save storage (free)' in content
-        assert 'name="original_retention_days" id="id_original_retention_days"' in content
-        assert 'value="30"' in content
+        # How long originals are kept is the site's: shown, not a field the user edits.
+        assert 'name="original_retention_days"' not in content
+        assert 'Originals of shrunk files are kept for 30 days, then deleted.' in content
 
-    def test_turning_it_off_and_changing_the_days(self, web, funded_user, shrunk):
+    def test_the_page_warns_when_originals_are_not_kept(self, web):
+        keep_originals(0)
+        content = web.get(reverse('receipts:settings')).content.decode()
+        assert 'shrinking a file deletes its original at once, with no undo.' in content
+        assert 'The original is deleted as soon as the file is shrunk: there is no undo.' in content
+
+    def test_turning_it_off(self, web, funded_user, shrunk):
         from ..services.accounts import get_account
 
+        before = shrunk.kept_until
         response = web.post(
             reverse('receipts:settings-shrink'),
             {'shrink_posted': '1', 'original_retention_days': '7'},
@@ -165,30 +174,17 @@ class TestSettings:
         )
         assert response.status_code == 200
         assert 'Saved' in response.content.decode()
-        account = get_account(funded_user)
-        assert account.shrink_new_files is False
-        assert account.original_retention_days == 7
-        before = shrunk.kept_until
+        assert get_account(funded_user).shrink_new_files is False
+        # A posted number of days is ignored: the user can't change it.
         shrunk.refresh_from_db()
-        assert before is not None and shrunk.kept_until is not None
-        assert round((before - shrunk.kept_until).total_seconds() / 86400) == 23
+        assert shrunk.kept_until == before
+        from ..models import ReceiptsSettings
 
-    def test_a_bad_number_of_days_is_refused(self, web, funded_user):
-        from ..services.accounts import get_account
-
-        response = web.post(
-            reverse('receipts:settings-shrink'),
-            {'shrink_posted': '1', 'shrink_new_files': '1', 'original_retention_days': '400'},
-            HTTP_HX_REQUEST='true',
-        )
-        assert response.status_code == 422
-        assert 'Keep originals for: Keep originals for 0 to 365 days.' in response.content.decode()
-        assert get_account(funded_user).original_retention_days == 30
+        assert ReceiptsSettings.load().original_retention_days == 30
 
     def test_without_htmx_it_redirects(self, web):
         response = web.post(
-            reverse('receipts:settings-shrink'),
-            {'shrink_posted': '1', 'shrink_new_files': '1', 'original_retention_days': '0'},
+            reverse('receipts:settings-shrink'), {'shrink_posted': '1', 'shrink_new_files': '1'}
         )
         assert response.status_code == 302
         assert flashed(response) == ['Saved.']
