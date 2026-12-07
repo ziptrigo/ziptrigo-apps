@@ -818,6 +818,13 @@ RATELIMIT_RULES: dict[str, tuple[int, int]] = {
     # page that moved, a frozen account, too few credits, a changed price), so those spend none of
     # it. Auto-crop at upload is the pipeline's own and is bounded by the upload rules.
     'RECEIPTS_AUTOCROP_USER': (30, 60 * 60),
+    # A receipt page's "Shrink file" button (issue #391): one shrink queued on the receipts worker
+    # (a stored-file read and a child process). A person shrinks a few files by hand; the bulk
+    # shrink below is the way to do many. Charged after every refusal that needs no write.
+    'RECEIPTS_SHRINK_USER': (120, 60 * 60),
+    # "Shrink all my receipt files" on the settings page: marks every file never shrunk and queues
+    # them, a batch at a time. Once is the use; a couple an hour leaves room for a second try.
+    'RECEIPTS_SHRINK_ALL_USER': (2, 60 * 60),
     # Merging receipts into one and splitting one apart (issue #383): a few rows and no storage
     # call, but each is a deliberate action; a re-read on top of a merge also spends
     # `RECEIPTS_REPROCESS_USER`. Charged after every refusal that needs no write.

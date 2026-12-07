@@ -1971,6 +1971,8 @@ reader every per-IP rule uses, moved here from `file_transfer` for this issue) n
   passed raw strings through). `LOGIN_IP` (20/5 min) and `SIGNUP_IP` (5/hour) can
   still legitimately bite a shared NAT/CGNAT/office IP; the `logger.info` above is there so that's
   visible if it becomes a real complaint, rather than tuned blind up front.
+  Receipts' shrinking (issue #391) adds `RECEIPTS_SHRINK_USER` (120/hour, the Shrink file button, after its refusals) and
+  `RECEIPTS_SHRINK_ALL_USER` (2/hour, "Shrink my existing files", only when there is something to shrink).
   W-9 Tracker's rules (issue #360) are `W9_UPLOAD_USER`, `W9_UPLOAD_COMPLETE_USER`, `W9_DOWNLOAD_USER`, `W9_REPROCESS_USER`,
   `W9_EDIT_USER` (accounting contacts), `W9_SEND_USER` (30/hour, **one hit per email queued**, the `QR_SHARE_EMAIL_USER`
   shape: peeked, so a request that does not fit emails nobody) and, for the public page of a share, the per-IP
@@ -5106,9 +5108,9 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     crop is still merged, a manual one is not), `apps/billing/tests/test_costs_page.py`, `admin/tests/test_receipts.py`, the Playwright
     `tests_e2e/test_receipts_image_edit.py` (auto-crop at upload, the button, Save and Reset; the e2e fake AI finds a receipt only in a 320 x 240
     photo, `receipts_fakes.AUTOCROP_PHOTO_SIZE`); AI cases RCPT-90 to RCPT-94, BILL-35, ADM-20.
-- **Shrinking stored files** (issue #391, PR 1 of 3: the engine, the automatic shrink, undo, re-cropping, the expiry
-  of originals, the page's line and the settings section; PR 2 adds the Shrink button and the bulk shrink, the Costs line
-  and the admin; PR 3 the API and CLI. `services/shrink_engine.py`, `services/shrinking.py`, `models/kept.py`, migration
+- **Shrinking stored files** (issue #391, PRs 1 and 2 of 3: the engine, the automatic shrink, undo, re-cropping, the
+  expiry of originals, the page's line and the settings section (PR 1); the Shrink file button, the bulk shrink, the
+  Costs line and the admin (PR 2); PR 3 is the API and CLI. `services/shrink_engine.py`, `services/shrinking.py`, `models/kept.py`, migration
   `0013_shrink`; the plan is the comment on issue #391, the review the comment on PR #392). A page's file is made smaller
   to save storage and **the original is kept for a while so it can be undone**.
   - *The engine* (`shrink_engine.py`, **pure Pillow + pypdf, no Django and no app import**: it runs in the sandboxed
@@ -5187,11 +5189,40 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     into `#shrink-settings-msg`; no rate limit): "Shrink new files to save storage (free)" and "Keep originals for N days".
     The Privacy Policy says files may be shrunk and how long the original is kept (`TERMS_VERSION` not bumped: the
     owner decides).
+  - *By hand* (PR 2). **Shrink file** on the receipt page (`POST /receipts/<id>/shrink/`, `receipts:shrink`, `page` and
+    `page_token` -- the file the person was looking at, `image_edit.page_token` -- like Crop & rotate):
+    `shrinking.check_request` (no write: the page, the token, `check_shrink`) runs before **`RECEIPTS_SHRINK_USER`**
+    (120/hour) is charged, then `request_shrink` marks the page `pending` under the receipt's lock and queues
+    `shrink_page_task` by key; a flash and a redirect (`HX-Redirect` for htmx) to the page. Offered for a shrinkable file
+    that is not `pending`, `kept` (it would come out the same) or `shrunk` (also once its original is gone: it would
+    re-encode the shrunk copy; `check_shrink` refuses `shrunk` and `pending` too): never shrunk, `failed` (tried again)
+    or `undone`. While a page is `pending` its line polls `?shrink_polls=N` every 3 s (`hx-select="#receipt-shrink >
+    div"`, at most `_MAX_SHRINK_POLLS` = 20, then "Reload the page in a moment"); the poll that finds it done shows the
+    result with a **Reload the page** link and **never reloads by itself** (that would throw away what was typed). **Shrink my existing files** on the Settings page
+    (`partials/settings_shrink_all.html`, a form of its own under Storage, `POST /receipts/settings/shrink-all/`,
+    `receipts:settings-shrink-all`): `count_unshrunk` / `count_pending` (shown), `shrink_all` marks every file **never
+    shrunk** `pending` (`_never_shrunk`: live, uploaded, `shrink == {}`, no kept original, an image or PDF, not an email
+    body, not unreadable on its own or as page 1's origin, not a receipt being read; **undone, kept and failed files are
+    left alone**) in one `UPDATE` per table, after locking the receipts in pk order (a merge's lock order), and queues
+    `shrink_pending_task`, which shrinks `BULK_BATCH` (5) pending files of receipts not being read and queues itself
+    again while a batch is full. The button is behind the page's confirmation modal, which says plainly that with "Keep
+    originals for" at 0 every original is deleted at once. **Nothing stays `pending`**: every queued shrink goes through
+    `run_and_settle` (a `None` or an exception takes the file out of `pending`, except in a receipt being read), and
+    `receipts.retry_due` runs `resume_stale_pending`: a user with a `pending` file in a receipt out of the Trash and not
+    being read, none of whose files was marked or shrunk for `STALE_PENDING` (15 min), gets `shrink_pending` queued again
+    (a lost task, a failed reading, a file a merge moved to another receipt). `count_pending` leaves the Trash out.
+    Shrinking runs while storage is paused, on purpose: it only lowers what is stored. **`RECEIPTS_SHRINK_ALL_USER`**
+    (2/hour) is charged only when there is something to shrink ("There is nothing left to shrink." otherwise, also when a
+    race leaves nothing). Costs page: **Shrink files to save storage**,
+    free. Admin: `ShrinkFilter` (by the first page's state, or "Never shrunk") on `ReceiptAdmin`, a **Shrink** and
+    **Kept until** column on the pages inline, `shrink_new_files` and `original_retention_days` on the accounts list.
   - *Tests*: `test_shrink_engine.py` (synthetic clean, noisy, faint, 1-bit, narrow receipts and scanned, multi-page,
     rotated, text, mixed, signed and encrypted PDFs; `shrink_samples.py`), `test_shrinking.py`, `test_views_shrink.py`,
     `test_shrink_command.py`, `test_views_move.py::TestAShrunkFile`, `test_inbound.py::TestAutoCrop`. Receipts tests run
     with the automatic shrink off unless marked `@pytest.mark.auto_shrink` (`_no_auto_shrink` in `conftest.py`), and
-    **the e2e server starts every new account with it off** (`tests_e2e/receipts_e2e.py`); AI cases RCPT-95 to RCPT-97.
+    **the e2e server starts every new account with it off** (`tests_e2e/receipts_e2e.py`); `test_shrink_by_hand.py` (PR 2:
+    the button, polling, the bulk shrink and its batches, costs, admin), the Playwright `tests_e2e/test_receipts_shrink.py`;
+    AI cases RCPT-95 to RCPT-99, ADM-79, BILL-35.
 - **Queue.** `TASKS['default']['QUEUES']` is `['default', 'receipts']`; every receipts task is
   `@task(queue_name='receipts')`, served by its own `db_worker --queue-name receipts` process (see
   "Queue and scheduler" and "Docker"). Tests: `ImmediateBackend` runs a task inline at

@@ -1,7 +1,10 @@
 {% load datetime_format %}
 {% comment %} What shrinking the page's file came to (issue #391): sizes and kind of a shrunk file, until when its
-   original is kept (Download original, Undo shrink), or that it could not be made smaller. {% endcomment %}
-<div class="mt-2 text-sm text-gray-600 dark:text-gray-400" data-shrink-state="{{ shrink.state }}">
+   original is kept (Download original, Undo shrink), that it is being shrunk (the line asks again every 3 s and, once
+   it is done, says so with a reload link: never a reload by itself), that it could not be made smaller, and the Shrink
+   file button. {% endcomment %}
+<div class="mt-2 text-sm text-gray-600 dark:text-gray-400" data-shrink-state="{{ shrink.state }}"
+     {% if shrink.poll_url %}hx-get="{{ shrink.poll_url }}" hx-trigger="load delay:3s" hx-select="#receipt-shrink > div" hx-swap="outerHTML"{% endif %}>
     {% if shrink.state == 'shrunk' %}
     <p>
         <i class="fas fa-compress mr-1 text-sage-600 dark:text-sage-300" aria-hidden="true"></i>
@@ -22,9 +25,26 @@
         {% endif %}
     </div>
     {% endif %}
+    {% elif shrink.state == 'pending' %}
+    <p role="status"><i class="fas fa-spinner fa-spin mr-1 text-sage-600 dark:text-sage-300" aria-hidden="true"></i>Shrinking this file{% if shrink.poll_url %}...{% else %}. Reload the page in a moment to see the result.{% endif %}</p>
     {% elif shrink.state == 'kept' %}
     <p><i class="fas fa-compress mr-1 text-gray-400" aria-hidden="true"></i>Already as small as it gets: the file was kept as it is.</p>
-    {% else %}
+    {% elif shrink.state == 'failed' %}
     <p><i class="fas fa-compress mr-1 text-gray-400" aria-hidden="true"></i>Couldn't shrink this file: it was kept as it is.</p>
+    {% endif %}
+    {% if shrink.just_done %}
+    <p class="mt-1" role="status"><a href="" class="text-sage-600 dark:text-sage-300 hover:underline">Reload the page</a> to see the new file.</p>
+    {% endif %}
+    {% if shrink.can_shrink %}
+    <form method="post" action="{{ shrink.shrink_url }}" class="mt-1 flex flex-wrap items-center gap-2">
+        {% csrf_token %}
+        <input type="hidden" name="page" value="{{ page.number }}">
+        <input type="hidden" name="page_token" value="{{ shrink.token }}">
+        <button type="submit" aria-describedby="shrink-file-help"
+                class="btn inline-flex items-center px-3 py-1.5 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700">
+            <i class="fas fa-compress mr-2" aria-hidden="true"></i>Shrink file
+        </button>
+        <span id="shrink-file-help" class="text-xs text-gray-500 dark:text-gray-400">Free.{% if shrink.retention_days %} The original is kept {{ shrink.retention_days }} day{{ shrink.retention_days|pluralize }} so you can undo it.{% else %} The original is deleted at once: no undo.{% endif %}</span>
+    </form>
     {% endif %}
 </div>

@@ -1329,3 +1329,14 @@ ADM-40, or ones made in the shell).
 |---|---|---|
 | 1 | `/admin/receipts/receipt/`. | The list has a **Page count** column (`2` for `M`) and a filter **Merge kind** (Merged automatically / Merged by hand / Not merged). |
 | 2 | Open `M`. | Read-only. Under the fields a table **Receipt pages** with the page **Number** (2), **Original filename**, **Content type**, **Size bytes** and **Merged at**; no Add or Delete, and the table shows **no object key** and no snapshot of the receipt a page came from. |
+
+### ADM-79 Shrunk files in the Receipts admin
+
+**Purpose:** what shrinking a receipt's files came to is visible read-only (issue #391).
+**Preconditions:** Session A (`qa.admin`); RCPT-95 to RCPT-99 done (shrunk, kept, failed and undone files, a merged receipt with a shrunk page 2).
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | `/admin/receipts/receipt/`, filter **By shrink**. | Choices Shrunk, Kept as it was (too little gain), Could not be shrunk, Shrink undone, Waiting to be shrunk, Never shrunk; each lists only the receipts whose first page is in that state. |
+| 2 | Open the merged receipt. | The **Receipt pages** table has a **Shrink** column (`Shrunk` for page 2) and **Kept until**; still no object key. |
+| 3 | `/admin/receipts/receiptsaccount/`. | Columns **Shrink new files** and **Original retention days**. |

@@ -8,7 +8,8 @@ of a run.
   fast path).
 - `purge_trash` (daily): delete receipts that have been in the Trash for `trash_days`.
 - `retry_due` (every 5 minutes): re-queue receipts whose retry time has come, ones stuck
-  `processing`, and ones that never got queued.
+  `processing`, and ones that never got queued; resume files waiting to be shrunk whose task was
+  lost (`services.shrinking.resume_stale_pending`).
 - `cleanup_uploads` (hourly): remove uploads never completed within 24 hours.
 - `poll_inbound` (every minute): find new emails SES left under `receipts/inbound/` and queue their
   ingest; re-queue ones that are due. See `services.inbound`.
@@ -115,6 +116,12 @@ def retry_due() -> None:
         exports.resume_stalled(now)
     except Exception:
         logger.exception('Failed to resume stalled exports')
+
+    try:
+        # Files waiting to be shrunk whose task was lost (issue #391).
+        shrinking.resume_stale_pending(now)
+    except Exception:
+        logger.exception('Failed to resume pending shrinks')
 
     stuck = base.filter(
         status=ReceiptStatus.PROCESSING, processing_started_at__lt=now - STUCK_AFTER

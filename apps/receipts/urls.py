@@ -42,6 +42,7 @@ urlpatterns = [
     path('settings/inbox/', views.update_inbox, name='settings-inbox'),
     path('settings/auto-crop/', views.update_auto_crop, name='settings-auto-crop'),
     path('settings/shrink/', views.update_shrink, name='settings-shrink'),
+    path('settings/shrink-all/', views.shrink_all_files, name='settings-shrink-all'),
     path('settings/categories/', views.category_create, name='category-create'),
     path(
         'settings/categories/<int:category_id>/rename/',
@@ -67,6 +68,7 @@ urlpatterns = [
     path('<uuid:receipt_id>/rename/', views.rename_receipt_file, name='rename-file'),
     path('<uuid:receipt_id>/image-edit/', views.edit_image, name='image-edit'),
     path('<uuid:receipt_id>/image-edit/auto/', views.auto_crop_image, name='image-autocrop'),
+    path('<uuid:receipt_id>/shrink/', views.shrink_file, name='shrink'),
     path('<uuid:receipt_id>/shrink/undo/', views.undo_shrink, name='shrink-undo'),
     # The receipt page's vendor field (the Vendors pages are `apps.vendors`').
     path('<uuid:receipt_id>/vendor/vet/', views.vet_vendor, name='vet-vendor'),

@@ -56,9 +56,15 @@ class ReceiptPageInline(admin.TabularInline):
         'content_type',
         'size_bytes',
         'auto_crop_checked',
+        'shrink_state',
+        'kept_until',
         'merged_at',
     ]
     readonly_fields = fields
+
+    @admin.display(description='Shrink')
+    def shrink_state(self, obj: ReceiptPage) -> str:
+        return shrink_state_text(obj.shrink)
 
     def has_add_permission(self, request: HttpRequest, obj=None) -> bool:
         return False
@@ -79,6 +85,39 @@ class AutoCroppedFilter(admin.SimpleListFilter):
             return queryset.filter(image_edit__auto=True)
         if self.value() == 'tried':
             return queryset.filter(auto_crop_checked=True).exclude(image_edit__auto=True)
+        return queryset
+
+
+def shrink_state_text(shrink: dict | None) -> str:
+    """A page's shrink state in words (issue #391): what happened, or a dash."""
+    state = (shrink or {}).get('state', '')
+    return SHRINK_STATE_LABELS.get(state, state) or '-'
+
+
+SHRINK_STATE_LABELS = {
+    'shrunk': 'Shrunk',
+    'kept': 'Kept as it was (too little gain)',
+    'failed': 'Could not be shrunk',
+    'undone': 'Shrink undone',
+    'pending': 'Waiting to be shrunk',
+}
+
+
+class ShrinkFilter(admin.SimpleListFilter):
+    """Receipts by what shrinking their first page came to (issue #391)."""
+
+    title = 'shrink'
+    parameter_name = 'shrink'
+
+    def lookups(self, request: HttpRequest, model_admin):
+        return [*SHRINK_STATE_LABELS.items(), ('none', 'Never shrunk')]
+
+    def queryset(self, request: HttpRequest, queryset):
+        value = self.value()
+        if value == 'none':
+            return queryset.filter(shrink={})
+        if value in SHRINK_STATE_LABELS:
+            return queryset.filter(shrink__state=value)
         return queryset
 
 
@@ -105,6 +144,7 @@ class ReceiptAdmin(ReadOnlyModelAdmin):
         'source',
         'merge_kind',
         AutoCroppedFilter,
+        ShrinkFilter,
         'created_at',
     ]
     search_fields = [
@@ -222,6 +262,8 @@ class ReceiptsAccountAdmin(ReadOnlyModelAdmin):
         'user',
         'stored_bytes',
         'auto_crop_on_upload',
+        'shrink_new_files',
+        'original_retention_days',
         'frozen_at',
         'last_billed_at',
         'billed_days',
