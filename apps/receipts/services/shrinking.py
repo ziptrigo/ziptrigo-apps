@@ -94,6 +94,7 @@ TRASHED_MESSAGE = 'Restore the receipt before changing it.'
 BEING_READ_MESSAGE = 'This receipt is being read. Try again in a moment.'
 NOT_SHRINKABLE_MESSAGE = 'Only an image or a PDF can be shrunk.'
 ALREADY_SHRUNK_MESSAGE = 'This file is already shrunk.'
+PENDING_MESSAGE = 'This file is already being shrunk.'
 RETENTION_MESSAGE = f'Keep originals for 0 to {MAX_RETENTION_DAYS} days.'
 
 _KEPT_COLUMNS = [
@@ -159,8 +160,13 @@ def check_shrink(receipt: Receipt, page: PageFile) -> None:
         raise ValidationError(TRASHED_MESSAGE)
     if receipt.status in IN_PROGRESS_STATUSES:
         raise ValidationError(BEING_READ_MESSAGE)
-    if page.kept_file_key:
+    state = (page.shrink or {}).get('state')
+    # A shrunk file whose original is gone has no kept file, but shrinking it again would only
+    # re-encode the shrunk copy and lose the record of what it was.
+    if page.kept_file_key or state == SHRUNK:
         raise ValidationError(ALREADY_SHRUNK_MESSAGE)
+    if state == PENDING:
+        raise ValidationError(PENDING_MESSAGE)
     if not shrinkable(receipt, page):
         raise ValidationError(NOT_SHRINKABLE_MESSAGE)
 
@@ -179,7 +185,21 @@ def _wanted_automatically(receipt: Receipt, page: PageFile) -> bool:
 
 @task(queue_name='receipts')
 def shrink_page_task(receipt_id: str, file_key: str, automatic: bool = False) -> None:
-    shrink_page(receipt_id, file_key=file_key, automatic=automatic)
+    run_and_settle(receipt_id, file_key, automatic=automatic)
+
+
+def run_and_settle(receipt_id: object, file_key: str, *, automatic: bool) -> str | None:
+    """`shrink_page` by key, and never leave the file `pending` when nothing was done (the receipt
+    was trashed, merged or split before the worker got to it) or it raised: `_drop_pending`, which
+    leaves a receipt being read alone. What every queued shrink runs."""
+    try:
+        result = shrink_page(receipt_id, file_key=file_key, automatic=automatic)
+    except Exception:
+        logger.exception('Receipt %s: shrinking a file failed', receipt_id)
+        result = None
+    if result is None:
+        _drop_pending(receipt_id, file_key)
+    return result
 
 
 def queue_page(receipt: Receipt, file_key: str) -> None:
@@ -261,6 +281,7 @@ def _never_shrunk(user) -> tuple:
             kept_file_key='',
             content_type__in=SHRINKABLE_TYPES,
         )
+        .exclude(status__in=IN_PROGRESS_STATUSES)
         .exclude(file_key='')
         .exclude(failure_reason__in=UNREADABLE_REASONS)
         # A key the JSON doesn't have is NULL in SQL, which `exclude` would drop too.
@@ -269,14 +290,18 @@ def _never_shrunk(user) -> tuple:
             | ~Q(first_page_origin__failure_reason__in=UNREADABLE_REASONS)
         )
     )
-    pages = ReceiptPage.objects.filter(
-        receipt__user=user,
-        receipt__uploaded=True,
-        receipt__deleted_at__isnull=True,
-        shrink={},
-        kept_file_key='',
-        content_type__in=SHRINKABLE_TYPES,
-    ).exclude(file_key='')
+    pages = (
+        ReceiptPage.objects.filter(
+            receipt__user=user,
+            receipt__uploaded=True,
+            receipt__deleted_at__isnull=True,
+            shrink={},
+            kept_file_key='',
+            content_type__in=SHRINKABLE_TYPES,
+        )
+        .exclude(receipt__status__in=IN_PROGRESS_STATUSES)
+        .exclude(file_key='')
+    )
     return receipts, pages
 
 
@@ -289,8 +314,10 @@ def count_unshrunk(user) -> int:
 def count_pending(user) -> int:
     """How many of the user's files are waiting to be shrunk."""
     return (
-        Receipt.objects.filter(user=user, shrink__state=PENDING).count()
-        + ReceiptPage.objects.filter(receipt__user=user, shrink__state=PENDING).count()
+        Receipt.objects.filter(user=user, deleted_at__isnull=True, shrink__state=PENDING).count()
+        + ReceiptPage.objects.filter(
+            receipt__user=user, receipt__deleted_at__isnull=True, shrink__state=PENDING
+        ).count()
     )
 
 
@@ -301,6 +328,16 @@ def shrink_all(user) -> int:
     receipts, pages = _never_shrunk(user)
     marked = {'state': PENDING, 'at': timezone.now().isoformat()}
     with transaction.atomic():
+        # The receipt row is the lock (merge, split, reorder and a shrink take it first), taken in
+        # pk order as a merge does, before any row is written: no deadlock with a merge.
+        ids = {*receipts.values_list('pk', flat=True), *pages.values_list('receipt_id', flat=True)}
+        list(
+            Receipt.objects.select_for_update(of=('self',))
+            .filter(pk__in=ids)
+            .order_by('pk')
+            .values_list('pk', flat=True)
+        )
+        receipts, pages = _never_shrunk(user)
         count = receipts.update(shrink=marked) + pages.update(shrink=marked)
         if count:
             enqueue_after_commit(shrink_pending_task, str(user.pk))
@@ -308,8 +345,9 @@ def shrink_all(user) -> int:
 
 
 #: How many pending files one run of `shrink_pending` shrinks before it queues the next run, so
-#: a bulk shrink never holds the receipts worker for long: readings queued meanwhile go in between.
-BULK_BATCH = 20
+#: readings queued meanwhile go in between: a run is a few child processes (each up to the
+#: document timeout), not hundreds.
+BULK_BATCH = 5
 
 
 @task(queue_name='receipts')
@@ -333,15 +371,54 @@ def shrink_pending(user_id: object, batch: int = BULK_BATCH) -> int:
             .values_list('receipt_id', 'file_key')[: batch - len(due)]
         )
     for receipt_id, file_key in due:
-        try:
-            if shrink_page(receipt_id, file_key=file_key, automatic=True) is None:
-                _drop_pending(receipt_id, file_key)
-        except Exception:
-            logger.exception('Receipt %s: shrinking a file failed', receipt_id)
-            _drop_pending(receipt_id, file_key)
+        run_and_settle(receipt_id, file_key, automatic=True)
     if len(due) == batch:
         enqueue_after_commit(shrink_pending_task, str(user_id))
     return len(due)
+
+
+#: A file `pending` for this long with nothing of its user's shrunk meanwhile, in a receipt not
+#: being read, lost its task (a queueing failure, a worker that died mid-batch, a reading that
+#: failed): `resume_stale_pending` queues its user's files again.
+STALE_PENDING = timedelta(minutes=15)
+
+
+def resume_stale_pending(now: datetime | None = None) -> int:
+    """The safety net of `pending` files (run by `receipts.retry_due`): for each user with a
+    `pending` file in a receipt out of the Trash and not being read, when none of their files was
+    marked or shrunk for `STALE_PENDING`, queue `shrink_pending` again; returns how many users. A
+    bulk shrink making progress stamps `at` on every file it finishes, so it is not doubled."""
+    cutoff = (now or timezone.now()) - STALE_PENDING
+    waiting = {
+        *Receipt.objects.filter(shrink__state=PENDING, deleted_at__isnull=True)
+        .exclude(status__in=IN_PROGRESS_STATUSES)
+        .values_list('user_id', flat=True),
+        *ReceiptPage.objects.filter(shrink__state=PENDING, receipt__deleted_at__isnull=True)
+        .exclude(receipt__status__in=IN_PROGRESS_STATUSES)
+        .values_list('receipt__user_id', flat=True),
+    }
+    resumed = 0
+    for user_id in waiting:
+        try:
+            stamps = [
+                *Receipt.objects.filter(user_id=user_id)
+                .exclude(shrink={})
+                .values_list('shrink__at', flat=True),
+                *ReceiptPage.objects.filter(receipt__user_id=user_id)
+                .exclude(shrink={})
+                .values_list('shrink__at', flat=True),
+            ]
+            latest = max(
+                (datetime.fromisoformat(stamp) for stamp in stamps if isinstance(stamp, str)),
+                default=None,
+            )
+            if latest is not None and latest > cutoff:
+                continue
+            enqueue_after_commit(shrink_pending_task, str(user_id))
+            resumed += 1
+        except Exception:
+            logger.exception('Could not resume the pending shrinks of user %s', user_id)
+    return resumed
 
 
 def _drop_pending(receipt_id: object, file_key: str) -> None:

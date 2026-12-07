@@ -1,7 +1,8 @@
 {% load datetime_format %}
 {% comment %} What shrinking the page's file came to (issue #391): sizes and kind of a shrunk file, until when its
-   original is kept (Download original, Undo shrink), that it is being shrunk (the line asks again every 3 s and the
-   page reloads once it is done), that it could not be made smaller, and the Shrink file button. {% endcomment %}
+   original is kept (Download original, Undo shrink), that it is being shrunk (the line asks again every 3 s and, once
+   it is done, says so with a reload link: never a reload by itself), that it could not be made smaller, and the Shrink
+   file button. {% endcomment %}
 <div class="mt-2 text-sm text-gray-600 dark:text-gray-400" data-shrink-state="{{ shrink.state }}"
      {% if shrink.poll_url %}hx-get="{{ shrink.poll_url }}" hx-trigger="load delay:3s" hx-select="#receipt-shrink > div" hx-swap="outerHTML"{% endif %}>
     {% if shrink.state == 'shrunk' %}
@@ -30,6 +31,9 @@
     <p><i class="fas fa-compress mr-1 text-gray-400" aria-hidden="true"></i>Already as small as it gets: the file was kept as it is.</p>
     {% elif shrink.state == 'failed' %}
     <p><i class="fas fa-compress mr-1 text-gray-400" aria-hidden="true"></i>Couldn't shrink this file: it was kept as it is.</p>
+    {% endif %}
+    {% if shrink.just_done %}
+    <p class="mt-1" role="status"><a href="" class="text-sage-600 dark:text-sage-300 hover:underline">Reload the page</a> to see the new file.</p>
     {% endif %}
     {% if shrink.can_shrink %}
     <form method="post" action="{{ shrink.shrink_url }}" class="mt-1 flex flex-wrap items-center gap-2">

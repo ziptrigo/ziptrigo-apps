@@ -1799,13 +1799,14 @@ ambiguity of two candidates are unit-tested: `apps/receipts/tests/test_merge_rul
 | # | Action | Expected result |
 |---|---|---|
 | 1 | Look under the buttons. | A **Shrink file** button with `Free. The original is kept 30 days so you can undo it.` and no shrink line. |
-| 2 | Click **Shrink file**. | `Shrinking the file. This takes a moment.` (the tasks run inline here, so the page comes back with the result): `Shrunk from <size> to <size> (black and white). The original is kept until <today + 30 days>.`, **Download original**, **Undo shrink**, and no **Shrink file** button. |
+| 2 | Click **Shrink file**. | `Shrinking the file. This takes a moment.` (the tasks run inline here, so the page comes back with the result): `Shrunk from <size> to <size> (black and white). The original is kept until <today + 30 days>.`, **Download original**, **Undo shrink**, and no **Shrink file** button. Clicking it twice quickly (two tabs) gives `This file is already being shrunk.` or `This file is already shrunk.` for the second. |
 | 3 | Click **Undo shrink**. | `The original file is back.`; the **Shrink file** button is back (an undone file can be shrunk again by hand). |
 | 4 | Open a merged receipt (RCPT-79) on **page 2** (`?page=2`) and click **Shrink file**. | Back on page 2 with page 2 shrunk (or `Already as small as it gets`); page 1 is unchanged. |
 | 5 | Open the tiny `JPEG_A` receipt of RCPT-95 step 5 if it said `Already as small as it gets`. | No **Shrink file** button (it would come out the same). |
 | 6 | In Storage set **Keep originals for** to `0`; open another never-shrunk photo. | The button's line says `Free. The original is deleted at once: no undo.` Put it back to `30`. |
 | 7 | In the browser console on `S3`'s page (after Undo), change the form's hidden `page_token` to `x` and submit: `document.querySelector('#receipt-shrink input[name=page_token]').value='x'; document.querySelector('#receipt-shrink form').submit()`. | `This page changed since you opened it. Reload the page and try again.`; nothing is shrunk. |
 | 8 | Move a never-shrunk receipt to the Trash and open it. | No **Shrink file** button in the Trash. |
+| 9 | Shrink a never-shrunk receipt, then (shell step) delete its kept original: `python tests_e2e/ai/manage.py shell -c "from apps.receipts.models import Receipt; from apps.receipts.services import shrinking; r=Receipt.objects.get(pk='<id>'); print(shrinking.delete_kept(r.pk, r.file_key, force=True))"`, reload. | `True`; the line says `Shrunk from ...` with no undo and **no Shrink file button** (it would only re-encode the shrunk copy). |
 
 ### RCPT-99 Shrink my existing files
 
@@ -1814,11 +1815,12 @@ ambiguity of two candidates are unit-tested: `apps/receipts/tests/test_merge_rul
 
 | # | Action | Expected result |
 |---|---|---|
-| 1 | Open `/receipts/settings/`, under **Storage**. | **Files you already have** with a button **Shrink N existing files** (N = the photos and PDFs never shrunk, the pages of merged receipts counted one by one, not counting receipts in the Trash, email bodies, files already shrunk, kept as they were, failed or undone) and `Free. Each original is kept for the days above, then deleted.` |
-| 2 | Click it. | `Shrinking N files. This runs in the background; each receipt shows the result when it is done.` and, the tasks running inline here, `Every file you have was shrunk, or tried.` |
-| 3 | Open `OLD`. | `Shrunk from ...` (or `Already as small as it gets` for a file that gains too little). |
-| 4 | Click the button again with nothing left (open `/receipts/settings/` in a second tab before step 2 and click its button now). | `There is nothing left to shrink.` |
-| 5 | Open `/billing/costs/` (BILL-35). | Receipts lists **Shrink files to save storage** as **Free** with a note about the original being kept and billed as storage. |
+| 1 | Open `/receipts/settings/`, under **Storage**; also open it in a **second tab** now (for step 5). | **Files you already have** with a button **Shrink N existing files...** (N = the photos and PDFs never shrunk, the pages of merged receipts counted one by one, not counting receipts in the Trash or being read, email bodies, files already shrunk, kept as they were, failed or undone) and `Free. Each original is kept 30 days so you can undo it, then deleted. Receipts being read are left for later.` |
+| 2 | Set **Keep originals for** to `0`, reload, click the button. | A confirmation **Shrink N files?** (red button) saying `Keep originals for is 0 days, so every original is deleted as soon as its file is shrunk: there is no undo.` Cancel. Put it back to `30`, reload. |
+| 3 | Click the button. | A confirmation **Shrink N files?** saying the originals are kept 30 days so a file can be undone from its page. Confirm: `Shrinking N files. This runs in the background; each receipt shows the result when it is done.` and, the tasks running inline here, `Nothing to shrink: every photo and PDF you have was shrunk or tried.` |
+| 4 | Open `OLD`. | `Shrunk from ...` (or `Already as small as it gets` for a file that gains too little). |
+| 5 | In the second tab of step 1, click the button and confirm. | `There is nothing left to shrink.` |
+| 6 | Open `/billing/costs/` (BILL-35). | Receipts lists **Shrink files to save storage** as **Free** with a note about the original being kept and billed as storage. |
 
 ## Out of scope
 

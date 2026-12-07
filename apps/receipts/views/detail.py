@@ -184,11 +184,14 @@ def _shrink_context(
     state = (page.shrink or {}).get('state')
     number = f'?page={page.number}' if page.number > 1 else ''
     kept = bool(page.kept_file_key)
-    # Not again for a file that came out no smaller (it would come out the same); a failed one
-    # can be tried again, and so can one whose shrink was undone.
-    can_shrink = state not in (shrinking.PENDING, shrinking.KEPT) and shrinking.shrinkable(
-        receipt, page
-    )
+    # Not again for a shrunk file (its original may be gone: it would re-encode the shrunk copy)
+    # or one that came out no smaller (it would come out the same); a failed one can be tried
+    # again, and so can one whose shrink was undone.
+    can_shrink = state not in (
+        shrinking.PENDING,
+        shrinking.KEPT,
+        shrinking.SHRUNK,
+    ) and shrinking.shrinkable(receipt, page)
     if state not in (shrinking.SHRUNK, shrinking.KEPT, shrinking.FAILED, shrinking.PENDING) and (
         not can_shrink
     ):
@@ -374,16 +377,11 @@ def detail(request: AuthenticatedHttpRequest, receipt_id: str) -> HttpResponse:
     if receipt.merge_kind == MergeKind.AUTO and receipt.merge_seen_at is None:
         acknowledge_merge(receipt)  # they opened it: the dashboard stops announcing it
     context = _detail_context(request, receipt)
-    if (
-        is_htmx(request)
-        and 'shrink_polls' in request.GET
-        and (context['shrink'] or {}).get('state') != shrinking.PENDING
-    ):
-        # The file the page was waiting on is shrunk (or kept): the preview, the name and the
-        # buttons all changed, so the whole page is reloaded rather than the line alone.
-        response = HttpResponse(status=204)
-        response['HX-Refresh'] = 'true'
-        return response
+    if context['shrink'] and 'shrink_polls' in request.GET:
+        # The line was waiting on this file: once it is no longer pending the line says what came
+        # of it and offers a reload (the preview, name and buttons changed too), never reloading by
+        # itself, which would throw away anything typed into the page meanwhile.
+        context['shrink']['just_done'] = context['shrink']['state'] != shrinking.PENDING
     response = render_page(request, 'receipts/detail.html', context)
     if context['preview']['kind'] == 'body':
         # The sandboxed iframe may only ever show our own body view, even if the email tries to

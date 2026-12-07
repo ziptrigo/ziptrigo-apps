@@ -22,7 +22,7 @@ from apps.core.field_errors import message_lines
 from apps.core.htmx import hx_redirect, is_htmx
 
 from ..forms import AutoCropSettingsForm, CategoryNameForm, InboxSettingsForm, ShrinkSettingsForm
-from ..models import MAX_RETENTION_DAYS, InboundEmail, InboundEmailStatus, ReceiptCategory
+from ..models import MAX_RETENTION_DAYS, InboundEmail, InboundEmailStatus, Receipt, ReceiptCategory
 from ..services import (
     autocrop,
     create_category,
@@ -94,9 +94,18 @@ def _shrink_context(user, *, saved: bool = False) -> dict:
 
 
 def _shrink_all_context(user) -> dict:
+    unshrunk = shrinking.count_unshrunk(user)
+    pending = shrinking.count_pending(user)
     return {
-        'shrink_unshrunk_count': shrinking.count_unshrunk(user),
-        'shrink_pending_count': shrinking.count_pending(user),
+        'shrink_unshrunk_count': unshrunk,
+        'shrink_pending_count': pending,
+        'shrink_has_files': bool(unshrunk or pending)
+        or Receipt.objects.filter(
+            user=user,
+            uploaded=True,
+            deleted_at__isnull=True,
+            content_type__in=shrinking.SHRINKABLE_TYPES,
+        ).exists(),
     }
 
 
@@ -238,6 +247,9 @@ def shrink_all_files(request: AuthenticatedHttpRequest) -> HttpResponse:
         messages.error(request, ratelimit.retry_message(limited.retry_after))
         return _back_to_settings(request)
     count = shrinking.shrink_all(request.user)
+    if not count:  # Shrunk or started being read since the count above.
+        messages.info(request, 'There is nothing left to shrink.')
+        return _back_to_settings(request)
     messages.success(
         request,
         f'Shrinking {count} file{"" if count == 1 else "s"}. This runs in the background; '

@@ -5194,19 +5194,26 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     `shrinking.check_request` (no write: the page, the token, `check_shrink`) runs before **`RECEIPTS_SHRINK_USER`**
     (120/hour) is charged, then `request_shrink` marks the page `pending` under the receipt's lock and queues
     `shrink_page_task` by key; a flash and a redirect (`HX-Redirect` for htmx) to the page. Offered for a shrinkable file
-    that is not pending and not `kept` (it would come out the same): never shrunk, `failed` (tried again) or `undone`.
-    While a page is `pending` its line polls `?shrink_polls=N` every 3 s (`hx-select="#receipt-shrink > div"`, at most
-    `_MAX_SHRINK_POLLS` = 20, then "Reload the page in a moment"), and the poll that finds it no longer pending answers
-    204 with `HX-Refresh` (the preview, name and buttons all changed). **Shrink my existing files** on the Settings page
+    that is not `pending`, `kept` (it would come out the same) or `shrunk` (also once its original is gone: it would
+    re-encode the shrunk copy; `check_shrink` refuses `shrunk` and `pending` too): never shrunk, `failed` (tried again)
+    or `undone`. While a page is `pending` its line polls `?shrink_polls=N` every 3 s (`hx-select="#receipt-shrink >
+    div"`, at most `_MAX_SHRINK_POLLS` = 20, then "Reload the page in a moment"); the poll that finds it done shows the
+    result with a **Reload the page** link and **never reloads by itself** (that would throw away what was typed). **Shrink my existing files** on the Settings page
     (`partials/settings_shrink_all.html`, a form of its own under Storage, `POST /receipts/settings/shrink-all/`,
     `receipts:settings-shrink-all`): `count_unshrunk` / `count_pending` (shown), `shrink_all` marks every file **never
     shrunk** `pending` (`_never_shrunk`: live, uploaded, `shrink == {}`, no kept original, an image or PDF, not an email
-    body, not unreadable on its own or as page 1's origin; **undone, kept and failed files are left alone**) in one
-    `UPDATE` per table and queues `shrink_pending_task`, which shrinks `BULK_BATCH` (20) pending files of receipts not
-    being read and queues itself again while a batch is full, so a big bulk shrink never holds the receipts worker; a file
-    that can't be shrunk any more (or raises) leaves `pending` (`_drop_pending`), a busy receipt's stays for its reading
-    (`queue_after_reading` picks `pending` up). **`RECEIPTS_SHRINK_ALL_USER`** (2/hour) is charged only when there is
-    something to shrink ("There is nothing left to shrink." otherwise). Costs page: **Shrink files to save storage**,
+    body, not unreadable on its own or as page 1's origin, not a receipt being read; **undone, kept and failed files are
+    left alone**) in one `UPDATE` per table, after locking the receipts in pk order (a merge's lock order), and queues
+    `shrink_pending_task`, which shrinks `BULK_BATCH` (5) pending files of receipts not being read and queues itself
+    again while a batch is full. The button is behind the page's confirmation modal, which says plainly that with "Keep
+    originals for" at 0 every original is deleted at once. **Nothing stays `pending`**: every queued shrink goes through
+    `run_and_settle` (a `None` or an exception takes the file out of `pending`, except in a receipt being read), and
+    `receipts.retry_due` runs `resume_stale_pending`: a user with a `pending` file in a receipt out of the Trash and not
+    being read, none of whose files was marked or shrunk for `STALE_PENDING` (15 min), gets `shrink_pending` queued again
+    (a lost task, a failed reading, a file a merge moved to another receipt). `count_pending` leaves the Trash out.
+    Shrinking runs while storage is paused, on purpose: it only lowers what is stored. **`RECEIPTS_SHRINK_ALL_USER`**
+    (2/hour) is charged only when there is something to shrink ("There is nothing left to shrink." otherwise, also when a
+    race leaves nothing). Costs page: **Shrink files to save storage**,
     free. Admin: `ShrinkFilter` (by the first page's state, or "Never shrunk") on `ReceiptAdmin`, a **Shrink** and
     **Kept until** column on the pages inline, `shrink_new_files` and `original_retention_days` on the accounts list.
   - *Tests*: `test_shrink_engine.py` (synthetic clean, noisy, faint, 1-bit, narrow receipts and scanned, multi-page,
