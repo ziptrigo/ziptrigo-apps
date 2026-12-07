@@ -183,9 +183,24 @@ class TestTheMigration:
         kept.refresh_from_db()
         assert kept.kept_until == shrunk_at + timedelta(days=30)
 
-    def test_the_old_account_column_is_gone(self, funded_user):
-        """Migration 0015 dropped it: the days are only the site's now."""
+    def test_0015_drops_the_old_account_column(self):
+        """Migration 0015 is exactly the drop of the account's unused column, and the model no
+        longer has the field (the suite runs with `--no-migrations`, so the migration's operations
+        are checked directly)."""
+        from importlib import import_module
+
+        from django.core.exceptions import FieldDoesNotExist
+        from django.db import migrations
+
         from ..models import ReceiptsAccount
 
-        names = {field.name for field in ReceiptsAccount._meta.get_fields()}  # ty: ignore[missing-attribute]
-        assert 'original_retention_days' not in names
+        migration = import_module('apps.receipts.migrations.0015_drop_account_retention').Migration
+        assert migration.dependencies == [('receipts', '0014_retention_in_settings')]
+        [operation] = migration.operations
+        assert isinstance(operation, migrations.RemoveField)
+        assert (operation.model_name, operation.name) == (
+            'receiptsaccount',
+            'original_retention_days',
+        )
+        with pytest.raises(FieldDoesNotExist):
+            ReceiptsAccount._meta.get_field('original_retention_days')  # ty: ignore[missing-attribute]

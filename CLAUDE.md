@@ -5180,8 +5180,7 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     the site's, not the user's**: `ReceiptsSettings.original_retention_days` ("Keep originals for (days)" on the
     Receipts settings page of the admin; 0 to 365, default 30; migration `0014` added it and reset every kept
     original's `kept_until` to "shrunk at + 30 days", whatever its account had chosen; the account's old column,
-    left unused for one release, is dropped by `0015`, which must deploy after `0014`'s release is live).
-    `shrinking.set_retention(days)` (the admin's
+    left unused for one release, is dropped by `0015`, #397). `shrinking.set_retention(days)` (the admin's
     `save_model` calls it; the settings row `select_for_update`) moves every kept original's `kept_until`, every user's,
     by the difference, one `F()` update per table, and returns how many it moved (`None` unchanged);
     `originals_expiring(days)` counts the ones a lower value puts past their date. **0 deletes the original right after
