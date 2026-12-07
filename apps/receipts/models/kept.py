@@ -71,8 +71,8 @@ class KeptOriginal(models.Model):
             null=True,
             blank=True,
             db_index=True,
-            help_text='When the kept original is deleted (the account\'s "keep originals for" '
-            'setting after the shrink).',
+            help_text='When the kept original is deleted: when the page was shrunk plus the '
+            'site\'s "keep originals for" days (ReceiptsSettings).',
         ),
     )
     shrink = cast(

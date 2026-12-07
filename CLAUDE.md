@@ -4165,7 +4165,7 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
   `InboundEmail` has `attention_notified_at`; `InboundMessage` has `failed_key`. `ReceiptsSettings` is a
   `SingletonSettingsAdmin` singleton (`price_per_file`, `max_file_bytes` 15 MB, `allowed_types`,
   `min_inline_image_px`, `max_files_per_user_per_day`, `max_inbound_rows_per_day`, `trash_days`,
-  `max_pdf_pages_to_ai`, `max_ai_attempts`); the per-GB storage price is the shared `BillingSettings` one.
+  `max_pdf_pages_to_ai`, `max_ai_attempts`, `original_retention_days`: see "Shrinking stored files"); the per-GB storage price is the shared `BillingSettings` one.
 - **Storage.** `services.storage.get_storage()` builds the core `S3Storage` from the `RECEIPTS_*`
   settings with `signature_version='s3v4'` (required: `presigned_put_url` fails closed on a client
   that doesn't sign `Content-Length`). One bucket shared with file transfer; keys
@@ -5178,13 +5178,17 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     preview, `files.original_preview_url`) and `save_edit` restores it with the new edit, marks it `pending` and queues a
     new shrink by key (a receipt being read then is shrunk when its reading settles). **How long originals are kept is
     the site's, not the user's**: `ReceiptsSettings.original_retention_days` ("Keep originals for (days)" on the
-    Receipts settings page of the admin; 0 to 365, default 30; migration `0014` moved it there from `ReceiptsAccount`,
-    whose column is left in the database, state-only removal, for the previous container during the deploy: **drop it in
-    a later migration**). `shrinking.set_retention(days)` (the admin's `save_model` calls it; the settings row
-    `select_for_update`) moves every kept original's `kept_until`, every user's, by the difference, one `F()` update per
-    table. **0 deletes the original right after the shrink, no undo**: changing it to 0 needs the admin form's
-    **Confirm 0 days (no undo)** box ticked (`ReceiptsSettingsForm`, the error names how many originals are kept now and
-    are deleted at the next daily run), and the settings page shows a warning message while it is 0. `delete_kept` **clears the columns and the bytes in the transaction and deletes the objects
+    Receipts settings page of the admin; 0 to 365, default 30; migration `0014` added it and reset every kept
+    original's `kept_until` to "shrunk at + 30 days", whatever its account had chosen). `ReceiptsAccount.
+    original_retention_days` is left in the model, unused and not editable, for the previous container during that
+    deploy: **delete it with a normal `RemoveField` in a later release**. `shrinking.set_retention(days)` (the admin's
+    `save_model` calls it; the settings row `select_for_update`) moves every kept original's `kept_until`, every user's,
+    by the difference, one `F()` update per table, and returns how many it moved (`None` unchanged);
+    `originals_expiring(days)` counts the ones a lower value puts past their date. **0 deletes the original right after
+    the shrink, no undo**: changing it to 0, or to fewer days that expire some kept originals, needs the admin form's
+    **Confirm deleting originals** box ticked (`ReceiptsSettingsForm`, the error says how many are deleted at the next
+    daily run), and the settings page shows a warning message while it is 0 (`render_change_form`, so a refused 403
+    leaves none behind). `delete_kept` **clears the columns and the bytes in the transaction and deletes the objects
     after commit** (an orphan, never a page pointing at nothing) and skips a receipt being read. The daily job
     **`receipts.purge_shrunk_originals`** (`purge_expired_originals`: oldest first, keyset batches of `PURGE_BATCH` until
     none is due or `PURGE_TIME_BUDGET_SECONDS`). Purging a receipt deletes both files (`PageFile.keys`,
@@ -5243,7 +5247,7 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     reorder in between shrinks the file that is page N then: free and undoable). `set_retention` computes the shift of
     the kept originals' dates from the settings row read under `select_for_update`, so two changes at once can't both
     shift by the same difference.
-  - *Tests*: `test_retention_setting.py` (the admin field, its warning and confirmation, the dates moving), `test_shrink_engine.py` (synthetic clean, noisy, faint, 1-bit, narrow receipts and scanned, multi-page,
+  - *Tests*: `test_retention_setting.py` (the admin field, its warning and confirmation, the dates moving, migration `0014`'s reset), `test_shrink_engine.py` (synthetic clean, noisy, faint, 1-bit, narrow receipts and scanned, multi-page,
     rotated, text, mixed, signed and encrypted PDFs; `shrink_samples.py`), `test_shrinking.py`, `test_views_shrink.py`,
     `test_shrink_command.py`, `test_views_move.py::TestAShrunkFile`, `test_inbound.py::TestAutoCrop`. Receipts tests run
     with the automatic shrink off unless marked `@pytest.mark.auto_shrink` (`_no_auto_shrink` in `conftest.py`), and
@@ -10878,6 +10882,8 @@ admin-redirect-vs-403 expectation, an unconfirmed-email test fixture) got to gre
   to the Privacy Policy for Notes and World Time (and the matching Terms text) were released with the
   bump of `TERMS_VERSION` to `2026-11-14` (#302).
 - The shared vendors (#360 phase 5e) have a JWT API (`/api/vendors/`) and the `inv vendors` CLI (see "Vendors" > "API and CLI"). `/api/receipts/vendors` and Receipts' vendor commands still exist, superseded, to be removed in a later major version of the API; the Android app does not use either yet.
+- Receipts' `ReceiptsAccount.original_retention_days` column is unused since the days became the site's
+  (`ReceiptsSettings`, #391); remove the field (a normal `RemoveField`) in the release after migration `0014`.
 - W-9 Tracker (#360) is built up to phase 5f (see "W-9 Tracker"): uploads, reading with the AI (1 credit, refunded when it
   can't be read) or typed-in details, vendors, mark as sent, 1099 decisions, Missing W-9, the Trash, storage billing, accounting contacts, sending W-9s to accounting by a link opened with a code and asking a vendor for a W-9 with a link (5b), downloading the W-9s as zip files or a CSV (5c), the JWT API and `inv w9` CLI (5d) and moving a W-9 here from Receipts (5f: the web only; no API endpoint or CLI command for it yet). **For the next major version of the API:** add `receipts` to `W9FormSchema.source`
 (a moved W-9 reports `upload` until then, documented on the schema). **Its storage settings are optional and the infra side (IAM

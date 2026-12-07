@@ -66,6 +66,20 @@ class ReceiptsAccount(models.Model):
             'are shrunk only by hand.',
         ),
     )
+    # Unused since the days became the site's setting (`ReceiptsSettings.original_retention_days`,
+    # migration 0014). Kept in the model for one release so the previous container, which reads
+    # it, works during the deploy, and so a normal `RemoveField` drops it next: delete it then.
+    original_retention_days = cast(
+        int,
+        models.PositiveSmallIntegerField(
+            default=30,
+            db_default=30,
+            editable=False,
+            help_text='Unused: how long originals are kept is ReceiptsSettings.'
+            'original_retention_days. Dropped in a later migration.',
+        ),
+    )
+
     stored_bytes = cast(
         int,
         models.PositiveBigIntegerField(

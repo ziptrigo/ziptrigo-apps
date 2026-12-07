@@ -9,7 +9,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from ..admin import NO_UNDO_WARNING
-from ..models import ReceiptsSettings, ReceiptStatus
+from ..models import Receipt, ReceiptsSettings, ReceiptStatus
 from ..services import shrinking
 from . import shrink_samples
 from .conftest import keep_originals
@@ -38,6 +38,7 @@ def warnings(response) -> list[str]:
 
 @pytest.fixture
 def staff(db, client, admin_user):
+    ReceiptsSettings.load()  # The changelist creates the row; these tests open the form directly.
     client.force_login(admin_user)
     return client
 
@@ -57,6 +58,7 @@ class TestThePage:
         content = staff.get(change_url()).content.decode()
         assert 'name="original_retention_days"' in content
         assert 'Keep originals for (days)' in content
+        assert 'Confirm deleting originals' in content
         assert 'WARNING: 0 deletes each original as soon as its file is shrunk' in content
         # The box sits right under the field it confirms.
         assert content.index('name="original_retention_days"') < content.index(
@@ -80,7 +82,32 @@ class TestChangingIt:
         kept.refresh_from_db()
         assert kept.kept_until == before - timedelta(days=20)
         infos = [str(m) for m in get_messages(response.wsgi_request)]
-        assert any('The 1 original kept now is kept for 10 days' in m for m in infos)
+        assert (
+            'The 1 original kept now is kept for 10 days from when each file was shrunk.' in infos
+        )
+
+    def test_fewer_days_that_expire_originals_need_the_box(self, staff, kept):
+        # Shrunk 20 days ago: 10 days would put it past its date.
+        Receipt.objects.filter(pk=kept.pk).update(kept_until=timezone.now() + timedelta(days=10))
+        response = staff.post(change_url(), form_data(original_retention_days=10))
+        assert response.status_code == 200
+        assert 'Keep originals for 10 days deletes originals. The 1 original' in (
+            response.content.decode()
+        )
+        assert ReceiptsSettings.load().original_retention_days == 30
+        response = staff.post(
+            change_url(), form_data(original_retention_days=10, confirm_no_undo='on')
+        )
+        assert response.status_code == 302
+        infos = [str(m) for m in get_messages(response.wsgi_request)]
+        assert any(
+            '1 of them is past that and is deleted at the next daily run' in m for m in infos
+        )
+
+    def test_fewer_days_that_expire_nothing_need_no_box(self, staff, kept):
+        response = staff.post(change_url(), form_data(original_retention_days=20))
+        assert response.status_code == 302
+        assert ReceiptsSettings.load().original_retention_days == 20
 
     def test_saving_other_fields_leaves_the_dates_alone(self, staff, kept):
         before = kept.kept_until
@@ -94,7 +121,10 @@ class TestChangingIt:
         response = staff.post(change_url(), form_data(original_retention_days=0))
         assert response.status_code == 200
         content = response.content.decode()
-        assert 'The 1 original kept now is deleted at the next daily run.' in content
+        assert (
+            'The 1 original kept now that is then past its date is deleted at the next daily run'
+            in content
+        )
         assert 'Tick this box to save it anyway.' in content
         assert ReceiptsSettings.load().original_retention_days == 30
 
@@ -127,4 +157,35 @@ class TestChangingIt:
             email='staff@example.com', password='x-Password-123', is_staff=True
         )
         client.force_login(staff_only)
-        assert client.get(change_url()).status_code == 403
+        keep_originals(0)
+        response = client.get(change_url())
+        assert response.status_code == 403
+        # The warning is not left over for the next page they open.
+        next_page = client.get(reverse('custom_admin:index'))
+        assert warnings(next_page) == []
+
+
+class TestTheMigration:
+    def test_kept_dates_are_reset_to_shrunk_at_plus_30_days(self, kept):
+        """Migration 0014 dates every kept original by the site's 30 days, whatever its account
+        had chosen (the suite runs with `--no-migrations`, so the function is called directly)."""
+        from importlib import import_module
+
+        from django.apps import apps
+
+        migration = import_module('apps.receipts.migrations.0014_retention_in_settings')
+        shrunk_at = timezone.now() - timedelta(days=5)
+        Receipt.objects.filter(pk=kept.pk).update(
+            kept_until=shrunk_at + timedelta(days=365),
+            shrink={**kept.shrink, 'at': shrunk_at.isoformat()},
+        )
+        migration.reset_kept_until(apps, None)
+        kept.refresh_from_db()
+        assert kept.kept_until == shrunk_at + timedelta(days=30)
+
+    def test_the_old_account_column_still_takes_inserts(self, funded_user):
+        """The previous container reads it during the deploy; it stays, unused, with its
+        database default, until a later migration drops it."""
+        from ..services.accounts import get_account
+
+        assert get_account(funded_user).original_retention_days == 30

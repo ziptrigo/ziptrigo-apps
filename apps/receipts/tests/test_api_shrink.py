@@ -252,5 +252,5 @@ class TestSettingsAreLocked:
         monkeypatch.setattr(ReceiptsSettings.objects, 'select_for_update', spy)
         # A stale copy says 30; another request already saved 10.
         keep_originals(10)
-        assert shrinking.set_retention(10) is False
+        assert shrinking.set_retention(10) is None
         assert locked

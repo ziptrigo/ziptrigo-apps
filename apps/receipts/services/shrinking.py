@@ -805,19 +805,39 @@ def purge_expired_originals(now: datetime | None = None) -> int:
 # -- Settings -------------------------------------------------------------------------------------
 
 
+def _kept_originals(model):
+    return model.objects.filter(kept_until__isnull=False).exclude(kept_file_key='')
+
+
 def kept_original_count() -> int:
     """How many originals of shrunk files are kept now, for every user (two counts)."""
+    return sum(_kept_originals(model).count() for model in (Receipt, ReceiptPage))
+
+
+def originals_expiring(days: int, now: datetime | None = None) -> int:
+    """How many originals kept now would be past their date if they were kept `days` days from
+    when their file was shrunk instead of the site's current days: what lowering "Keep originals
+    for" to `days` deletes at the next daily run (every kept original for 0)."""
+    shift = days - ReceiptsSettings.load().original_retention_days
+    if shift >= 0 and days:
+        return 0
+    cutoff = (now or timezone.now()) - timedelta(days=shift)
     return sum(
-        model.objects.filter(kept_until__isnull=False).exclude(kept_file_key='').count()
+        _kept_originals(model).filter(kept_until__lte=cutoff).count()
         for model in (Receipt, ReceiptPage)
     )
 
 
-def set_retention(days: int) -> bool:
-    """Make `days` the site's "Keep originals for" (the admin's settings page) and return whether
-    it changed. The originals kept now follow: each `kept_until` moves by the difference (one
-    `UPDATE` per table), so it stays "when it was shrunk + the days"; one whose time has then
-    passed goes at the next run of the daily job (with 0, every one of them).
+def set_retention(days: int) -> int | None:
+    """Make `days` the site's "Keep originals for" (the admin's settings page). `None` when it
+    was already that; else how many kept originals were moved. The originals kept now follow:
+    each `kept_until` moves by the difference (one `UPDATE` per table), so it stays "when it was
+    shrunk + the days"; one whose time has then passed goes at the next run of the daily job (with
+    0, every one of them).
+
+    The two `UPDATE`s touch every user's kept originals and hold their row locks until the
+    caller's transaction commits (the admin's change view is one), so a shrink, undo or merge of
+    one of those receipts waits for it: an admin save, rare and short.
 
     Raises:
         ValidationError: `days` outside 0 to `MAX_RETENTION_DAYS`.
@@ -830,15 +850,13 @@ def set_retention(days: int) -> bool:
         config = ReceiptsSettings.objects.select_for_update().get(pk=1)
         shift = days - config.original_retention_days
         if not shift:
-            return False
+            return None
         config.original_retention_days = days
         config.save(update_fields=['original_retention_days'])
         moved = F('kept_until') + timedelta(days=shift)
-        for model in (Receipt, ReceiptPage):
-            model.objects.filter(kept_until__isnull=False).exclude(kept_file_key='').update(
-                kept_until=moved
-            )
-    return True
+        return sum(
+            _kept_originals(model).update(kept_until=moved) for model in (Receipt, ReceiptPage)
+        )
 
 
 def update_settings(user, *, shrink_new_files: bool | None = None) -> bool:
