@@ -22,8 +22,9 @@ from ..schemas import (
     ReceiptSchema,
     ReceiptUpdateSchema,
 )
+from ..services.files import default_name_for, original_download_url
 from ..services.filters import DEFAULT_SORT, filter_receipts
-from ..services.pages import folded_into
+from ..services.pages import folded_into, page_file
 from .common import (
     DEFAULT_LIMIT,
     clamp_page,
@@ -150,16 +151,37 @@ def dismiss_duplicate(request, receipt_id: UUID):
 
 
 @router.get('/receipts/{receipt_id}/file', response=FileUrlSchema)
-def receipt_file(request, receipt_id: UUID, disposition: str = 'attachment', page: int = 1):
-    """A short-lived presigned URL for the original file: `attachment` (default) downloads it,
+def receipt_file(
+    request,
+    receipt_id: UUID,
+    disposition: str = 'attachment',
+    page: int = 1,
+    original: bool = False,
+):
+    """A short-lived presigned URL for the stored file: `attachment` (default) downloads it,
     `inline` is for showing it in a browser (a PDF or image; a HEIC original is shown as its JPEG
     rendering). 402 while the account is frozen. Never cache the URL; ask again.
 
     A merged receipt has several files: `page` (1-based, default 1) picks one (`pages` on the
-    receipt lists them); a page it does not have is a 404."""
+    receipt lists them); a page it does not have is a 404.
+
+    `original=true` is the **original of a shrunk page** while it is kept (`pages[].shrink.
+    original_kept_until`), as an attachment only: 400 once it is gone or with `inline`."""
     receipt = owned_receipt(request, receipt_id)
     if disposition not in ('inline', 'attachment'):
         raise HttpError(400, 'disposition must be inline or attachment.')
+    if original:
+        if disposition != 'attachment':
+            raise HttpError(400, 'The original is only offered as an attachment.')
+        with mapped_errors():
+            url = original_download_url(receipt, page)
+        kept = page_file(receipt, page)
+        return {
+            'url': url,
+            'disposition': 'attachment',
+            'filename': kept.kept_filename or default_name_for(kept.kept_content_type),
+            'expires_in': GET_URL_EXPIRES_SECONDS,
+        }
     with mapped_errors():
         url = (
             services.preview_url(receipt, page)

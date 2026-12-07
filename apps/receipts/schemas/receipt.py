@@ -8,6 +8,7 @@ from ninja import Schema
 from pydantic import ConfigDict, Field
 
 from ..models.page import MAX_PAGES
+from .shrink import ReceiptPageShrinkSchema
 
 
 class CategoryRefSchema(Schema):
@@ -17,6 +18,27 @@ class CategoryRefSchema(Schema):
     name: str
 
 
+def shrink_data(page) -> dict | None:
+    """A page's `shrink` (a `PageFile`), see `ReceiptPageShrinkSchema`."""
+    report = page.shrink or {}
+    if report.get('state') not in ('pending', 'shrunk', 'kept', 'failed', 'undone'):
+        return None
+    try:
+        at = datetime.fromisoformat(report['at']) if report.get('at') else None
+    except TypeError, ValueError:
+        at = None
+    kept = bool(page.kept_file_key)
+    return {
+        'state': report['state'],
+        'kind': str(report.get('kind') or ''),
+        'from_bytes': report.get('from_bytes'),
+        'to_bytes': report.get('to_bytes'),
+        'at': at,
+        'original_kept_until': page.kept_until if kept else None,
+        'original_size_bytes': page.kept_size_bytes if kept else None,
+    }
+
+
 class ReceiptPageSchema(Schema):
     """One file (page) of a receipt: the receipt's own is page 1, a merged receipt has more. Fetch
     a page's file with `GET /receipts/{id}/file?page=N`.
@@ -24,13 +46,14 @@ class ReceiptPageSchema(Schema):
     `original_filename`, `content_type` and `size_bytes` describe the stored file, which may have
     been **shrunk** to save storage (issue #391: a smaller PNG, JPEG or PDF). `sha256` is always the
     file **as it was uploaded** (what duplicates are found by), so it does not match the stored
-    file of a shrunk page."""
+    file of a shrunk page. `shrink` says what came of shrinking it (`null` when it never was)."""
 
     number: int
     original_filename: str
     content_type: str
     size_bytes: int
     sha256: str
+    shrink: ReceiptPageShrinkSchema | None
 
 
 class ReceiptSchema(Schema):
@@ -99,6 +122,7 @@ class ReceiptSchema(Schema):
                 'content_type': page.content_type,
                 'size_bytes': page.size_bytes,
                 'sha256': page.sha256,
+                'shrink': shrink_data(page),
             }
             for page in list_pages(obj)
         ]
