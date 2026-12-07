@@ -88,6 +88,13 @@ class ReceiptsServer:
         )
         return result.stdout
 
+    def open_receipts(self, page) -> None:
+        """The Receipts dashboard with **every** receipt date. The fake AI reads every receipt as
+        dated 10/09/2026 (`apps/receipts/tests/fakes.sample_extraction`), and the dashboard opens
+        on "Last 30 days" (issue #363), which hides it once that date is more than 30 days ago: a
+        test looking for a receipt it just uploaded opens the list here, never on the default."""
+        page.goto(f'{self.url}/receipts/?date_range=any')
+
     def login(self, page) -> None:
         page.goto(f'{self.url}/account/login/')
         page.fill('input[name="email"]', self.email)

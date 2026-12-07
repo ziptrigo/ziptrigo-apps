@@ -16,7 +16,7 @@ SKELETON = '#receipt-list [data-skeleton-rows]'
 
 def _dashboard(page: Page, server: ReceiptsServer) -> None:
     server.login(page)
-    page.goto(f'{server.url}/receipts/?date_range=any')
+    server.open_receipts(page)
     expect(page.locator('#receipt-list')).to_be_visible()
 
 

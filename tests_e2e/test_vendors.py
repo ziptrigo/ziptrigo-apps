@@ -40,7 +40,7 @@ def test_open_rename_merge_and_a_vendor_page(page: Page, receipts_server: Receip
     receipts_server.login(page)
 
     # From Receipts, the Vendors link goes to the shared page with a way back.
-    page.goto(f'{url}/receipts/?date_range=any')
+    receipts_server.open_receipts(page)
     page.click('a:has-text("Vendors")[href*="from=receipts"]')
     expect(page).to_have_url(f'{url}/vendors/?from=receipts')
     expect(page.locator('h1')).to_have_text('Vendors')
