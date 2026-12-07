@@ -183,9 +183,9 @@ class TestTheMigration:
         kept.refresh_from_db()
         assert kept.kept_until == shrunk_at + timedelta(days=30)
 
-    def test_the_old_account_column_still_takes_inserts(self, funded_user):
-        """The previous container reads it during the deploy; it stays, unused, with its
-        database default, until a later migration drops it."""
-        from ..services.accounts import get_account
+    def test_the_old_account_column_is_gone(self, funded_user):
+        """Migration 0015 dropped it: the days are only the site's now."""
+        from ..models import ReceiptsAccount
 
-        assert get_account(funded_user).original_retention_days == 30
+        names = {field.name for field in ReceiptsAccount._meta.get_fields()}  # ty: ignore[missing-attribute]
+        assert 'original_retention_days' not in names
