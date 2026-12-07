@@ -31,6 +31,15 @@ def test_download_files_confirm_the_cost_download_the_zip_and_delete_it(
     url = receipts_server.url
     receipts_server.login(page)
     token = uuid.uuid4().hex[:10]
+    # The export covers every receipt the earlier tests on this shared server uploaded (3 credits
+    # each), more than the account's starting 50 once they have run: top it up first.
+    receipts_server.shell(
+        'import os\n'
+        'from apps.accounts.models import User\n'
+        'from apps.billing.services import add_credits\n'
+        "user = User.objects.get(email=os.environ['E2E_EMAIL'])\n"
+        "add_credits(user, 1000, description='e2e export', source='e2e')\n"
+    )
 
     # One receipt of our own, marked with a note so the list can be narrowed to it.
     photo = tmp_path / f'{token}.jpg'
@@ -38,7 +47,8 @@ def test_download_files_confirm_the_cost_download_the_zip_and_delete_it(
     page.goto(f'{url}/receipts/upload/')
     page.set_input_files('#file-input', str(photo))
     expect(page.locator('#upload-list')).to_contain_text('Uploaded')
-    page.click('text=Go to receipts')
+    # Every date: the fake reads a fixed receipt date, which the default "Last 30 days" can hide.
+    page.goto(f'{url}/receipts/?date_range=any')
     page.locator('#receipt-list li', has_text='Staples').first.click()
     page.fill('#id_notes', token)
     page.click('button:has-text("Save")')
@@ -96,7 +106,8 @@ def test_download_files_confirm_the_cost_download_the_zip_and_delete_it(
 
     # It is listed, and deleting it (a confirmation first) removes it.
     page.click('text=Exports')
-    expect(page.locator('main')).to_contain_text('1 file')
+    # Every receipt of the account is in it: one file on its own, more after the other tests.
+    expect(page.locator('main')).to_contain_text(re.compile(r'\d+ files?'))
     page.locator('main a:has-text("Open")').first.click()
     page.click('button:has-text("Delete")')
     page.locator('[role=dialog] button:has-text("Delete")').click()

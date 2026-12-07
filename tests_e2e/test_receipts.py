@@ -34,8 +34,12 @@ def test_upload_review_edit_trash_and_restore(
     page.set_input_files('#file-input', _receipt_photo(tmp_path / 'staples.jpg'))
     expect(page.locator('#upload-list')).to_contain_text('Uploaded')
 
-    # The fake AI read it during `complete`: it is on the dashboard, processed.
+    # The fake AI read it during `complete`: it is on the dashboard, processed. The fake reads a
+    # fixed date (10/09/2026), which falls outside the dashboard's default "Last 30 days" once
+    # that is long enough ago (issue #363), so the list is asked for every date.
     page.click('text=Go to receipts')
+    expect(page).to_have_url(re.compile(r'/receipts/(\?.*)?$'))
+    page.goto(f'{url}/receipts/?date_range=any')
     row = page.locator('#receipt-list li', has_text='Staples')
     expect(row).to_contain_text('Processed')
     expect(row).to_contain_text('USD 42.10')
@@ -90,7 +94,7 @@ def test_upload_review_edit_trash_and_restore(
     page.goto(f'{url}/receipts/upload/')
     page.set_input_files('#file-input', _receipt_photo(tmp_path / 'staples-again.jpg'))
     expect(page.locator('#upload-list')).to_contain_text('Uploaded')
-    page.click('text=Go to receipts')
+    page.goto(f'{url}/receipts/?date_range=any')
     expect(page.locator('#receipt-list li', has_text='Staples Office Supply')).to_have_count(2)
     page.locator('#receipt-list li', has_text='Staples Office Supply').first.click()
     expect(page.locator('#vendor-field')).to_contain_text('Read on the receipt as')

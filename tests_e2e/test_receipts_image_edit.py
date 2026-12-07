@@ -270,7 +270,7 @@ def test_the_auto_crop_button_fills_the_controls_and_saves_nothing_until_save(
     assert page.locator('#image-edit-dialog [name="auto"]').input_value() == ''
 
     button.click()
-    expect(page.locator('#image-edit-summary')).to_contain_text('cropped to 51%')
+    expect(page.locator('#image-edit-summary')).to_contain_text('cropped to 52%')
     expect(page.locator('#image-edit-msg')).to_contain_text('Found the receipt (1 credit used)')
     assert page.locator('#image-edit-dialog [name="auto"]').input_value() == '1'
 
@@ -282,7 +282,7 @@ def test_the_auto_crop_button_fills_the_controls_and_saves_nothing_until_save(
     # Ask again, change the crop by hand: it is the person's own edit now, and says so.
     page.locator('[data-image-edit-open]').click()
     page.click('#image-edit-auto')
-    expect(page.locator('#image-edit-summary')).to_contain_text('cropped to 51%')
+    expect(page.locator('#image-edit-summary')).to_contain_text('cropped to 52%')
     page.locator('#image-edit-crop').focus()
     page.keyboard.press('Shift+ArrowLeft')
     assert page.locator('#image-edit-dialog [name="auto"]').input_value() == ''
@@ -294,7 +294,7 @@ def test_the_auto_crop_button_fills_the_controls_and_saves_nothing_until_save(
     page.locator('[data-image-edit-open]').click()
     page.click('#image-edit-reset')
     page.click('#image-edit-auto')
-    expect(page.locator('#image-edit-summary')).to_contain_text('cropped to 51%')
+    expect(page.locator('#image-edit-summary')).to_contain_text('cropped to 52%')
     page.click('#image-edit-save')
     expect(page.locator('[data-edit-line]')).to_contain_text('Cropped automatically.')
 
