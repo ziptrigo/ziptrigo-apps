@@ -29,8 +29,9 @@ JWT API and the CLI. RCPT-85: putting the pages of a merged receipt in another o
 preview, one edit per page of a merged receipt, what an edit does and does not change, and the AI reading the edit.
 RCPT-90 to RCPT-94: **auto-crop** (issue #388): a photographed receipt cropped to the paper when it comes in, the setting
 and the per-upload choice, the dialog's **Auto-crop** button, and the same through the API and the CLI.
-RCPT-95 to RCPT-97: **shrinking stored files** (issue #391): a file shrunk after it is read, what the page says, Undo
-shrink and Download original, cropping a shrunk page again, and the kept original's retention. On this server a new
+RCPT-95 to RCPT-99: **shrinking stored files** (issue #391): a file shrunk after it is read, what the page says, Undo
+shrink and Download original, cropping a shrunk page again, the kept original's retention, the page's **Shrink file**
+button and **Shrink my existing files** on the Settings page. On this server a new
 account starts with "shrink new files" **off** (so the other cases keep their colours); these cases turn it on.
 
 Out of scope: inbound email through real SES (the shell steps feed `.eml` files to the real intake
@@ -1789,6 +1790,35 @@ ambiguity of two candidates are unit-tested: `apps/receipts/tests/test_merge_rul
 | 2 | In Storage set **Keep originals for** to `0` (it saves when you leave the box); upload `RECEIPT_PHOTO`. | The new receipt is shrunk and its page offers **no** undo: the original was deleted at once. |
 | 3 | Set **Keep originals for** to `400`. | `Keep originals for: Keep originals for 0 to 365 days.` above the section and under the box; nothing saved. Set it to `10`: every original still kept now goes 20 days earlier (the "kept until" date on a shrunk receipt moves back by 20 days). Put it back to `30` and untick **Shrink new files**. |
 | 4 | Open `/privacy/`. | Section 1, **Receipts**, says a receipt's photo or PDF is shrunk once read unless you turn it off, and the original is kept for the days you choose (30 by default). |
+
+### RCPT-98 Shrink file, by hand
+
+**Purpose:** a file that was never shrunk (or whose shrink was undone, or failed) can be shrunk from its page, for free; one that came out no smaller has no button (issue #391).
+**Preconditions:** `F` signed in, **Shrink new files** unticked in Storage (RCPT-97 leaves it so). Upload `RECEIPT_PHOTO` (RCPT-95), open it (**record** it as `S3`).
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Look under the buttons. | A **Shrink file** button with `Free. The original is kept 30 days so you can undo it.` and no shrink line. |
+| 2 | Click **Shrink file**. | `Shrinking the file. This takes a moment.` (the tasks run inline here, so the page comes back with the result): `Shrunk from <size> to <size> (black and white). The original is kept until <today + 30 days>.`, **Download original**, **Undo shrink**, and no **Shrink file** button. |
+| 3 | Click **Undo shrink**. | `The original file is back.`; the **Shrink file** button is back (an undone file can be shrunk again by hand). |
+| 4 | Open a merged receipt (RCPT-79) on **page 2** (`?page=2`) and click **Shrink file**. | Back on page 2 with page 2 shrunk (or `Already as small as it gets`); page 1 is unchanged. |
+| 5 | Open the tiny `JPEG_A` receipt of RCPT-95 step 5 if it said `Already as small as it gets`. | No **Shrink file** button (it would come out the same). |
+| 6 | In Storage set **Keep originals for** to `0`; open another never-shrunk photo. | The button's line says `Free. The original is deleted at once: no undo.` Put it back to `30`. |
+| 7 | In the browser console on `S3`'s page (after Undo), change the form's hidden `page_token` to `x` and submit: `document.querySelector('#receipt-shrink input[name=page_token]').value='x'; document.querySelector('#receipt-shrink form').submit()`. | `This page changed since you opened it. Reload the page and try again.`; nothing is shrunk. |
+| 8 | Move a never-shrunk receipt to the Trash and open it. | No **Shrink file** button in the Trash. |
+
+### RCPT-99 Shrink my existing files
+
+**Purpose:** the Settings page shrinks every file stored before shrinking was on, in the background (issue #391).
+**Preconditions:** RCPT-98; `F` has several receipts never shrunk (`OLD` of RCPT-95, the images of earlier cases).
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Open `/receipts/settings/`, under **Storage**. | **Files you already have** with a button **Shrink N existing files** (N = the photos and PDFs never shrunk, the pages of merged receipts counted one by one, not counting receipts in the Trash, email bodies, files already shrunk, kept as they were, failed or undone) and `Free. Each original is kept for the days above, then deleted.` |
+| 2 | Click it. | `Shrinking N files. This runs in the background; each receipt shows the result when it is done.` and, the tasks running inline here, `Every file you have was shrunk, or tried.` |
+| 3 | Open `OLD`. | `Shrunk from ...` (or `Already as small as it gets` for a file that gains too little). |
+| 4 | Click the button again with nothing left (open `/receipts/settings/` in a second tab before step 2 and click its button now). | `There is nothing left to shrink.` |
+| 5 | Open `/billing/costs/` (BILL-35). | Receipts lists **Shrink files to save storage** as **Free** with a note about the original being kept and billed as storage. |
 
 ## Out of scope
 

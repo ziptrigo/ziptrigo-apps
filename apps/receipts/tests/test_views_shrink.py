@@ -79,9 +79,12 @@ class TestThePage:
         content = web.get(url('detail', shrunk)).content.decode()
         assert '?original=1' not in content
 
-    def test_a_file_never_shrunk_says_nothing(self, web, make_receipt):
+    def test_a_file_never_shrunk_offers_the_button(self, web, make_receipt):
         receipt = make_receipt(status=ReceiptStatus.PROCESSED)
-        assert 'data-shrink-state' not in web.get(url('detail', receipt)).content.decode()
+        content = web.get(url('detail', receipt)).content.decode()
+        assert 'data-shrink-state=""' in content
+        assert '</i>Shrink file' in content
+        assert 'Shrunk from' not in content
 
 
 class TestUndo:

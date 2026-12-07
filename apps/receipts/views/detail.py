@@ -103,6 +103,13 @@ def merge_banner(receipt: Receipt) -> dict | None:
 # -- The page -----------------------------------------------------------------------------------
 
 
+def _shrink_polls(request: AuthenticatedHttpRequest) -> int:
+    try:
+        return max(int(request.GET.get('shrink_polls', '0')), 0)
+    except ValueError:
+        return 0
+
+
 def _page_number(request: AuthenticatedHttpRequest) -> int:
     """`?page=N`: which page of a merged receipt the preview shows (1 when absent or not a
     number)."""
@@ -157,20 +164,41 @@ SHRINK_KINDS = {
 }
 
 
-def _shrink_context(receipt: Receipt, page: PageFile, *, frozen: bool, busy: bool) -> dict | None:
+#: Polls of a page whose file is being shrunk, every 3 s, before the line asks for a reload.
+_MAX_SHRINK_POLLS = 20
+
+
+def _shrink_context(
+    receipt: Receipt,
+    page: PageFile,
+    *,
+    frozen: bool,
+    busy: bool,
+    retention_days: int,
+    polls: int = 0,
+) -> dict | None:
     """What the page says about shrinking its file (issue #391), `None` for nothing to say: the
-    sizes and kind of a shrunk file, until when its original is kept (with Undo and Download
-    original), or that it could not be made smaller."""
+    sizes and kind of a shrunk file and until when its original is kept (with Undo and Download
+    original), that it is being shrunk (polling), that it could not be made smaller, and the
+    **Shrink file** button for a file that can be shrunk."""
     state = (page.shrink or {}).get('state')
-    if state not in (shrinking.SHRUNK, shrinking.KEPT, shrinking.FAILED):
-        return None
     number = f'?page={page.number}' if page.number > 1 else ''
     kept = bool(page.kept_file_key)
+    # Not again for a file that came out no smaller (it would come out the same); a failed one
+    # can be tried again, and so can one whose shrink was undone.
+    can_shrink = state not in (shrinking.PENDING, shrinking.KEPT) and shrinking.shrinkable(
+        receipt, page
+    )
+    if state not in (shrinking.SHRUNK, shrinking.KEPT, shrinking.FAILED, shrinking.PENDING) and (
+        not can_shrink
+    ):
+        return None
+    detail = reverse('receipts:detail', args=[receipt.pk])
     return {
-        'state': state,
-        'kind': SHRINK_KINDS.get(page.shrink.get('kind', ''), ''),
-        'from_bytes': page.shrink.get('from_bytes'),
-        'to_bytes': page.shrink.get('to_bytes'),
+        'state': state or '',
+        'kind': SHRINK_KINDS.get(page.shrink.get('kind', ''), '') if page.shrink else '',
+        'from_bytes': (page.shrink or {}).get('from_bytes'),
+        'to_bytes': (page.shrink or {}).get('to_bytes'),
         'kept_until': page.kept_until if kept else None,
         'can_undo': kept and not busy and receipt.deleted_at is None,
         'undo_url': reverse('receipts:shrink-undo', args=[receipt.pk]),
@@ -178,6 +206,16 @@ def _shrink_context(receipt: Receipt, page: PageFile, *, frozen: bool, busy: boo
             reverse('receipts:download', args=[receipt.pk])
             + (f'{number}&original=1' if number else '?original=1')
             if kept and not frozen
+            else ''
+        ),
+        'can_shrink': can_shrink,
+        'shrink_url': reverse('receipts:shrink', args=[receipt.pk]),
+        'token': image_edit.page_token(page),
+        'retention_days': retention_days,
+        'poll_url': (
+            f'{detail}?{"page=" + str(page.number) + "&" if page.number > 1 else ""}'
+            f'shrink_polls={polls + 1}'
+            if state == shrinking.PENDING and polls < _MAX_SHRINK_POLLS
             else ''
         ),
     }
@@ -278,7 +316,14 @@ def _detail_context(request: AuthenticatedHttpRequest, receipt: Receipt) -> dict
         'page': current,
         'page_total': len(pages),
         'merge_banner': merge_banner(receipt),
-        'shrink': _shrink_context(receipt, current, frozen=frozen, busy=in_progress),
+        'shrink': _shrink_context(
+            receipt,
+            current,
+            frozen=frozen,
+            busy=in_progress,
+            retention_days=account.original_retention_days,
+            polls=_shrink_polls(request),
+        ),
         'can_merge': not trashed and not in_progress,
         'can_reorder': not trashed and not in_progress and len(pages) > 1,
         'open_split': request.GET.get('split') == '1',
@@ -329,6 +374,16 @@ def detail(request: AuthenticatedHttpRequest, receipt_id: str) -> HttpResponse:
     if receipt.merge_kind == MergeKind.AUTO and receipt.merge_seen_at is None:
         acknowledge_merge(receipt)  # they opened it: the dashboard stops announcing it
     context = _detail_context(request, receipt)
+    if (
+        is_htmx(request)
+        and 'shrink_polls' in request.GET
+        and (context['shrink'] or {}).get('state') != shrinking.PENDING
+    ):
+        # The file the page was waiting on is shrunk (or kept): the preview, the name and the
+        # buttons all changed, so the whole page is reloaded rather than the line alone.
+        response = HttpResponse(status=204)
+        response['HX-Refresh'] = 'true'
+        return response
     response = render_page(request, 'receipts/detail.html', context)
     if context['preview']['kind'] == 'body':
         # The sandboxed iframe may only ever show our own body view, even if the email tries to
@@ -468,6 +523,39 @@ def edit_image(request: AuthenticatedHttpRequest, receipt_id: str) -> HttpRespon
             messages.error(request, line)
         return redirect(back)
     messages.success(request, 'Crop and rotation saved.' if edit else 'Crop and rotation removed.')
+    return hx_redirect(request, back)
+
+
+@login_required
+@require_POST
+def shrink_file(request: AuthenticatedHttpRequest, receipt_id: str) -> HttpResponse:
+    """A page's **Shrink file** button (issue #391): `page` (default 1) and `page_token` (the file
+    the person was looking at). The shrink is queued on the receipts worker and the page shows it
+    as being shrunk until it is done. `RECEIPTS_SHRINK_USER`, charged after every refusal that
+    needs no write."""
+    receipt = owned_receipt(request, receipt_id)
+    try:
+        number = int(request.POST.get('page', '1'))
+    except ValueError:
+        raise Http404('There is no such page.') from None
+    back = reverse('receipts:detail', args=[receipt.pk]) + (f'?page={number}' if number > 1 else '')
+    try:
+        page = shrinking.check_request(receipt, number, request.POST.get('page_token', ''))
+    except ValidationError as exc:
+        for line in exc.messages:
+            messages.error(request, line)
+        return hx_redirect(request, back)
+    limited = ratelimit.hit_user(request.user, 'RECEIPTS_SHRINK_USER')
+    if not limited.allowed:
+        messages.error(request, ratelimit.retry_message(limited.retry_after))
+        return hx_redirect(request, back)
+    try:
+        shrinking.request_shrink(receipt, page)
+    except ValidationError as exc:
+        for line in exc.messages:
+            messages.error(request, line)
+        return hx_redirect(request, back)
+    messages.success(request, 'Shrinking the file. This takes a moment.')
     return hx_redirect(request, back)
 
 

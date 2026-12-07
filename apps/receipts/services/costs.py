@@ -44,6 +44,12 @@ def cost_section(user: User) -> CostSection:
             'Originals, previews and the emails they came in, receipts in the Trash included.',
             unit='per day',
         ),
+        free(
+            'Shrink files to save storage',
+            'Automatically for new files when turned on in Settings, or with Shrink file. The '
+            'original is kept as long as you choose (30 days unless you change it) and billed '
+            'as storage until then.',
+        ),
         free('Edit, search, merge and split receipts, export to CSV, vendors and categories'),
     ]
 

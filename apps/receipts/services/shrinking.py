@@ -40,6 +40,7 @@ object just written is deleted again. A kept original is not deleted while its r
 read (the reading may be using it); the next run of the job does it.
 """
 
+import hmac
 import logging
 import time
 from dataclasses import dataclass
@@ -48,7 +49,7 @@ from datetime import datetime, timedelta
 from botocore.exceptions import BotoCoreError, ClientError
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Q
 from django.http import Http404
 from django.tasks import task
 from django.utils import timezone
@@ -66,7 +67,7 @@ from ..models import (
 )
 from . import documents, image_edit, shrink_engine
 from .accounts import add_stored_bytes, get_account
-from .pages import UNREADABLE_REASONS, PageFile, list_pages, own_file, row_file
+from .pages import UNREADABLE_REASONS, PageFile, list_pages, own_file, page_file, row_file
 from .storage import get_storage, shrunk_key
 
 logger = logging.getLogger(__name__)
@@ -208,6 +209,154 @@ def queue_after_reading(receipt_id: object) -> None:
                 enqueue_after_commit(shrink_page_task, str(receipt.pk), page.file_key, True)
     except Exception:
         logger.exception('Receipt %s: could not queue shrinking its files', receipt_id)
+
+
+# -- By hand: one page, or every file ------------------------------------------------------------
+
+
+def check_request(receipt: Receipt, number: int, token: str | None) -> PageFile:
+    """The refusals of a page's **Shrink file** button, with no write; returns the page.
+
+    Raises:
+        Http404: the receipt has no such page.
+        ValidationError: the page is no longer the file `token` names (a merge, split or reorder
+            in another tab), or any refusal of `check_shrink`.
+    """
+    page = page_file(receipt, number)
+    if token is not None and not hmac.compare_digest(
+        token.encode(), image_edit.page_token(page).encode()
+    ):
+        raise ValidationError(image_edit.CHANGED_MESSAGE)
+    check_shrink(receipt, page)
+    return page
+
+
+def request_shrink(receipt: Receipt, page: PageFile) -> None:
+    """Queue the shrink of `page` (what `check_request` returned): the page is `pending` until it
+    is done, which is what the page shows meanwhile. Decided again under the receipt's lock.
+
+    Raises:
+        ValidationError: the page changed or can't be shrunk any more.
+    """
+    with transaction.atomic():
+        locked = _lock(receipt.pk)
+        found = _row_holding(locked, page.file_key) if locked is not None else None
+        if found is None or locked is None:
+            raise ValidationError(image_edit.CHANGED_MESSAGE)
+        row, current = found
+        check_shrink(locked, current)
+        row.shrink = {'state': PENDING, 'at': timezone.now().isoformat()}
+        _save_row(locked, row, ['shrink'])
+        queue_page(locked, current.file_key)
+
+
+def _never_shrunk(user) -> tuple:
+    """The user's files that were never shrunk and could be: (receipts, pages) querysets."""
+    receipts = (
+        Receipt.objects.filter(
+            user=user,
+            uploaded=True,
+            deleted_at__isnull=True,
+            shrink={},
+            kept_file_key='',
+            content_type__in=SHRINKABLE_TYPES,
+        )
+        .exclude(file_key='')
+        .exclude(failure_reason__in=UNREADABLE_REASONS)
+        # A key the JSON doesn't have is NULL in SQL, which `exclude` would drop too.
+        .filter(
+            Q(first_page_origin__failure_reason__isnull=True)
+            | ~Q(first_page_origin__failure_reason__in=UNREADABLE_REASONS)
+        )
+    )
+    pages = ReceiptPage.objects.filter(
+        receipt__user=user,
+        receipt__uploaded=True,
+        receipt__deleted_at__isnull=True,
+        shrink={},
+        kept_file_key='',
+        content_type__in=SHRINKABLE_TYPES,
+    ).exclude(file_key='')
+    return receipts, pages
+
+
+def count_unshrunk(user) -> int:
+    """How many of the user's files "Shrink all" would shrink."""
+    receipts, pages = _never_shrunk(user)
+    return receipts.count() + pages.count()
+
+
+def count_pending(user) -> int:
+    """How many of the user's files are waiting to be shrunk."""
+    return (
+        Receipt.objects.filter(user=user, shrink__state=PENDING).count()
+        + ReceiptPage.objects.filter(receipt__user=user, shrink__state=PENDING).count()
+    )
+
+
+def shrink_all(user) -> int:
+    """**Shrink all my receipt files**: mark every file never shrunk `pending` and queue them, a
+    batch at a time (`shrink_pending`); returns how many. Files already shrunk, kept as they were,
+    failed or undone are left alone; a receipt being read is shrunk once its reading settles."""
+    receipts, pages = _never_shrunk(user)
+    marked = {'state': PENDING, 'at': timezone.now().isoformat()}
+    with transaction.atomic():
+        count = receipts.update(shrink=marked) + pages.update(shrink=marked)
+        if count:
+            enqueue_after_commit(shrink_pending_task, str(user.pk))
+    return count
+
+
+#: How many pending files one run of `shrink_pending` shrinks before it queues the next run, so
+#: a bulk shrink never holds the receipts worker for long: readings queued meanwhile go in between.
+BULK_BATCH = 20
+
+
+@task(queue_name='receipts')
+def shrink_pending_task(user_id: str) -> None:
+    shrink_pending(user_id)
+
+
+def shrink_pending(user_id: object, batch: int = BULK_BATCH) -> int:
+    """Shrink up to `batch` of the user's `pending` files whose receipt is not being read, then
+    queue the next run if there are more; returns how many were looked at. A file that can't be
+    shrunk after all is taken out of `pending` (so the runs always end)."""
+    due: list[tuple[object, str]] = list(
+        Receipt.objects.filter(user_id=user_id, shrink__state=PENDING)
+        .exclude(status__in=IN_PROGRESS_STATUSES)
+        .values_list('pk', 'file_key')[:batch]
+    )
+    if len(due) < batch:
+        due += list(
+            ReceiptPage.objects.filter(receipt__user_id=user_id, shrink__state=PENDING)
+            .exclude(receipt__status__in=IN_PROGRESS_STATUSES)
+            .values_list('receipt_id', 'file_key')[: batch - len(due)]
+        )
+    for receipt_id, file_key in due:
+        try:
+            if shrink_page(receipt_id, file_key=file_key, automatic=True) is None:
+                _drop_pending(receipt_id, file_key)
+        except Exception:
+            logger.exception('Receipt %s: shrinking a file failed', receipt_id)
+            _drop_pending(receipt_id, file_key)
+    if len(due) == batch:
+        enqueue_after_commit(shrink_pending_task, str(user_id))
+    return len(due)
+
+
+def _drop_pending(receipt_id: object, file_key: str) -> None:
+    """Take a page that turned out not to be shrinkable out of `pending` (back to no state),
+    unless its receipt started being read meanwhile."""
+    with transaction.atomic():
+        locked = _lock(receipt_id)
+        found = _row_holding(locked, file_key) if locked is not None else None
+        if found is None or locked is None or locked.status in IN_PROGRESS_STATUSES:
+            # Being read now: its reading picks the pending file up when it settles.
+            return
+        row, _ = found
+        if (row.shrink or {}).get('state') == PENDING:
+            row.shrink = {}
+            _save_row(locked, row, ['shrink'])
 
 
 # -- Shrinking ------------------------------------------------------------------------------------

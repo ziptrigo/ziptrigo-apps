@@ -93,6 +93,13 @@ def _shrink_context(user, *, saved: bool = False) -> dict:
     }
 
 
+def _shrink_all_context(user) -> dict:
+    return {
+        'shrink_unshrunk_count': shrinking.count_unshrunk(user),
+        'shrink_pending_count': shrinking.count_pending(user),
+    }
+
+
 def _auto_crop_context(user, *, saved: bool = False) -> dict:
     return {
         'auto_crop_available': autocrop.available(),
@@ -109,6 +116,7 @@ def settings_page(request: AuthenticatedHttpRequest) -> HttpResponse:
     context = {
         **_auto_crop_context(request.user),
         **_shrink_context(request.user),
+        **_shrink_all_context(request.user),
         'inbox_address': inbox_address_for(request.user),
         'categories': list_categories(request.user),
         'recent_emails': _recent_emails(request.user),
@@ -215,6 +223,31 @@ def update_shrink(request: AuthenticatedHttpRequest) -> HttpResponse:
     for line in lines:
         messages.error(request, line)
     return redirect('receipts:settings')
+
+
+@login_required
+@require_POST
+def shrink_all_files(request: AuthenticatedHttpRequest) -> HttpResponse:
+    """**Shrink my existing files** (issue #391): every file never shrunk is marked and queued.
+    `RECEIPTS_SHRINK_ALL_USER` is charged only when there is something to shrink."""
+    if not shrinking.count_unshrunk(request.user):
+        messages.info(request, 'There is nothing left to shrink.')
+        return _back_to_settings(request)
+    limited = ratelimit.hit_user(request.user, 'RECEIPTS_SHRINK_ALL_USER')
+    if not limited.allowed:
+        messages.error(request, ratelimit.retry_message(limited.retry_after))
+        return _back_to_settings(request)
+    count = shrinking.shrink_all(request.user)
+    messages.success(
+        request,
+        f'Shrinking {count} file{"" if count == 1 else "s"}. This runs in the background; '
+        'each receipt shows the result when it is done.',
+    )
+    return _back_to_settings(request)
+
+
+def _back_to_settings(request: AuthenticatedHttpRequest) -> HttpResponse:
+    return hx_redirect(request, reverse('receipts:settings') + '#shrink-all')
 
 
 # -- Categories ---------------------------------------------------------------------------------

@@ -5,6 +5,7 @@ from .account_settings import (
     category_rename,
     regenerate_address,
     settings_page,
+    shrink_all_files,
     update_auto_crop,
     update_inbox,
     update_shrink,
@@ -19,6 +20,7 @@ from .detail import (
     edit_image,
     rename_receipt_file,
     reprocess_receipt,
+    shrink_file,
     trash_receipt,
     undo_shrink,
 )
@@ -39,6 +41,7 @@ from .vendors import vet_vendor
 
 __all__ = [
     'auto_crop_image',
+    'shrink_file',
     'undo_shrink',
     'body_view',
     'category_create',
@@ -79,6 +82,7 @@ __all__ = [
     'rename_receipt_file',
     'trash_receipt',
     'update_auto_crop',
+    'shrink_all_files',
     'update_shrink',
     'update_inbox',
     'upload_complete',

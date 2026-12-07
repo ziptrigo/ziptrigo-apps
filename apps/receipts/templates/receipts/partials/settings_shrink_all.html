@@ -1,0 +1,23 @@
+{% comment %} "Shrink my existing files" (issue #391): the files stored before shrinking was on, or never shrunk, all at
+   once. A form of its own (forms can't nest), shown under the Storage settings. {% endcomment %}
+<div class="mb-8 -mt-4" id="shrink-all" aria-labelledby="shrink-all-title">
+    <h3 id="shrink-all-title" class="text-sm font-medium text-gray-900 dark:text-gray-100">Files you already have</h3>
+    <div id="shrink-all-msg" class="mt-1 text-sm"></div>
+    {% if shrink_pending_count %}
+    <p class="mt-1 text-sm text-gray-600 dark:text-gray-400" role="status">
+        <i class="fas fa-spinner fa-spin mr-1 text-sage-600 dark:text-sage-300" aria-hidden="true"></i>{{ shrink_pending_count }} file{{ shrink_pending_count|pluralize }} waiting to be shrunk.
+    </p>
+    {% endif %}
+    {% if shrink_unshrunk_count %}
+    <form method="post" action="{% url 'receipts:settings-shrink-all' %}" class="mt-2 flex flex-wrap items-center gap-3">
+        {% csrf_token %}
+        <button type="submit" aria-describedby="shrink-all-help"
+                class="btn inline-flex items-center px-3 py-1.5 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700">
+            <i class="fas fa-compress mr-2" aria-hidden="true"></i>Shrink {{ shrink_unshrunk_count }} existing file{{ shrink_unshrunk_count|pluralize }}
+        </button>
+        <span id="shrink-all-help" class="text-xs text-gray-500 dark:text-gray-400">Free. Each original is kept for the days above, then deleted.</span>
+    </form>
+    {% elif not shrink_pending_count %}
+    <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">Every file you have was shrunk, or tried.</p>
+    {% endif %}
+</div>
