@@ -1825,16 +1825,16 @@ ambiguity of two candidates are unit-tested: `apps/receipts/tests/test_merge_rul
 ### RCPT-100 Shrinking through the API and the CLI
 
 **Purpose:** a page's shrink is in the API, and shrinking, undoing, the original, the settings and the bulk shrink work from the CLI (issue #391).
-**Preconditions:** `F` logged in on the CLI (`python tests_e2e/ai/manage.py` is not needed: `inv receipts login local qa.user@example.com` with `RECEIPTS_PASSWORD`, `API_BASE_URL` set to this server); a receipt `S4` never shrunk (upload `RECEIPT_PHOTO` with **Shrink new files** unticked).
+**Preconditions:** `F` logged in on the CLI (`inv receipts login local qa.user@example.com` with `RECEIPTS_PASSWORD`, `API_BASE_URL` set to this server); in **Settings > Storage**, **Shrink new files** unticked (RCPT-97 leaves it so); then upload `RECEIPT_PHOTO` on the upload page: a receipt `S4` never shrunk.
 
 | # | Action | Expected result |
 |---|---|---|
-| 1 | `inv receipts shrink-settings local`. | `Shrink new files: off`, `Keep originals for: 30 days`, `Never shrunk: N; waiting to be shrunk: 0` (N as RCPT-99 step 1 counts). |
+| 1 | `inv receipts shrink-settings local`. | `Shrink new files: off`, `Keep originals for: 30 days`, `Never shrunk: 1; waiting to be shrunk: 0` (after RCPT-99 only `S4` is never shrunk). |
 | 2 | `inv receipts shrink local <S4>`, then `inv receipts get local <S4>`. | `Page 1 of <S4> is being shrunk. ...`; `get` shows `Shrink: shrunk from <size> to <size> (black and white); original kept until <date>`. A second `inv receipts shrink local <S4>`: `This file is already shrunk.`, exit 1. |
 | 3 | `inv receipts download-original local <S4> --out /tmp`. | `Saved /tmp/IMG_1.jpg.` (the uploaded JPEG, unchanged). Again: `already exists; use --force to overwrite it.` |
 | 4 | `inv receipts shrink-undo local <S4>`. | `The original is back: page 1 is IMG_1.jpg (<size>).`; `download-original` now fails with `The original of this file is no longer kept.` |
-| 5 | `inv receipts shrink-settings local --keep-days 0`, then `inv receipts shrink-all local` and answer `n`. | The settings line says `(deleted at once, no undo)`; `shrink-all` says `every original is deleted as soon as its file is shrunk, with no undo.` and asks `Shrink N files?`; `n` exits 1 with nothing changed. Put it back: `--keep-days 30`. |
-| 6 | `inv receipts shrink-all local --yes`. | `Shrinking N files in the background; ...`; a second run: `There is nothing left to shrink.` |
+| 5 | Upload `RECEIPT_PHOTO` again (`S5`, never shrunk). `inv receipts shrink-settings local --keep-days 0`, then `inv receipts shrink-all local` and answer `n`. | The settings line says `(deleted at once, no undo)`; `shrink-all` says `every original is deleted as soon as its file is shrunk, with no undo.` and asks `Shrink 1 file?` (`S4` is undone, so left alone); `n` prints `Cancelled.` and exits 1 with nothing changed. Put it back: `--keep-days 30`. |
+| 6 | `inv receipts shrink-all local --yes`, then `inv receipts shrink local <S4>`. | `Shrinking 1 file in the background; ...`; a second `shrink-all`: `There is nothing left to shrink.` `S4` is shrunk again by hand (an undone file can be). |
 | 7 | `curl -s -H "Authorization: Bearer <token>" <site>/api/receipts/receipts/<S4>` (the token from `~/.receipts_token.local`). | `pages[0].shrink` is `{"state": "shrunk", "kind": ..., "from_bytes": ..., "to_bytes": ..., "at": ..., "original_kept_until": ..., "original_size_bytes": ...}`; a receipt never shrunk has `"shrink": null`. `GET .../file?original=true&disposition=inline` is a 400. |
 
 ## Out of scope

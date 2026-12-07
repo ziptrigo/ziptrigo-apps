@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: ZipTrigo API
-  version: 2.30.0
+  version: 2.30.1
   description: API for every ZipTrigo app. Authenticate with a JWT from `/api/auth/login`.
 paths:
   /api/account:
@@ -2731,7 +2731,9 @@ paths:
 
         image or a PDF; 404 for a page the receipt does not have. `RECEIPTS_SHRINK_USER` is charged
 
-        after those refusals.'
+        after those refusals. The page is the one at that number now: a reorder or merge since the
+
+        receipt was read shrinks whichever file is page `number` then (free, and undoable).'
       tags:
       - Receipts
       security:
@@ -11542,9 +11544,13 @@ components:
 
         `kind` (with `shrunk`): `bw` (black and white), `gray`, `color`, `pdf_reencoded` (scanned pages
 
-        re-encoded) or `pdf_lossless` (a PDF rewritten without loss). `from_bytes` / `to_bytes` are the
+        re-encoded) or `pdf_lossless` (a PDF rewritten without loss); `kept` for a `kept` page, empty
 
-        sizes before and after. While the original is still kept, `original_kept_until` says until when
+        for `pending` and `failed`. `from_bytes` / `to_bytes` are the sizes before and after, and `at`
+
+        when that happened (for `pending`, when it was asked for). An `undone` page keeps the `kind`,
+
+        sizes and `at` of the shrink that was undone. While the original is still kept, `original_kept_until` says until when
 
         and `original_size_bytes` its size: download it with `GET /receipts/{id}/file?page=N&original=
 

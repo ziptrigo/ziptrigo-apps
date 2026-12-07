@@ -2742,25 +2742,35 @@ def test_shrink_undo(token_file, monkeypatch):
     assert 'The original is back: page 1 is staples.jpg (2.9 MB).' in result.output
 
 
-def test_download_original_streams_to_a_part_file_without_the_token(
-    token_file, tmp_path, monkeypatch
-):
+def _download_get(content=b'original bytes', size=None):
+    """`requests.get` for download-original: the receipt, the file URL, then the storage URL."""
     calls = []
+    page = {**SHRUNK_PAGE, 'shrink': {**SHRUNK_PAGE['shrink']}}
+    page['shrink']['original_size_bytes'] = len(content) if size is None else size
 
     def fake_get(url, params=None, headers=None, stream=False, **kwargs):
         calls.append({'url': url, 'params': params, 'headers': headers})
         if 'storage.example' in url:
-            return FakeResponse(200, content=b'original bytes')
-        return FakeResponse(
-            200,
-            {
-                'url': 'https://storage.example/x',
-                'filename': 'staples.jpg',
-                'disposition': 'attachment',
-                'expires_in': 900,
-            },
-        )
+            return FakeResponse(200, content=content)
+        if url.endswith('/file'):
+            return FakeResponse(
+                200,
+                {
+                    'url': 'https://storage.example/x',
+                    'filename': 'staples.jpg',
+                    'disposition': 'attachment',
+                    'expires_in': 900,
+                },
+            )
+        return FakeResponse(200, {**RECEIPT, 'pages': [page]})
 
+    return fake_get, calls
+
+
+def test_download_original_streams_to_a_part_file_without_the_token(
+    token_file, tmp_path, monkeypatch
+):
+    fake_get, calls = _download_get()
     monkeypatch.setattr('requests.get', fake_get)
 
     result = runner.invoke(
@@ -2770,18 +2780,40 @@ def test_download_original_streams_to_a_part_file_without_the_token(
     assert result.exit_code == 0, result.output
     assert (tmp_path / 'staples.jpg').read_bytes() == b'original bytes'
     assert not list(tmp_path.glob('.*.part'))
-    assert calls[0]['params'] == {'original': 'true', 'page': 1}
-    assert 'Authorization' not in (calls[1]['headers'] or {})
+    assert calls[1]['params'] == {'original': 'true', 'page': 1}
+    assert 'Authorization' not in (calls[2]['headers'] or {})
+
+
+def test_download_original_creates_a_folder_ending_in_a_slash(token_file, tmp_path, monkeypatch):
+    fake_get, _ = _download_get()
+    monkeypatch.setattr('requests.get', fake_get)
+    folder = tmp_path / 'originals'
+
+    result = runner.invoke(
+        receipts.app, ['download-original', 'local', RECEIPT['id'], '--out', f'{folder}/']
+    )
+
+    assert result.exit_code == 0, result.output
+    assert (folder / 'staples.jpg').read_bytes() == b'original bytes'
+
+
+def test_download_original_checks_the_size(token_file, tmp_path, monkeypatch):
+    fake_get, _ = _download_get(size=999)
+    monkeypatch.setattr('requests.get', fake_get)
+
+    result = runner.invoke(
+        receipts.app, ['download-original', 'local', RECEIPT['id'], '--out', str(tmp_path)]
+    )
+
+    assert result.exit_code == 1 and 'expected 999' in result.output
+    assert not (tmp_path / 'staples.jpg').exists()
+    assert not list(tmp_path.glob('.staples.jpg.part'))
 
 
 def test_download_original_refuses_to_overwrite(token_file, tmp_path, monkeypatch):
     (tmp_path / 'staples.jpg').write_bytes(b'mine')
-    monkeypatch.setattr(
-        'requests.get',
-        lambda *a, **k: FakeResponse(
-            200, {'url': 'https://storage.example/x', 'filename': 'staples.jpg'}
-        ),
-    )
+    fake_get, _ = _download_get()
+    monkeypatch.setattr('requests.get', fake_get)
 
     result = runner.invoke(
         receipts.app, ['download-original', 'local', RECEIPT['id'], '--out', str(tmp_path)]
@@ -2845,6 +2877,7 @@ def test_shrink_all_asks_then_shrinks(token_file, monkeypatch):
 
     declined = runner.invoke(receipts.app, ['shrink-all', 'local'], input='n\n')
     assert declined.exit_code == 1 and posts == []
+    assert 'Cancelled.' in declined.output
     assert 'kept 30 days' in declined.output and 'Shrink 3 files?' in declined.output
 
     result = runner.invoke(receipts.app, ['shrink-all', 'local'], input='y\n')

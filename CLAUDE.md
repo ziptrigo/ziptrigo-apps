@@ -2219,7 +2219,9 @@ merge) and never 403, **409** for a vendor rename that clashes with another vend
 **429** from the site-wide `RateLimitExceeded` handler with `Retry-After`. The rate limits are the
 web's, so the budgets are shared: `RECEIPTS_UPLOAD_USER` (`POST /uploads`),
 `RECEIPTS_UPLOAD_COMPLETE_USER` (`.../complete`), `RECEIPTS_REPROCESS_USER`, `RECEIPTS_EXPORT_USER`
-`RECEIPTS_REGENERATE_USER`, for `GET /reports` (issue #351, receipts by vendor or category: see
+`RECEIPTS_REGENERATE_USER`, for the shrink endpoints (issue #391: `POST /receipts/{id}/pages/{n}/shrink`, `.../undo`,
+`GET|PATCH /shrink`, `POST /shrink/all`, `GET /receipts/{id}/file?original=true`; see "Receipts" > "Shrinking stored
+files" > "API and CLI") `RECEIPTS_SHRINK_USER` and `RECEIPTS_SHRINK_ALL_USER`, for `GET /reports` (issue #351, receipts by vendor or category: see
 "Receipts" > "Reports") `RECEIPTS_REPORT_USER` and, for `POST /receipts/merge` and `POST
 /receipts/{id}/split` (issue #383, see "Receipts" > "Merging receipts"), `RECEIPTS_MERGE_USER` (a
 merge that also reads the receipt again spends `RECEIPTS_REPROCESS_USER` too), for `POST /receipts/{id}/pages/reorder`
@@ -5230,7 +5232,10 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     is something to shrink). CLI (`admin/receipts.py`): `shrink`, `shrink-undo`, `download-original` (no API token on the
     storage URL, `.part` then rename, refuses to overwrite without `--force`), `shrink-settings`, `shrink-all` (asks,
     saying plainly when the originals are deleted at once); `get` shows each page's shrink. Tests:
-    `test_api_shrink.py`, `admin/tests/test_receipts.py`; AI case RCPT-100.
+    `test_api_shrink.py`, `admin/tests/test_receipts.py`; AI case RCPT-100. A shrink by number has no file check (a
+    reorder in between shrinks the file that is page N then: free and undoable). `update_settings` computes the shift of
+    the kept originals' dates from the account row read under `select_for_update`, so two changes at once can't both
+    shift by the same difference.
   - *Tests*: `test_shrink_engine.py` (synthetic clean, noisy, faint, 1-bit, narrow receipts and scanned, multi-page,
     rotated, text, mixed, signed and encrypted PDFs; `shrink_samples.py`), `test_shrinking.py`, `test_views_shrink.py`,
     `test_shrink_command.py`, `test_views_move.py::TestAShrunkFile`, `test_inbound.py::TestAutoCrop`. Receipts tests run

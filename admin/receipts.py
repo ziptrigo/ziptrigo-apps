@@ -1126,8 +1126,11 @@ def receipts_download_original(
     environment: EnvironmentAnnotation,
     receipt_id: str,
     page: int = typer.Option(1, '--page', min=1, help='Which page of a merged receipt.'),
-    out: Path | None = typer.Option(
-        None, '--out', help='Where to save it (a file, or a folder); default: its own name here.'
+    out: str | None = typer.Option(
+        None,
+        '--out',
+        help='Where to save it: a file, or a folder (an existing one, or one ending in /, which '
+        'is created); default: its own name here.',
     ),
     force: bool = typer.Option(False, '--force', help='Overwrite a file that is already there.'),
 ):
@@ -1135,21 +1138,33 @@ def receipts_download_original(
     Download the original of a shrunk file while it is kept.
 
     Example:
-        receipts download-original local 1b6e2f4a-... --out ./originals
+        receipts download-original local 1b6e2f4a-... --out ./originals/
     """
     import requests
 
     select_environment(environment)
+    headers = get_headers(CLI)
+    receipt = _request('get', api_url(f'/receipts/receipts/{receipt_id}'), headers=headers)
+    _raise_for_api_error(receipt)
+    pages = receipt.json().get('pages') or []
+    shrink = pages[page - 1].get('shrink') if page <= len(pages) else None
+    expected = (shrink or {}).get('original_size_bytes')
     info = _request(
         'get',
         api_url(f'/receipts/receipts/{receipt_id}/file'),
         params={'original': 'true', 'page': page},
-        headers=get_headers(CLI),
+        headers=headers,
     )
     _raise_for_api_error(info)
     ticket = info.json()
     name = Path(ticket['filename']).name or 'original'
-    target = (out / name if out.is_dir() else out) if out else Path(name)
+    if out is None:
+        target = Path(name)
+    elif out.endswith(('/', '\\')) or Path(out).is_dir():
+        Path(out).mkdir(parents=True, exist_ok=True)
+        target = Path(out) / name
+    else:
+        target = Path(out)
     if target.exists() and not force:
         raise _fail(f'{target} already exists; use --force to overwrite it.')
     partial = target.with_name(f'.{target.name}.part')
@@ -1158,9 +1173,13 @@ def receipts_download_original(
         response = _request('get', ticket['url'], stream=True)
         if not response.ok:
             raise _fail(f'The download from storage failed ({response.status_code}).')
+        size = 0
         with partial.open('wb') as fh:
             for chunk in response.iter_content(chunk_size=DOWNLOAD_CHUNK_BYTES):
                 fh.write(chunk)
+                size += len(chunk)
+        if expected is not None and size != expected:
+            raise _fail(f'Download failed: received {size} bytes, expected {expected}.')
         partial.replace(target)
     except (requests.exceptions.RequestException, OSError) as e:
         partial.unlink(missing_ok=True)
@@ -1245,6 +1264,7 @@ def receipts_shrink_all(
     )
     _say(keeping)
     if not yes and not typer.confirm(f'Shrink {count} file{"" if count == 1 else "s"}?'):
+        logger.info('Cancelled.')
         raise typer.Exit(1)
     response = _request('post', api_url('/receipts/shrink/all'), headers=headers)
     _raise_for_api_error(response)

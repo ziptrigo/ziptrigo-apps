@@ -15,8 +15,10 @@ class ReceiptPageShrinkSchema(Schema):
     the smaller one), `kept` (it would have come out no smaller, so it was kept as it is), `failed`
     (it could not be shrunk; it can be tried again) or `undone` (the original was put back).
     `kind` (with `shrunk`): `bw` (black and white), `gray`, `color`, `pdf_reencoded` (scanned pages
-    re-encoded) or `pdf_lossless` (a PDF rewritten without loss). `from_bytes` / `to_bytes` are the
-    sizes before and after. While the original is still kept, `original_kept_until` says until when
+    re-encoded) or `pdf_lossless` (a PDF rewritten without loss); `kept` for a `kept` page, empty
+    for `pending` and `failed`. `from_bytes` / `to_bytes` are the sizes before and after, and `at`
+    when that happened (for `pending`, when it was asked for). An `undone` page keeps the `kind`,
+    sizes and `at` of the shrink that was undone. While the original is still kept, `original_kept_until` says until when
     and `original_size_bytes` its size: download it with `GET /receipts/{id}/file?page=N&original=
     true`, or put it back with `POST /receipts/{id}/pages/{N}/shrink/undo`. Both are `null` once it
     is gone."""

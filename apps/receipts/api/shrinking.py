@@ -69,15 +69,15 @@ def shrink_page(request, receipt_id: UUID, number: int):
     `pending` until the server has done it (read the receipt again a few seconds later). 400 for a
     receipt in the Trash or being read, a file already shrunk or being shrunk, or one that is not an
     image or a PDF; 404 for a page the receipt does not have. `RECEIPTS_SHRINK_USER` is charged
-    after those refusals."""
+    after those refusals. The page is the one at that number now: a reorder or merge since the
+    receipt was read shrinks whichever file is page `number` then (free, and undoable)."""
     receipt = owned_receipt(request, receipt_id)
     with mapped_errors():
         page = shrinking.check_request(receipt, number, None)
     ratelimit.enforce(ratelimit.hit_user(request.auth, 'RECEIPTS_SHRINK_USER'))
     with mapped_errors():
         shrinking.request_shrink(receipt, page)
-    receipt.refresh_from_db()
-    return receipt
+    return owned_receipt(request, receipt_id)
 
 
 @router.post('/receipts/{receipt_id}/pages/{number}/shrink/undo', response=ReceiptSchema)
@@ -88,5 +88,4 @@ def undo_shrink(request, receipt_id: UUID, number: int):
     receipt = owned_receipt(request, receipt_id)
     with mapped_errors():
         shrinking.undo(receipt, number)
-    receipt.refresh_from_db()
-    return receipt
+    return owned_receipt(request, receipt_id)

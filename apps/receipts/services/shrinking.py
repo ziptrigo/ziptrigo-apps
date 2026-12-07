@@ -63,6 +63,7 @@ from ..models import (
     MAX_RETENTION_DAYS,
     Receipt,
     ReceiptPage,
+    ReceiptsAccount,
     ReceiptsSettings,
 )
 from . import documents, image_edit, shrink_engine
@@ -832,19 +833,22 @@ def update_settings(
         ValidationError: a retention outside 0 to `MAX_RETENTION_DAYS`.
     """
     days = clean_retention(retention_days) if retention_days is not None else None
-    account = get_account(user)
-    fields = []
-    shift = 0
-    if shrink_new_files is not None and account.shrink_new_files != shrink_new_files:
-        account.shrink_new_files = shrink_new_files
-        fields.append('shrink_new_files')
-    if days is not None and account.original_retention_days != days:
-        shift = days - account.original_retention_days
-        account.original_retention_days = days
-        fields.append('original_retention_days')
-    if not fields:
-        return False
+    get_account(user)  # Make sure the row exists before locking it.
     with transaction.atomic():
+        # Locked, so two changes at once (an API client retrying) each shift the kept originals
+        # by what they really change, not both by the same difference from one stale read.
+        account = ReceiptsAccount.objects.select_for_update().get(pk=user.pk)
+        fields = []
+        shift = 0
+        if shrink_new_files is not None and account.shrink_new_files != shrink_new_files:
+            account.shrink_new_files = shrink_new_files
+            fields.append('shrink_new_files')
+        if days is not None and account.original_retention_days != days:
+            shift = days - account.original_retention_days
+            account.original_retention_days = days
+            fields.append('original_retention_days')
+        if not fields:
+            return False
         account.save(update_fields=fields)
         if shift:
             moved = F('kept_until') + timedelta(days=shift)

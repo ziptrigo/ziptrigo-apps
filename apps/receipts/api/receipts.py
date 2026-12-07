@@ -22,9 +22,9 @@ from ..schemas import (
     ReceiptSchema,
     ReceiptUpdateSchema,
 )
-from ..services.files import default_name_for, original_download_url
+from ..services.files import original_download
 from ..services.filters import DEFAULT_SORT, filter_receipts
-from ..services.pages import folded_into, page_file
+from ..services.pages import folded_into
 from .common import (
     DEFAULT_LIMIT,
     clamp_page,
@@ -174,12 +174,11 @@ def receipt_file(
         if disposition != 'attachment':
             raise HttpError(400, 'The original is only offered as an attachment.')
         with mapped_errors():
-            url = original_download_url(receipt, page)
-        kept = page_file(receipt, page)
+            url, name = original_download(receipt, page)
         return {
             'url': url,
             'disposition': 'attachment',
-            'filename': kept.kept_filename or default_name_for(kept.kept_content_type),
+            'filename': name,
             'expires_in': GET_URL_EXPIRES_SECONDS,
         }
     with mapped_errors():
