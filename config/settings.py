@@ -1378,11 +1378,11 @@ JAZZMIN_SETTINGS = {
     'search_model': ['accounts.User'],
     'show_sidebar': True,
     'navigation_expanded': True,
-    'theme': 'default',
-    'dark_mode_theme': 'darkly',
     'default_icon_parents': 'fas fa-chevron-right',
     'default_icon_children': 'fas fa-arrow-right',
-    'related_modal_active': True,
+    # The modal shows the related object's page in an iframe, which `X_FRAME_OPTIONS = 'DENY'`
+    # (Django's default, kept on purpose) blocks. Off, Django opens its usual popup window.
+    'related_modal_active': False,
     'custom_css': 'core/css/jazzmin_custom.css',
     'custom_js': 'core/js/admin_theme_toggle.js',
     'user_avatar': None,
@@ -1426,9 +1426,8 @@ JAZZMIN_SETTINGS = {
         {
             'name': 'Admin Tools',
             'url': 'custom_admin:admin_tools',
-            # The tools page is superuser-only. jazzmin can only test permissions, and no one is
-            # granted this one (it doesn't exist), so only a superuser, who has every permission,
-            # sees the link.
+            # The tools page is superuser-only. No one is granted this permission (it doesn't
+            # exist), so only a superuser, who has every permission, sees the link.
             'permissions': ['core.superuser_only'],
         },
     ],

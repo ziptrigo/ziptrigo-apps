@@ -1,15 +1,15 @@
 /*
  * A light/dark toggle in the admin's top navbar.
  *
- * jazzmin 3 is Bootstrap 5: the colour scheme is `data-bs-theme` on <html>, which jazzmin's own
- * early script in `admin/base.html` sets from `localStorage['jazzmin-theme-mode']` before the page
- * paints. This toggle writes that same key, so the choice survives a reload with no flash. (It used
- * to look for jazzmin 2's `ul.navbar-nav.ml-auto` and `body.dark-mode`, so it never appeared.)
+ * The colour scheme is `data-bs-theme` on <html>, which jazzmin's `colour-mode.js` sets from
+ * `localStorage['lte-theme']` (AdminLTE's key) before the page paints. This toggle writes that same
+ * key, so the choice survives a reload with no flash. jazzmin has its own switch, but only inside
+ * the theme chooser (`show_theme_chooser`), which also offers themes and form layouts.
  */
 (function () {
   'use strict';
 
-  const STORAGE_KEY = 'jazzmin-theme-mode';
+  const STORAGE_KEY = 'lte-theme';
   const LIGHT = 'light';
   const DARK = 'dark';
 
@@ -19,6 +19,8 @@
 
   function apply(theme) {
     document.documentElement.setAttribute('data-bs-theme', theme);
+    // What the browser draws itself (scrollbars, native controls) follows too.
+    document.documentElement.style.colorScheme = theme;
     try {
       window.localStorage.setItem(STORAGE_KEY, theme);
     } catch {

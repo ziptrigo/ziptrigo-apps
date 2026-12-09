@@ -1,4 +1,5 @@
-"""The admin login page (`core/templates/admin/login.html`, an override of jazzmin's)."""
+"""The admin login page, which is jazzmin's `admin/login.html`. The project used to override it to
+add what these tests check, so they fail if an upgrade drops any of it."""
 
 from typing import cast
 
