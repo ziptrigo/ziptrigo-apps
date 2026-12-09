@@ -5207,7 +5207,8 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     that and reset every kept original's `kept_until` to "shrunk at + 30 days", whatever its account had chosen; the
     account's old column was dropped by `0015`, #397); `receipts.0016` copies the value into the core row (creating it;
     `core.0006` added the core column) and `receipts.0017` drops the Receipts column, a release later (the #102 pattern:
-    the previous container read it while `0016`'s deploy migrated).
+    the previous container read it while `0016`'s deploy migrated). To roll the image back to `0016`'s release once
+    `0017` has run, run `migrate receipts 0016` first (it puts the column back, at its default of 30).
     **The registry**: `apps.core.kept_originals` (like `products`, `app_actions`, `document_targets`: `core` imports no
     product, a test reads its source) holds one frozen `KeptOriginals(label, count_kept(), count_expiring(cutoff),
     shift(timedelta))` per app, registered from `AppConfig.ready()` (Receipts: `shrinking.KEPT_ORIGINALS`, its `Receipt`

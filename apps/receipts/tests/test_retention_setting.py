@@ -180,7 +180,7 @@ class TestTheMigrations:
         assert ('receipts', '0015_drop_account_retention') in migration.dependencies
         alter, run = migration.operations
         assert isinstance(alter, migrations.AlterField) and isinstance(run, migrations.RunPython)
-        assert alter.field.editable is False  # Unused for one release, not dropped.
+        assert alter.field.editable is False  # Unused for one release; 0017 drops it.
         assert run.reverse_code is not None  # Reversible.
 
     def test_0017_drops_the_settings_column(self):
