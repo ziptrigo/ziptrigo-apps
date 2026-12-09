@@ -9,6 +9,9 @@ subscription needs the browser's push service (Google's), which it can't reach. 
 made-up FCM endpoint. The server accepts it like any other (it never sends anything here).
 """
 
+from pathlib import Path
+
+import pytest
 from playwright.sync_api import Browser, BrowserContext, Page, expect
 
 from tests_e2e.conftest import ReceiptsServer
@@ -137,3 +140,88 @@ def test_subscription_is_resaved_only_for_the_account_that_turned_push_on(
         assert posts == [201]
     finally:
         context.close()
+
+
+SW_SOURCE = (Path(__file__).resolve().parent.parent / 'apps/core/static/core/js/sw.js').read_text()
+
+# Runs `sw.js` against a fake service-worker global, taps a notification button and returns the
+# notifications the worker showed afterwards. `fetch` answers with `status` and `body` (status 0
+# is a network failure); `setTimeout` runs at once so the retries don't wait.
+SW_HARNESS = """
+async ({ source, status, body }) => {
+  const handlers = {};
+  const shown = [];
+  const posted = [];
+  const self = {
+    location: { origin: 'https://app.test' },
+    addEventListener: (name, handler) => { handlers[name] = handler; },
+    skipWaiting: () => {},
+    registration: {
+      showNotification: async (title, options) => { shown.push({ title, options }); },
+    },
+    clients: { claim: async () => {}, matchAll: async () => [], openWindow: async () => null },
+  };
+  const fetch = async (url, init) => {
+    posted.push({ url, body: JSON.parse(init.body) });
+    if (status === 0) throw new TypeError('offline');
+    return new Response(status === 204 ? null : body, { status });
+  };
+  const setTimeout = (fn) => { fn(); return 0; };
+  new Function('self', 'fetch', 'setTimeout', source)(self, fetch, setTimeout);
+
+  let closed = false;
+  const waits = [];
+  handlers.notificationclick({
+    action: 'complete',
+    notification: {
+      title: 'Water the plants',
+      tag: 'todo-task-1',
+      data: { url: '/todo/1000/', action_url: '/push/action/', action_token: 'signed' },
+      close: () => { closed = true; },
+    },
+    waitUntil: (promise) => waits.push(promise),
+  });
+  await Promise.all(waits);
+  return { closed, shown, posted };
+}
+"""
+
+
+@pytest.mark.parametrize(
+    ('status', 'body', 'expected'),
+    [
+        # To-do's Complete: nothing replaces the notification, so it just disappears.
+        (204, None, None),
+        # Snooze, or Complete that also closed open subtasks: the message replaces it.
+        (200, '{"message": "Snoozed until 2:30 PM."}', 'Snoozed until 2:30 PM.'),
+        # A refusal or no connection: it says that it didn't work.
+        (400, '{"detail": "Invalid answer."}', "That didn't work. Open the site to try again."),
+        (0, None, "That didn't work. Open the site to try again."),
+    ],
+)
+def test_service_worker_answers(browser: Browser, status, body, expected):
+    """A tap on a button closes the notification, posts the answer once (three tries on a network
+    failure) and shows the server's message, nothing for a 204, or a failure line."""
+    page = browser.new_page()
+    try:
+        page.set_content('<html><body></body></html>')
+        result = page.evaluate(SW_HARNESS, {'source': SW_SOURCE, 'status': status, 'body': body})
+    finally:
+        page.close()
+
+    assert result['closed'] is True
+    assert result['posted'][0] == {
+        'url': 'https://app.test/push/action/',
+        'body': {'token': 'signed', 'action': 'complete'},
+    }
+    assert len(result['posted']) == (3 if status == 0 else 1)
+    if expected is None:
+        assert result['shown'] == []
+    else:
+        assert len(result['shown']) == 1
+        shown = result['shown'][0]
+        assert shown['title'] == 'Water the plants'
+        assert shown['options']['body'] == expected
+        assert shown['options']['tag'] == 'todo-task-1'
+        assert shown['options']['silent'] is True
+        assert 'actions' not in shown['options']

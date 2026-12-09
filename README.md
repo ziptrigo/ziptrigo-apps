@@ -642,8 +642,9 @@ account gets no notifications.
 To-do reminders use it: a reminder sent in-app (the default) also arrives on every device where
 notifications are on, with **Complete** and **Snooze** buttons. Complete completes the task;
 Snooze reminds again after the time chosen under To-do *Settings* > *Reminders on your phone*
-(15 minutes, 1 hour, 8 hours or 1 day). After a tap the notification is replaced by what happened
-("Completed.", "Snoozed until 14:30."). To try it, give a task a reminder a few minutes ahead
+(15 minutes, 1 hour, 8 hours or 1 day). After Complete the notification simply disappears (unless
+it also closed open subtasks: then it says so, "Completed, with 2 open subtasks."); after Snooze it
+is replaced by what happened ("Snoozed until 14:30."). To try it, give a task a reminder a few minutes ahead
 (the scheduler sends due reminders every minute).
 
 For developers: `apps.core.services.push.send_push(user, title, body, url=..., actions=...,

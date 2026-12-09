@@ -1025,10 +1025,14 @@ def snoozed_label(user: User, until: datetime, now: datetime | None = None) -> s
 def answer_push(answer: PushAction) -> str | None:
     """What a tap on a pushed reminder's button does (`core`'s handler for `PUSH_KIND`, run in
     the transaction that records the answer), and what the device shows instead of the
-    notification. Complete completes the task (and its open subtasks, as the website's Complete
-    does once confirmed; a repeating task creates its next occurrence); Snooze arms the reminder
-    again (`snooze`). A task that is gone, trashed or already completed, or a reminder removed
-    since, changes nothing and says so."""
+    notification (`None`: nothing, the notification just goes away). Complete completes the task
+    (and its open subtasks, as the website's Complete does once confirmed; a repeating task
+    creates its next occurrence) and says nothing, so the notification disappears, unless it
+    closed open subtasks too: the phone then says how many ("Completed, with 2 open subtasks."),
+    since the website would have asked first. Complete on a task already completed says nothing
+    either. Snooze arms the reminder again (`snooze`) and says until when. A task that is gone
+    or trashed, a reminder removed since, or Snooze on a completed task, changes nothing and
+    says so."""
     delivery = (
         ReminderDelivery.objects.select_related('task', 'task__user', 'reminder')
         .filter(push_id=answer.push_id, user_id=answer.user_id, channel=DeliveryChannel.PUSH)
@@ -1040,7 +1044,8 @@ def answer_push(answer: PushAction) -> str | None:
     if task.is_trashed:
         return 'This task is in the Trash.'
     if task.completed_at is not None:
-        return 'Already completed.'
+        # Complete has nothing left to do: the notification simply goes away.
+        return None if answer.action == ACTION_COMPLETE else 'Already completed.'
     if answer.action == ACTION_COMPLETE:
         from .tasks import complete_task  # `tasks` imports this module
 
@@ -1050,8 +1055,9 @@ def answer_push(answer: PushAction) -> str | None:
         with events.channel(EventChannel.PUSH):
             complete_task(task)
         if subtasks:
+            # The website asks before closing open subtasks; the phone can't, so it says so.
             return f'Completed, with {subtasks} open subtask{"" if subtasks == 1 else "s"}.'
-        return 'Completed.'
+        return None
     if answer.action == ACTION_SNOOZE:
         reminder = delivery.reminder if delivery is not None else None
         if reminder is None:
