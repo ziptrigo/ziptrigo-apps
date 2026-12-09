@@ -1722,7 +1722,8 @@ such as a title), `plain.py`, `checklist.py`, all re-exported from `__init__.py`
   as its text. Raw HTML is escaped and unsafe destinations are text, as in a document. A text that
   would show nothing (`[](url)`) shows as typed. A text with nothing the parser could act on is only
   escaped, and parsed results (not the ones with anchors) are cached, so lists cost no parsing per
-  row. Filters (`core_markdown`): `markdown_inline`, `markdown_inline_links`, `markdown_inline_text`
+  row. What the parser could act on is `inline._MAY_BE_MARKUP`, a second statement of the grammar:
+  a parser rule with a new trigger has to be added there (a test compares the two). Filters (`core_markdown`): `markdown_inline`, `markdown_inline_links`, `markdown_inline_text`
   (plain, for `<title>`, `aria-label`s, `data-*`); the element holding the HTML gets `md-inline`
   (`core/css/markdown.css`: code spans and links, scheme variables only). Tests:
   `apps/core/tests/test_markdown_inline.py`.
@@ -6492,18 +6493,24 @@ Layout like `receipts`/`short_url`: `models/`, `services/`, `forms/`, `views/`, 
 
 #### Titles
 
-A title is **inline Markdown** on the pages (issue #402; see "Markdown" > "One line"): stored, edited,
-searched, exported and sent through the API as typed. **Formatted** (`|markdown_inline`, class
+A title is **inline Markdown** (issue #402; see "Markdown" > "One line"): stored, edited,
+searched, exported and sent through the API as typed. **Formatted** on the pages (`|markdown_inline`, class
 `md-inline`) in rows (so every list, search and subtasks), the parent link, Blocked by / Blocks,
 Referenced by and the reminder history; links are **clickable only in the task page's heading**
 (`|markdown_inline_links`), since elsewhere the title is usually inside the task's own link and links
 can't nest (so the row click handler needs no change). **Plain, without the marks** (`|markdown_inline_text`,
 `inline_plain_text`): the tab title (`data-document-title` too), `aria-label`s, the drag handle's name,
 the confirm / close / Move dialogs (`todo:open-blockers` JSON included), the Blocked chip's tooltip, the
-blocker suggestions and the page's refusal and flash messages. **As typed**: the title's edit box,
-emails, notifications and push, the activity log's sentences and exports. `#1234` in a title is text
-(no link, no `TaskReference`). A new template that shows a title uses one of the three filters. Tests:
-`apps/todo/tests/test_title_markdown.py`; AI case TODO-82.
+blocker suggestions, the page's refusal and flash messages, **and every message a title is written
+into**: the reminder's in-app notice, push and email (subject and body), the blocker notices
+(`blockers._quote`) and the repeat's "next occurrence" notices -- the marks are dropped
+(`inline_plain_text`) **before** the title is cut to its limit, and a new message that quotes a title
+does the same. **As typed**: the title's edit box, the stored `ReminderDelivery.task_title` (formatted
+when the history shows it), the JWT API, the activity log's sentences, search and exports. `#1234` in a
+title is text (no link, no `TaskReference`). A new template that shows a title uses one of the three
+filters: `apps/todo/tests/test_title_guard.py` fails on a To-do template that writes `.title` without
+one (only the edit box is allowed). Tests: `apps/todo/tests/test_title_markdown.py`, the Playwright
+`tests_e2e/test_todo_title_markdown.py`; AI cases TODO-82, MAIL-22 and NOTIF-15.
 
 #### States and resolutions
 
@@ -7685,8 +7692,8 @@ Issue #182 (`models/reminder.py`, `services/reminders.py`, `views/reminders.py`,
   every minute. **Because the job's window (1 h) is much shorter than `LATE_GRACE` (24 h), a reminder
   added between 1 and 24 hours late is created unsent but swept at the next run without a
   delivery; `LATE_GRACE` only decides whether such a row is created already sent.**
-  - *In-app*: `notifications.notify(source='todo', title=task.title cut to 120, body='Due Oct 28,
-    2026, 2:30 PM', url=reverse('todo:task', ...))` (`Due today` for a date-only task due on the
+  - *In-app*: `notifications.notify(source='todo', title=<the title without its Markdown marks, cut
+    to 120>, body='Due Oct 28, 2026, 2:30 PM', url=reverse('todo:task', ...))` (`Due today` for a date-only task due on the
     owner's today, `Due Oct 30, 2026` for a date-only one on another day, with a reminder set days
     ahead; always the public wording, whatever the owner's date and time format: a message is written
     by a job, issue #245) and a `ReminderDelivery` with the notification's id. **One notice per task**: it carries the key
@@ -7709,7 +7716,8 @@ Issue #182 (`models/reminder.py`, `services/reminders.py`, `views/reminders.py`,
     body has autoescape off; the description through `render_markdown(text, None)`, so no task
     links; an absolute `BASE_URL` link; the due date and time with the zone's name) and sends
     through `apps.core.services.email.send_email` **only to a confirmed address**; the subject is
-    `Reminder: <title cut to 80>` and carries nothing else. The delivery row is written by the
+    `Reminder: <title cut to 80>` and carries nothing else (the title is without its Markdown marks
+    here, in both bodies and in the push; see "Titles"). The delivery row is written by the
     task, either way (`note='unconfirmed'`, or `failed` when every backend failed). The footer says
     "You set this reminder on <task>. Change or remove it on the task page; your default for new
     tasks is in To-do settings.", linking both with absolute `BASE_URL` URLs (the settings only

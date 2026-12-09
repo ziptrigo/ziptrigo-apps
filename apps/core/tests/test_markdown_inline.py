@@ -1,6 +1,8 @@
 """One line of Markdown (`render_inline`, `inline_plain_text` and their filters, issue #402)."""
 
 import re
+import string
+from html import unescape
 
 import pytest
 from django.template import Context, Template
@@ -8,6 +10,7 @@ from django.utils.html import escape
 from django.utils.safestring import SafeString
 
 from apps.core.markdown import MAX_MARKDOWN_CHARS, inline, inline_plain_text, render_inline
+from apps.core.markdown.parser import get_inline_parser
 from apps.core.templatetags.core_markdown import (
     markdown_inline,
     markdown_inline_links,
@@ -198,6 +201,56 @@ def test_a_text_without_markup_is_only_escaped(monkeypatch):
     assert inline_plain_text(source) == source
 
 
+def _probes():
+    """Texts a Markdown rule might act on: every visible ASCII character in the places rules look
+    for one (alone, around a word, doubled, tripled), and what a few options would rewrite."""
+    for char in string.ascii_letters + string.digits + string.punctuation:
+        yield from (
+            f'a{char}b',
+            f'a {char} b',
+            f'{char}word{char}',
+            f'a {char}{char}word{char}{char} b',
+            f'{char}{char}{char}',
+        )
+    yield from (
+        'see example.com now',  # linkify's `fuzzy_link`
+        'manage.py and README.md',
+        '(c) (r) (tm) +- ... -- --- "double" \'single\'',  # the typographer
+        ':smile: ~~struck~~ ==marked== ++inserted++ H~2~O x^2^ $x$',  # plugins
+        'localhost:8000 192.168.0.1 +1 555 123 4567 #1234',
+    )
+
+
+def test_the_fast_path_agrees_with_the_parser():
+    """A text `_MAY_BE_MARKUP` does not match is never parsed, so the parser itself must have
+    nothing to do with it. A rule added to the parser with a new trigger fails here."""
+    parser = get_inline_parser()
+    skipped = [text for text in _probes() if not inline._MAY_BE_MARKUP.search(text)]
+    assert {'a ~~word~~ b', 'see example.com now', 'a ""word"" b'} <= set(skipped)
+
+    # The parser's own output, not `render_inline`'s (which would take the shortcut).
+    changed = {text: out for text in skipped if unescape(out := parser.renderInline(text)) != text}
+
+    assert not changed, f'Add what triggers these to `inline._MAY_BE_MARKUP`: {changed}'
+
+
+@pytest.mark.parametrize(
+    'source',
+    [
+        'https://app.example.test/todo/',
+        '[here](https://app.example.test/todo/)',
+        '![there](https://app.example.test/a.png)',
+        '[bad](javascript:x) and a@example.com',
+    ],
+)
+def test_without_links_the_html_does_not_depend_on_the_site_address(settings, source):
+    """What lets that form be cached."""
+    settings.BASE_URL = 'https://app.example.test'
+    here = inline._html(source, links=False)
+    settings.BASE_URL = 'https://elsewhere.example.test'
+    assert inline._html(source, links=False) == here
+
+
 def test_a_repeated_text_is_parsed_once(monkeypatch):
     source = 'a text only this test renders: `cached`'
     first = render_inline(source), inline_plain_text(source)
@@ -237,6 +290,16 @@ def test_filters_never_raise():
     assert markdown_inline_links(source) == escape(source)
     assert markdown_inline_text(source) == source
     assert markdown_inline(None) == markdown_inline_links(None) == markdown_inline_text(None) == ''
+
+
+@pytest.mark.parametrize('filter_', [markdown_inline, markdown_inline_links, markdown_inline_text])
+def test_a_filter_that_gives_up_says_so_without_the_text(filter_, caplog):
+    filter_('<' + 'z' * MAX_MARKDOWN_CHARS)
+
+    [record] = caplog.records
+    assert record.levelname == 'WARNING'
+    assert str(MAX_MARKDOWN_CHARS + 1) in record.getMessage()
+    assert 'zzz' not in record.getMessage()
 
 
 def test_filters_in_a_template():

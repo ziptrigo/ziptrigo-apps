@@ -33,6 +33,11 @@ INLINE_LINK_ATTRIBUTES = {'a': {'href', 'target', 'rel'}}
 #: What the inline parser could act on: emphasis, code, links and images, `<autolinks>`, entities,
 #: escapes, line breaks, and what linkify turns into a link (`scheme://`, `www.`, e-mail
 #: addresses). A text without any of these means exactly itself.
+#:
+#: This restates the grammar of `parser._base_parser`: a rule or option added there that is
+#: triggered by anything else (`~` for strikethrough, the typographer, linkify's `fuzzy_link`)
+#: has to be added here too, or titles skip it. `test_the_fast_path_agrees_with_the_parser` fails
+#: until it is.
 _MAY_BE_MARKUP = re.compile(r'[*_`\[<&\\@\r\n]|//|www\.|mailto:', re.IGNORECASE)
 _LINE_BREAKS = re.compile(r'[\r\n]+')
 
@@ -70,8 +75,11 @@ def _plain(markdown: str) -> str:
     return _text_of(_parse(markdown, {})) or markdown
 
 
-# Without anchors the HTML depends on the text alone; with them it also depends on
-# `settings.BASE_URL` (which links are this site's), so only the former is remembered.
+# With anchors the HTML also depends on `settings.BASE_URL` (which links are this site's), so only
+# the form without them is remembered. That form still goes through `links.classify_href`, which
+# reads `BASE_URL`, but its answer only decides whether there is an anchor and with which
+# attributes, and `nh3` drops every anchor and keeps its text. A change that makes the *text* of a
+# link depend on a setting would leave this cache stale.
 _cached_html_without_links = functools.lru_cache(maxsize=_CACHE_SIZE)(
     functools.partial(_html, links=False)
 )

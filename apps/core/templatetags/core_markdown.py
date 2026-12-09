@@ -73,4 +73,5 @@ def markdown_inline_text(text: object) -> str:
     try:
         return inline_plain_text(source)
     except ValueError:
+        logger.warning('Inline Markdown: text of %d characters shown as typed', len(source))
         return source

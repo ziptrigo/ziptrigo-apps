@@ -70,6 +70,7 @@ from django.utils import timezone
 from apps.accounts.models import User
 from apps.accounts.services.timezones import local_datetime, user_today, user_tz
 from apps.core.datetime_format import PUBLIC, WEEKDAY_NAMES, format_date, format_time
+from apps.core.markdown import inline_plain_text
 from apps.core.models import PushAction, PushSubscription
 from apps.core.services import notifications, push
 from apps.core.services.email import send_email
@@ -562,6 +563,12 @@ def _truncate(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + '…'
 
 
+def _short_title(task: Task, limit: int) -> str:
+    """The task's title for a message: without its Markdown marks, then cut to `limit` (in that
+    order, so a cut never leaves half a mark behind)."""
+    return _truncate(inline_plain_text(task.title), limit)
+
+
 def _record(
     reminder: Reminder,
     *,
@@ -691,7 +698,7 @@ def _deliver(
         notification = notifications.notify(
             task_row.user,
             source='todo',
-            title=_truncate(task_row.title, NOTICE_TITLE_MAX),
+            title=_short_title(task_row, NOTICE_TITLE_MAX),
             body=due_label(task_row),
             url=reverse('todo:task', args=[task_row.number]),
             key=notice_key(task_row),
@@ -721,7 +728,7 @@ def _queue_push(reminder: Reminder, now: datetime, fire_token: UUID) -> None:
     account = get_account(task_row.user)
     push_id = push.queue_push(
         task_row.user,
-        title=_truncate(task_row.title, NOTICE_TITLE_MAX),
+        title=_short_title(task_row, NOTICE_TITLE_MAX),
         body=due_label(task_row),
         url=reverse('todo:task', args=[task_row.number]),
         actions=[
@@ -927,9 +934,9 @@ def send_reminder_email(reminder_id: str, fire_token: str) -> None:
     leaves sessions valid, and this mail quotes the user's task): otherwise nothing is sent and the
     delivery is recorded with `note='unconfirmed'`. The title and description are the user's own
     text, so both bodies are rendered from autoescaped templates and only the title (cut to
-    `SUBJECT_TITLE_MAX`) is in the subject. A reminder deleted since it was queued, a task that is
-    no longer open, an inactive owner, or an email already recorded for this very firing, send
-    nothing."""
+    `SUBJECT_TITLE_MAX`) is in the subject. The title goes in without its Markdown marks. A
+    reminder deleted since it was queued, a task that is no longer open, an inactive owner, or an
+    email already recorded for this very firing, send nothing."""
     try:
         token = UUID(fire_token)
         reminder = Reminder.objects.select_related('task', 'task__user').get(pk=UUID(reminder_id))
@@ -959,7 +966,7 @@ def send_reminder_email(reminder_id: str, fire_token: str) -> None:
     base = settings.BASE_URL.rstrip('/')
     link = f'{base}{reverse("todo:task", args=[task_row.number])}'
     context = {
-        'title': task_row.title,
+        'title': inline_plain_text(task_row.title),
         'due': due_label(task_row),
         'zone': user_tz(user).key,
         'description': task_row.description,
@@ -971,7 +978,7 @@ def send_reminder_email(reminder_id: str, fire_token: str) -> None:
     }
     successes, _ = send_email(
         to=user.email,
-        subject=f'Reminder: {_truncate(task_row.title, SUBJECT_TITLE_MAX)}',
+        subject=f'Reminder: {_short_title(task_row, SUBJECT_TITLE_MAX)}',
         text_body=render_to_string('todo/emails/reminder.txt', context),
         html_body=render_to_string('todo/emails/reminder.html', context),
     )

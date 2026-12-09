@@ -44,6 +44,7 @@ from django.utils import timezone
 from apps.accounts.models import User
 from apps.accounts.services.timezones import user_today
 from apps.core.datetime_format import DisplayFormats, format_date, month_day_words
+from apps.core.markdown import inline_plain_text
 from apps.core.services import notifications
 
 from ..models import EventKind, Recurrence, RecurrenceMode, Task, TaskSource
@@ -551,16 +552,17 @@ def _notify(
     recurrence (`failure_key`), replaced each time. Never raises: it runs in its own savepoint, and
     telling the user must not undo or fail the completion."""
     key = failure_key(recurrence)
+    name = inline_plain_text(task.title)
     title = body = ''
     if created is None:
-        title = f'Couldn\u2019t create the next \u201c{task.title}\u201d'
+        title = f'Couldn\u2019t create the next \u201c{name}\u201d'
         body = (
             'The next occurrence of this repeating task was not created, usually because you have '
             'reached the open-task limit. Free some space by completing or deleting tasks, then '
             'uncomplete and complete this task again, or set the date manually.'
         )
     elif dropped_subtasks:
-        title = f'The next \u201c{task.title}\u201d has no subtasks'
+        title = f'The next \u201c{name}\u201d has no subtasks'
         body = (
             'The next occurrence of this repeating task was created, but its subtasks were not '
             'copied because you have reached the open-task limit. Add them yourself once you have '

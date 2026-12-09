@@ -1,8 +1,9 @@
 """Task titles are Markdown on the pages (issue #402): formatted where a title is shown, plain
-text where only text can go (the tab title, `aria-label`s, dialogs), and untouched where it is
-edited, stored or sent through the API."""
+text where only text can go (the tab title, `aria-label`s, dialogs, notifications, push and
+emails), and untouched where it is edited, stored or sent through the API."""
 
 import json
+from datetime import date, time
 from html.parser import HTMLParser
 
 import pytest
@@ -12,10 +13,13 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import escape
 
-from ..models import ReminderDelivery, TaskReference
-from ..services import add_blocker
+from apps.core.models import Notification
+
+from ..models import Reminder, ReminderDelivery, TaskReference, TodoSettings
+from ..services import add_blocker, complete_task, create_task, reminders, uncomplete_task
 from .api_support import auth, get  # noqa: F401 -- `auth` is a fixture
-from .factories import make_task
+from .factories import make_task, utc
+from .test_push_reminders import configured, phone, webpush  # noqa: F401 -- fixtures
 
 pytestmark = pytest.mark.django_db
 
@@ -307,3 +311,113 @@ class TestReminderHistory:
         assert HTML in task_links(html, task)
         assert 'A gone <code>task</code></span>' in html
         assert 'href="https://example.com"' not in html
+
+
+class TestMessages:
+    """Notifications, push and emails are plain text, so the title goes in without its marks."""
+
+    FIRES = utc(2026, 10, 28, 14, 26)  # the default 5-minute reminder of a task due at 14:30
+
+    @pytest.fixture
+    def mails(self, monkeypatch) -> list[dict]:
+        sent: list[dict] = []
+        monkeypatch.setattr(reminders, 'send_email', lambda **kwargs: sent.append(kwargs) or (1, 0))
+        return sent
+
+    def remind(self, user, title, capture, channel='both'):
+        task = create_task(user, title=title, due_date=date(2026, 10, 28), due_time=time(14, 30))
+        Reminder.objects.filter(task=task).update(channel=channel)
+        with capture(execute=True):
+            reminders.deliver_due(self.FIRES)
+        return task
+
+    def test_the_reminder_notice_push_and_email(
+        self, funded_user, wednesday, configured, phone, webpush, mails,  # noqa: F811
+        django_capture_on_commit_callbacks,
+    ):  # fmt: skip
+        task = self.remind(funded_user, TITLE, django_capture_on_commit_callbacks)
+
+        assert Notification.objects.get().title == PLAIN
+        assert json.loads(webpush.call_args.kwargs['data'])['title'] == PLAIN
+        [mail] = mails
+        assert mail['subject'] == f'Reminder: {PLAIN}'
+        assert f'Reminder: {PLAIN}\n' in mail['text_body']
+        assert f'You set this reminder on "{PLAIN}".' in mail['text_body']
+        assert mail['html_body'].count(PLAIN) == 2
+        assert '`' not in mail['text_body'] + mail['html_body']
+        # what is stored is as typed: the task and the history's copy of its title
+        task.refresh_from_db()
+        assert task.title == TITLE
+        assert {row.task_title for row in ReminderDelivery.objects.all()} == {TITLE}
+
+    def test_the_email_still_escapes_what_is_left(
+        self, funded_user, wednesday, mails, django_capture_on_commit_callbacks
+    ):
+        self.remind(
+            funded_user,
+            '**Call** `<b>the</b>` bank & co',
+            django_capture_on_commit_callbacks,
+            channel='email',
+        )
+
+        [mail] = mails
+        assert mail['subject'] == 'Reminder: Call <b>the</b> bank & co'
+        assert 'Reminder: Call <b>the</b> bank & co\n' in mail['text_body']
+        assert 'Call &lt;b&gt;the&lt;/b&gt; bank &amp; co' in mail['html_body']
+        assert '<b>' not in mail['html_body']
+
+    def test_a_title_is_cut_after_its_marks_are_gone(
+        self, funded_user, wednesday, mails, django_capture_on_commit_callbacks
+    ):
+        words = 'w' * 70
+        # Short once the destination is gone: cutting first would leave half a link behind.
+        self.remind(
+            funded_user,
+            f'[{words}](https://example.com/{"p" * 200})',
+            django_capture_on_commit_callbacks,
+        )
+
+        assert Notification.objects.get().title == words
+        assert mails[0]['subject'] == f'Reminder: {words}'
+
+    def test_a_long_title_is_still_cut(
+        self, funded_user, wednesday, mails, django_capture_on_commit_callbacks
+    ):
+        self.remind(funded_user, f'**{"x" * 200}**', django_capture_on_commit_callbacks)
+
+        assert Notification.objects.get().title == 'x' * (reminders.NOTICE_TITLE_MAX - 1) + '…'
+        assert mails[0]['subject'] == 'Reminder: ' + 'x' * (reminders.SUBJECT_TITLE_MAX - 1) + '…'
+
+    def test_the_blocker_notices(self, funded_user):
+        task = create_task(funded_user, title=TITLE)
+        blocker = create_task(funded_user, title=f'[{"b" * 40}](https://example.com/{"p" * 80})')
+        add_blocker(task, blocker)
+
+        complete_task(blocker)
+
+        assert Notification.objects.get().title == f'#{task.number} {PLAIN} is no longer blocked'
+
+        uncomplete_task(blocker)
+
+        reopened = Notification.objects.get(key__startswith='todo_blocker_reopened:')
+        assert reopened.body == (
+            f'#{blocker.number} {"b" * 40} is open again. #{task.number} {PLAIN} keeps its state.'
+        )
+
+    @pytest.mark.parametrize(
+        ('open_tasks', 'expected'),
+        [
+            (0, f'Couldn\u2019t create the next \u201c{PLAIN}\u201d'),
+            (2, f'The next \u201c{PLAIN}\u201d has no subtasks'),
+        ],
+    )
+    def test_the_repeat_notices(self, funded_user, wednesday, open_tasks, expected):
+        task = create_task(funded_user, title=TITLE, due_date=wednesday, rrule='FREQ=DAILY')
+        create_task(funded_user, title='Sub', parent=task)
+        config = TodoSettings.load()
+        config.max_open_tasks_per_user = open_tasks
+        config.save()
+
+        complete_task(task)
+
+        assert Notification.objects.get().title == expected

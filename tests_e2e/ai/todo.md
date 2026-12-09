@@ -15,7 +15,8 @@ attachments and storage billing (#184), the "Add tasks by email" settings (#186)
   today", today's tasks, drag-and-drop and keyboard order), **Upcoming** `/todo/upcoming/` (14 days, "Nothing due"),
   **All** `/todo/all/` (sorts and their direction, 50 per page), **Closed** `/todo/closed/` (Done and Won't do, a
   filter), **Trash**;
-- task titles are formatted as inline Markdown wherever they are shown (TODO-82);
+- task titles are formatted as inline Markdown wherever they are shown, and notices and emails carry them
+  without the marks (TODO-82);
 - the task page `/todo/<number>/`: inline title edit, the Markdown description (checklists, `#1234` references,
   links), Complete, Close as won't do, the state chip, Postpone, Move to trash, Restore, Delete forever, then the details (the "Or type a date" box, due
   date, time, priority, labels, repeat), reminders, subtasks (add, complete, reorder), "Referenced by", then,
@@ -1549,8 +1550,9 @@ with a `photo.png` file); paste the file helper (Test data > Files).
 
 ### TODO-82 Titles are Markdown (issue #402)
 
-**Purpose:** bold, italic, `code` and links in a task's title are formatted wherever the title is shown, and
-only there.
+**Purpose:** bold, italic, `code` and links in a task's title are formatted wherever a page shows the title;
+where only plain text can go (dialogs, notices, emails) the title is written without the marks. The edit box
+keeps the source.
 **Preconditions:** signed in as the usual user, on All tasks. Write down the numbers of the tasks you add.
 
 | # | Action | Expected result |
@@ -1566,6 +1568,7 @@ only there.
 | 9 | Search for `gotify`. | The task is found; its title in the results is formatted (the snippet under it stays plain). |
 | 10 | Complete the `1. Buy milk` task and open **Closed**; then move the first task to the Trash and open **Trash**. | Both rows are struck through, formatted code included. The **Delete forever** question names the task without Markdown marks. Restore it. |
 | 11 | Switch to dark mode, then turn **High contrast** on in the account's Appearance. | The code chips stay readable on the cards in every combination. At a phone width a long title is still cut with "…" on one line. |
+| 12 | Complete the subtask that blocks the first task (step 8), then open the bell. | The notice reads `#<n> Set up gotify on the server with care is no longer blocked`: no backticks or asterisks. (Reminder notices and emails: NOTIF-15, MAIL-22.) |
 
 ## Out of scope
 

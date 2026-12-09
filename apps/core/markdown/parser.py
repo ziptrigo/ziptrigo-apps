@@ -42,6 +42,8 @@ def _configure_linkify(linkify: LinkifyIt) -> None:
     `.rs`, `.io` are all countries). It cannot tell those from `www.`-less hosts, and `www.` is not
     a separate option, so `fuzzy_link` goes off and `www.` is added back as a schema of its own:
     after `www.` at least one more label and a top-level one, as for any host.
+
+    What can become a link is also listed in `inline._MAY_BE_MARKUP`: keep the two in step.
     """
     linkify.set({'fuzzy_link': False})
     pattern = (
@@ -78,7 +80,12 @@ def check_profile(profile: str) -> str:
 
 
 def _base_parser(*, breaks: bool) -> MarkdownIt:
-    """CommonMark with no raw HTML, our link handling and the renderer rules."""
+    """CommonMark with no raw HTML, our link handling and the renderer rules.
+
+    `inline.py` skips the parser for a text with none of the characters in its `_MAY_BE_MARKUP`:
+    a rule or option enabled here (or in `_configure_linkify`) that acts on anything else has to
+    be added to that pattern too.
+    """
     md = _Parser(
         'commonmark', {'html': False, 'linkify': True, 'typographer': False, 'breaks': breaks}
     )

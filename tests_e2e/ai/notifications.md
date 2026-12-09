@@ -284,10 +284,10 @@ step makes the reminders due and runs the job (`apps.todo.jobs.send_reminders`).
 
 | # | Action | Expected result |
 |---|---|---|
-| 1 | On `/todo/` add `Notif call` with **Date** tomorrow and **Time** `9am` (quick add; the box shows `9:00 AM`). Open its page and record its number as `T_CALL`. | **Reminders** lists "5 minutes before (in-app)" (the default). |
+| 1 | On `/todo/` add ``Notif **call**`` with **Date** tomorrow and **Time** `9am` (quick add; the box shows `9:00 AM`; the row reads "Notif call" with "call" bold). Open its page and record its number as `T_CALL`. | **Reminders** lists "5 minutes before (in-app)" (the default). |
 | 2 | In the Reminders add row choose **1 hour before**, channel **Email**, **Add**. | "1 hour before (email)" is listed too. |
 | 3 | **(shell step)** `python tests_e2e/ai/manage.py shell -c "from datetime import timedelta; from django.utils import timezone; from apps.todo.models import Reminder; print(Reminder.objects.filter(task__user__email='<NOTIF_B>', task__number=<T_CALL>).update(fire_at=timezone.now() - timedelta(minutes=1), sent_at=None)); from apps.todo.jobs import send_reminders; send_reminders()"` | Prints `2`. |
-| 4 | Reload any page and open the bell. | **One** new notification: `Notif call`, source `To-do`, body `Due <tomorrow as "Nov 2, 2026">, 9:00 AM` (always the public wording, whatever the account's date and time format, issue #245). Not two: the email-only reminder made no notification. |
+| 4 | Reload any page and open the bell. | **One** new notification: `Notif call` (no asterisks: a notice carries the title without its Markdown marks), source `To-do`, body `Due <tomorrow as "Nov 2, 2026">, 9:00 AM` (always the public wording, whatever the account's date and time format, issue #245). Not two: the email-only reminder made no notification. |
 | 5 | Click it. | `/todo/<T_CALL>/`; its **History** lists the in-app delivery. |
 | 6 | Open `/__e2e__/mail/?to=<NOTIF_B>`. | One email `Reminder: Notif call` (from the email-only reminder; `todo.md` / `emails.md` check its content). |
 | 7 | Run step 3's `send_reminders()` part again: **(shell step)** `python tests_e2e/ai/manage.py shell -c "from apps.todo.jobs import send_reminders; send_reminders()"`. | Nothing new in the bell (a reminder is delivered once). |
