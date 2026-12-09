@@ -1690,8 +1690,8 @@ also uses), `mdit-py-plugins` (`tasklists`), `linkify-it-py` (bare URLs) and `nh
 `bleach` is deprecated). Layout: `parser.py` (the one parser), `renderer.py` (token -> HTML
 rules), `references.py` (task references), `extract.py` (`extract_references`), `tasklist.py`
 (checklist items), `links.py` (which destinations are links), `inline_text.py` (the text of inline tokens, shared by plain text and
-image labels), `limits.py` (the length guard), and the public `render.py`, `plain.py`,
-`checklist.py`, all re-exported from `__init__.py`.
+image labels), `limits.py` (the length guard), and the public `render.py`, `inline.py` (one line,
+such as a title), `plain.py`, `checklist.py`, all re-exported from `__init__.py`.
 
 - **`render(markdown, *, reference_resolver=None, task_url_path=None) -> SafeString`.** Raises
   `ValueError('Document too long')` over `MAX_MARKDOWN_CHARS` (50,000); callers validate their own
@@ -1714,6 +1714,18 @@ image labels), `limits.py` (the length guard), and the public `render.py`, `plai
   filter never raises**: a value over the limit (a `ValueError` from `render`) comes out
   unrendered, HTML-escaped with line breaks kept, in one `<p>` (and a warning with its length,
   never its content, is logged), so a page showing an over-long field is not a 500.
+- **One line** (issue #402; `inline.py`, for a title). `render_inline(text, *, links=False)` and
+  `inline_plain_text(text)` read **inline syntax only** (its own parser, `parseInline`: no block rule
+  runs, no `breaks`, checklists or task references), so `1. x`, `# x`, `- x`, `> x`, `---` and
+  `[ ] x` show as typed and `#1234` stays text. The only tags are `strong`, `em`, `code` and, with
+  `links=True`, `a`: leave it off wherever the result goes inside a link or button, where a link shows
+  as its text. Raw HTML is escaped and unsafe destinations are text, as in a document. A text that
+  would show nothing (`[](url)`) shows as typed. A text with nothing the parser could act on is only
+  escaped, and parsed results (not the ones with anchors) are cached, so lists cost no parsing per
+  row. Filters (`core_markdown`): `markdown_inline`, `markdown_inline_links`, `markdown_inline_text`
+  (plain, for `<title>`, `aria-label`s, `data-*`); the element holding the HTML gets `md-inline`
+  (`core/css/markdown.css`: code spans and links, scheme variables only). Tests:
+  `apps/core/tests/test_markdown_inline.py`.
 - **Profiles** (issue #260). `render`, `to_plain_text`, `search_text`, `extract_references`,
   `count_checklist_items` and `toggle_checklist_item` take `profile='basic'` (the default, everything
   described here, which To-do keeps using) or `'extended'` (Notes): `basic` plus **tables** (`table`
@@ -1836,8 +1848,9 @@ image labels), `limits.py` (the length guard), and the public `render.py`, `plai
   data-index`, `ol: start`, `li: class`; URL schemes `http`, `https`, `mailto`; `link_rel=None`
   (the renderer sets `rel`). A consequence: the plugin's `contains-task-list` class on `ul`/`ol`
   does not survive (style `li.task-list-item`). nh3 writes boolean attributes as `disabled=""`.
-- **One parser per thread** (`parser.get_parser`): `linkify-it-py` keeps match state on the
-  instance, so a shared parser is not thread-safe under a threaded gunicorn worker.
+- **One parser per thread** (`parser.get_parser`, and `get_inline_parser` for one line):
+  `linkify-it-py` keeps match state on the instance, so a shared parser is not thread-safe under a
+  threaded gunicorn worker.
 - **Tests:** `apps/core/tests/test_markdown.py`.
 
 ### Rate limiting
@@ -6476,6 +6489,21 @@ Layout like `receipts`/`short_url`: `models/`, `services/`, `forms/`, `views/`, 
   references") and the AI plan `tests_e2e/ai/todo.md`. A test that needs a fixed day
   uses the `wednesday`/`freeze_now` fixtures (`timezone.now` is replaced), billing tests the
   `config` fixture (2 free tasks, price 5).
+
+#### Titles
+
+A title is **inline Markdown** on the pages (issue #402; see "Markdown" > "One line"): stored, edited,
+searched, exported and sent through the API as typed. **Formatted** (`|markdown_inline`, class
+`md-inline`) in rows (so every list, search and subtasks), the parent link, Blocked by / Blocks,
+Referenced by and the reminder history; links are **clickable only in the task page's heading**
+(`|markdown_inline_links`), since elsewhere the title is usually inside the task's own link and links
+can't nest (so the row click handler needs no change). **Plain, without the marks** (`|markdown_inline_text`,
+`inline_plain_text`): the tab title (`data-document-title` too), `aria-label`s, the drag handle's name,
+the confirm / close / Move dialogs (`todo:open-blockers` JSON included), the Blocked chip's tooltip, the
+blocker suggestions and the page's refusal and flash messages. **As typed**: the title's edit box,
+emails, notifications and push, the activity log's sentences and exports. `#1234` in a title is text
+(no link, no `TaskReference`). A new template that shows a title uses one of the three filters. Tests:
+`apps/todo/tests/test_title_markdown.py`; AI case TODO-82.
 
 #### States and resolutions
 

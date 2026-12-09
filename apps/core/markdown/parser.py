@@ -6,9 +6,13 @@ strikethrough or raw HTML (`html=False`: HTML in the source is escaped, never re
 `basic` profile has no tables; `extended` adds them (and Pygments colouring, in the renderer).
 Sharing it is what keeps `render`, `to_plain_text` and `toggle_checklist_item` agreeing on what the
 text means.
+
+`get_inline_parser` is its sibling for one line of text such as a title (`inline.py`): the same
+links and escaping, and only the inline syntax.
 """
 
 import threading
+from collections.abc import Callable
 
 from linkify_it import LinkifyIt
 from linkify_it.main import Match
@@ -73,16 +77,22 @@ def check_profile(profile: str) -> str:
     return profile
 
 
-def build_parser(profile: str = BASIC) -> MarkdownIt:
-    check_profile(profile)
+def _base_parser(*, breaks: bool) -> MarkdownIt:
+    """CommonMark with no raw HTML, our link handling and the renderer rules."""
     md = _Parser(
-        'commonmark', {'html': False, 'linkify': True, 'typographer': False, 'breaks': True}
+        'commonmark', {'html': False, 'linkify': True, 'typographer': False, 'breaks': breaks}
     )
     # The commonmark preset leaves the `linkify` rules off even with the option set.
     md.enable('linkify')
     # `linkify-it-py` is installed (a declared dependency), so `md.linkify` is set.
     assert md.linkify is not None
     _configure_linkify(md.linkify)
+    return md
+
+
+def build_parser(profile: str = BASIC) -> MarkdownIt:
+    check_profile(profile)
+    md = _base_parser(breaks=True)
     # Boxes render disabled: toggling goes through the caller's own endpoint.
     md.use(tasklists_plugin, enabled=False, label=False)
     install_bare_checkboxes(md)
@@ -96,16 +106,34 @@ def build_parser(profile: str = BASIC) -> MarkdownIt:
     return md
 
 
+def build_inline_parser() -> MarkdownIt:
+    """The parser for one line, used with `parseInline`: no block rule ever runs, and nothing that
+    only makes sense in a document (checklists, task references, a newline as `<br>`) is added."""
+    md = _base_parser(breaks=False)
+    install_renderer(md)
+    return md
+
+
 _local = threading.local()
 
 
-def get_parser(profile: str = BASIC) -> MarkdownIt:
-    """This thread's parser for `profile`. `linkify-it-py` keeps match state on the instance, so
-    parsers are not shared between threads; each thread has one per profile."""
+def _thread_parser(key: str, build: Callable[[], MarkdownIt]) -> MarkdownIt:
+    """This thread's parser called `key`. `linkify-it-py` keeps match state on the instance, so
+    parsers are not shared between threads."""
     parsers = getattr(_local, 'parsers', None)
     if parsers is None:
         parsers = _local.parsers = {}
-    md = parsers.get(profile)
+    md = parsers.get(key)
     if md is None:
-        md = parsers[profile] = build_parser(profile)
+        md = parsers[key] = build()
     return md
+
+
+def get_parser(profile: str = BASIC) -> MarkdownIt:
+    """This thread's parser for `profile`; each thread has one per profile."""
+    return _thread_parser(profile, lambda: build_parser(profile))
+
+
+def get_inline_parser() -> MarkdownIt:
+    """This thread's one-line parser."""
+    return _thread_parser('inline', build_inline_parser)

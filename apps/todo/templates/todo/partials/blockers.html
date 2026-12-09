@@ -1,4 +1,5 @@
 {% load todo_ui %}
+{% load core_markdown %}
 {% comment %} "Blocked by" and "Blocks" (issue #273). Needs `task`, `blocker_tasks` (every blocker of the task, closed and
    trashed ones too) and `blocked_tasks` (every task it blocks). "Blocked by" has the add box (a number, or a title from the
    suggestions; a plain list fed by `todo:blocker-suggest`) and a Remove button per link; "Blocks" is read-only, each item links to
@@ -13,11 +14,11 @@
         {% for blocker in blocker_tasks %}
         <li class="flex flex-wrap items-center gap-x-2 gap-y-1" data-blocker="{{ blocker.number }}">
             <a href="{% url 'todo:task' blocker.number %}"
-               class="text-sage-600 dark:text-sage-300 hover:underline {% if blocker.is_completed or blocker.is_trashed %}line-through{% endif %}">#{{ blocker.number }} {{ blocker.title }}</a>
+               class="md-inline text-sage-600 dark:text-sage-300 hover:underline {% if blocker.is_completed or blocker.is_trashed %}line-through{% endif %}">#{{ blocker.number }} {{ blocker.title|markdown_inline }}</a>
             {% blocker_marker blocker %}
             {% if not task.is_trashed %}
             <button type="button" hx-post="{% url 'todo:blocker-remove' task.number blocker.number %}" hx-target="#task-panel" hx-swap="outerHTML"
-                    aria-label="Remove blocker #{{ blocker.number }} {{ blocker.title }}" title="Remove"
+                    aria-label="Remove blocker #{{ blocker.number }} {{ blocker.title|markdown_inline_text }}" title="Remove"
                     class="btn rounded-full p-1 text-xs text-gray-500 dark:text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-600"><i class="fas fa-times" aria-hidden="true"></i></button>
             {% endif %}
         </li>
@@ -57,7 +58,7 @@
         {% for blocked in blocked_tasks %}
         <li class="flex flex-wrap items-center gap-x-2 gap-y-1" data-blocks="{{ blocked.number }}">
             <a href="{% url 'todo:task' blocked.number %}"
-               class="text-sage-600 dark:text-sage-300 hover:underline {% if blocked.is_completed or blocked.is_trashed %}line-through{% endif %}">#{{ blocked.number }} {{ blocked.title }}</a>
+               class="md-inline text-sage-600 dark:text-sage-300 hover:underline {% if blocked.is_completed or blocked.is_trashed %}line-through{% endif %}">#{{ blocked.number }} {{ blocked.title|markdown_inline }}</a>
             {% blocker_marker blocked %}
         </li>
         {% endfor %}
