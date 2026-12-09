@@ -149,7 +149,9 @@ class TestSending:
         for body in (mail['text_body'], mail['html_body']):
             assert shares.link_url(share) in body
             assert 'Northwind' in body
-            assert '4417' not in body and 'EIN' not in body
+            # Not counting the link: its random code can spell either.
+            rest = body.replace(shares.link_url(share), '')
+            assert '4417' not in rest and 'EIN' not in rest
             assert 'a code' in body
         assert 'Please check <b>this</b>.' in mail['text_body']
         assert '&lt;b&gt;this&lt;/b&gt;' in mail['html_body']

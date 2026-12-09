@@ -1,6 +1,7 @@
 """Housekeeping and support for shares: the daily jobs, deleting forms and users that shares
 refer to, and the read-only admin (a code is never shown in full nor reachable by a lookup)."""
 
+import re
 from datetime import timedelta
 
 import pytest
@@ -38,6 +39,17 @@ def with_zip(share, fake_storage, status=ZipStatus.READY):
     fake_storage.seed(key, b'zip')
     W9Share.objects.filter(pk=share.pk).update(zip_status=status, zip_key=key, zip_size_bytes=3)
     return key
+
+
+UUID_PATTERN = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
+CSRF_PATTERN = re.compile(r'(name="csrfmiddlewaretoken" value=")[^"]*')
+
+
+def without_random_text(page: str, share: W9Share) -> str:
+    """An admin page of `share` without what differs on every run (ids, the CSRF token, the start
+    of the code), any of which can hold four given digits by chance."""
+    page = CSRF_PATTERN.sub(r'\1', UUID_PATTERN.sub('', page))
+    return page.replace(share.code_preview, '')
 
 
 class TestPurgeShares:
@@ -172,7 +184,8 @@ class TestAdmin:
     def staff(self, client, db):
         from apps.receipts.tests.factories import make_user
 
-        user = make_user(is_staff=True, is_superuser=True)
+        # A fixed address: it is on every admin page, and a random one holds digits.
+        user = make_user(email='staff@example.com', is_staff=True, is_superuser=True)
         client.force_login(user)
         return user
 
@@ -201,7 +214,9 @@ class TestAdmin:
         assert 'a@x.org' in body and '203.0.113.7' in body
         assert share.code not in body
         assert W9Share.objects.get(pk=share.pk).zip_key not in body
-        assert form.file_key not in body and '4417' not in body.replace('••4417', '')
+        assert form.file_key not in body
+        # The masked form is fine; the taxpayer ID's digits on their own are not.
+        assert '4417' not in without_random_text(body, share).replace('••4417', '')
 
     @pytest.mark.parametrize(
         'query',

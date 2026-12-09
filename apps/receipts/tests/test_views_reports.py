@@ -135,7 +135,8 @@ class TestPage:
 
         content = web.get(reverse('receipts:reports')).content.decode()
 
-        assert 'Secret Co' not in content and '999' not in content
+        # The amount as written: the page's random CSRF token can hold a bare "999".
+        assert 'Secret Co' not in content and '999.00' not in content
 
     def test_the_dashboard_links_to_it(self, web):
         content = web.get(reverse('receipts:dashboard')).content.decode()
