@@ -33,6 +33,14 @@ class ReceiptsConfig(AppConfig):
 
         vendor_registry.register(VENDOR_USE)
 
+        # How long originals of shrunk files are kept is core's setting; core moves the dates of
+        # the originals kept here when it changes (it can't import a product).
+        from apps.core import kept_originals
+
+        from .services.shrinking import KEPT_ORIGINALS
+
+        kept_originals.register(KEPT_ORIGINALS)
+
         self._register_jobs()
         self._connect_signals()
 
@@ -137,7 +145,7 @@ class ReceiptsConfig(AppConfig):
                 func=jobs.purge_shrunk_originals,
                 description=(
                     'Deletes the originals of shrunk receipt files once they have been kept '
-                    'for the number of days the account chose, after which the shrink can '
+                    'for the number of days in the Core settings, after which the shrink can '
                     'no longer be undone.'
                 ),
                 interval=timedelta(hours=24),

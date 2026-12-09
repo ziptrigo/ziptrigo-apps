@@ -140,12 +140,13 @@ class TestDownloadOriginal:
 
 
 def test_the_settings_default_to_on_and_30_days(funded_user):
-    from ..models import ReceiptsSettings
+    from apps.core.models import CoreSettings
+
     from ..services.accounts import get_account
 
     assert get_account(funded_user).shrink_new_files is True
-    assert ReceiptsSettings.load().original_retention_days == 30
-    field = ReceiptsSettings._meta.get_field('original_retention_days')  # ty: ignore[missing-attribute]
+    assert CoreSettings.load().original_retention_days == 30
+    field = CoreSettings._meta.get_field('original_retention_days')  # ty: ignore[missing-attribute]
     assert field.db_default == 30
 
 
@@ -178,9 +179,9 @@ class TestSettings:
         # A posted number of days is ignored: the user can't change it.
         shrunk.refresh_from_db()
         assert shrunk.kept_until == before
-        from ..models import ReceiptsSettings
+        from apps.core.models import CoreSettings
 
-        assert ReceiptsSettings.load().original_retention_days == 30
+        assert CoreSettings.load().original_retention_days == 30
 
     def test_without_htmx_it_redirects(self, web):
         response = web.post(

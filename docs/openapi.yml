@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: ZipTrigo API
-  version: 3.0.0
+  version: 3.0.1
   description: API for every ZipTrigo app. Authenticate with a JWT from `/api/auth/login`.
 paths:
   /api/account:
@@ -12173,9 +12173,9 @@ components:
 
         (0 to 365, read-only): how long the original of a shrunk file is kept (and billed as storage) so
 
-        it can be put back; 0 deletes it at once, with no undo. It is the site''s setting, the same for
+        it can be put back; 0 deletes it at once, with no undo. It is the site''s setting (the Core
 
-        every account, changed only by staff. `unshrunk_count`: the files `POST /shrink/all`
+        settings page), the same for every account and every app, changed only by staff. `unshrunk_count`: the files `POST /shrink/all`
 
         would shrink (never shrunk; not in the Trash, being read, an email body or a file that could
 

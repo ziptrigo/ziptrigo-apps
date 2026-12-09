@@ -4,6 +4,7 @@ from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
+from apps.core.models.settings import MAX_RETENTION_DAYS as CORE_MAX_RETENTION_DAYS
 from apps.core.models.singleton import load_singleton
 
 _MB = 1024**2
@@ -29,8 +30,8 @@ TYPE_EXTENSIONS = {
     'image/webp': ('.webp',),
 }
 TYPE_BROWSER_TYPES = {'image/heic': ('image/heic', 'image/heif')}
-#: The longest the originals of shrunk files can be kept (issue #391).
-MAX_RETENTION_DAYS = 365
+#: The longest the originals of shrunk files can be kept: the site's setting is core's now.
+MAX_RETENTION_DAYS = CORE_MAX_RETENTION_DAYS
 
 
 class ReceiptsSettings(models.Model):
@@ -167,13 +168,11 @@ class ReceiptsSettings(models.Model):
         models.PositiveSmallIntegerField(
             default=30,
             db_default=30,
+            editable=False,
             validators=[MaxValueValidator(MAX_RETENTION_DAYS)],
             verbose_name='Keep originals for (days)',
-            help_text='How long the original of a shrunk file is kept so its owner can undo the '
-            'shrink, for every user (issue #391; 0 to 365). WARNING: 0 deletes each original as '
-            'soon as its file is shrunk, with no undo. A change also moves the date of every '
-            'original kept now, so lowering it deletes the ones whose new date has passed at the '
-            'next daily run.',
+            help_text='Unused: how long originals are kept is '
+            'CoreSettings.original_retention_days. Dropped in a later release.',
         ),
     )
     export_price_per_file = cast(

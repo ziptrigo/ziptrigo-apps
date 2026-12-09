@@ -232,25 +232,3 @@ class TestShrinkAll:
         assert post(client, '/shrink/all', other_auth).json() == {'count': 0}
         photo.refresh_from_db()
         assert photo.shrink == {}
-
-
-class TestSettingsAreLocked:
-    def test_the_settings_row_is_locked_and_the_shift_read_from_it(self, db, monkeypatch):
-        """Two changes at once must not both shift from the same stale value: the shift is
-        computed from the row read under `select_for_update` (SQLite has no row locks, so the
-        lock is checked by spying on the call)."""
-        from ..models import ReceiptsSettings
-
-        ReceiptsSettings.load()
-        locked = []
-        original = ReceiptsSettings.objects.select_for_update
-
-        def spy(*args, **kwargs):
-            locked.append(True)
-            return original(*args, **kwargs)
-
-        monkeypatch.setattr(ReceiptsSettings.objects, 'select_for_update', spy)
-        # A stale copy says 30; another request already saved 10.
-        keep_originals(10)
-        assert shrinking.set_retention(10) is None
-        assert locked

@@ -31,6 +31,7 @@ from apps.core import ratelimit
 from apps.core.field_errors import message_lines
 from apps.core.htmx import hx_redirect, is_htmx
 from apps.core.json_numbers import whole_number
+from apps.core.services import retention
 from apps.core.services.storage import ObjectTooLargeError
 
 from ..forms import ReceiptForm
@@ -324,7 +325,7 @@ def _detail_context(request: AuthenticatedHttpRequest, receipt: Receipt) -> dict
             current,
             frozen=frozen,
             busy=in_progress,
-            retention_days=config.original_retention_days,
+            retention_days=retention.retention_days(),
             polls=_shrink_polls(request),
         ),
         'can_merge': not trashed and not in_progress,
