@@ -13,7 +13,7 @@ A provider says three things about its kept originals (each is a row with a `kep
 - `count_expiring(cutoff)`: how many have `kept_until <= cutoff`.
 - `shift(delta)`: move every `kept_until` by `delta`; returns how many rows it moved.
 - `days_changed(days)` (optional): called with the new days, inside the same transaction, once the
-  setting changed (an app that still mirrors the number in a column of its own uses it).
+  setting changed (for an app that has to keep a copy of the number; none does now).
 
 `core` knows no product (a test reads this module's source).
 """

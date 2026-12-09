@@ -4,7 +4,6 @@ from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
-from apps.core.models.settings import MAX_RETENTION_DAYS as CORE_MAX_RETENTION_DAYS
 from apps.core.models.singleton import load_singleton
 
 _MB = 1024**2
@@ -30,9 +29,6 @@ TYPE_EXTENSIONS = {
     'image/webp': ('.webp',),
 }
 TYPE_BROWSER_TYPES = {'image/heic': ('image/heic', 'image/heif')}
-#: The longest the originals of shrunk files can be kept: the site's setting is core's now.
-#: Goes, with `ReceiptsSettings.original_retention_days`, in the follow-up release that drops it.
-MAX_RETENTION_DAYS = CORE_MAX_RETENTION_DAYS
 
 
 class ReceiptsSettings(models.Model):
@@ -162,18 +158,6 @@ class ReceiptsSettings(models.Model):
             help_text='Credits charged for each photo that is cropped to the receipt (issue #388), '
             'at upload or from the Crop & rotate dialog; on top of the reading. Only charged when '
             'a crop is made. 0 makes auto-crop free.',
-        ),
-    )
-    original_retention_days = cast(
-        int,
-        models.PositiveSmallIntegerField(
-            default=30,
-            db_default=30,
-            editable=False,
-            validators=[MaxValueValidator(MAX_RETENTION_DAYS)],
-            verbose_name='Keep originals for (days)',
-            help_text='Unused: how long originals are kept is '
-            'CoreSettings.original_retention_days. Dropped in a later release.',
         ),
     )
     export_price_per_file = cast(

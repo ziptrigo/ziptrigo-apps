@@ -5205,14 +5205,10 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     `CoreSettings.original_retention_days` ("Keep originals for (days)" on the **Core settings** page of the admin, `/admin/core/coresettings/`;
     0 to 365, default 30; `db_default` too). It was `ReceiptsSettings.original_retention_days` (migration `0014` added
     that and reset every kept original's `kept_until` to "shrunk at + 30 days", whatever its account had chosen; the
-    account's old column was dropped by `0015`, #397); `receipts.0016` copies the value into the core row (creating it)
-    and leaves the Receipts column for one release (unused, `editable=False`, the #102 pattern: the previous container
-    still reads it while the deploy migrates; **a later release drops it**, `core.0006` added the core column).
-    Until then `set_retention` also writes the new days to that column (the provider's optional `days_changed` hook,
-    `shrinking._days_changed`), so a rollback to the previous image reads the current number. **Deploy note: don't change
-    "Keep originals for" while this release deploys** (the previous container's Receipts page still edits the old column
-    and its save moves the dates without telling core); to roll back, run `migrate receipts 0015` first (it runs
-    `copy_back`).
+    account's old column was dropped by `0015`, #397); `receipts.0016` copies the value into the core row (creating it;
+    `core.0006` added the core column) and `receipts.0017` drops the Receipts column, a release later (the #102 pattern:
+    the previous container read it while `0016`'s deploy migrated). To roll the image back to `0016`'s release once
+    `0017` has run, run `migrate receipts 0016` first (it puts the column back, at its default of 30).
     **The registry**: `apps.core.kept_originals` (like `products`, `app_actions`, `document_targets`: `core` imports no
     product, a test reads its source) holds one frozen `KeptOriginals(label, count_kept(), count_expiring(cutoff),
     shift(timedelta))` per app, registered from `AppConfig.ready()` (Receipts: `shrinking.KEPT_ORIGINALS`, its `Receipt`
@@ -5234,7 +5230,7 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     which still returns `original_retention_days`); its own settings page (`ReceiptsSettingsAdmin`) has no such field, only
     a read-only "Keep originals for" line linking to the Core settings. Tests: `apps/core/tests/test_retention.py` (the
     setting, the registry, the service across fake apps, the admin page), `apps/receipts/tests/test_retention_setting.py`
-    (Receipts' originals follow it, its admin note, migrations `0014` to `0016`). `delete_kept` **clears the columns and the bytes in the transaction and deletes the objects
+    (Receipts' originals follow it, its admin note, migrations `0014` to `0017`). `delete_kept` **clears the columns and the bytes in the transaction and deletes the objects
     after commit** (an orphan, never a page pointing at nothing) and skips a receipt being read. The daily job
     **`receipts.purge_shrunk_originals`** (`purge_expired_originals`: oldest first, keyset batches of `PURGE_BATCH` until
     none is due or `PURGE_TIME_BUDGET_SECONDS`). Purging a receipt deletes both files (`PageFile.keys`,
@@ -5293,7 +5289,7 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     reorder in between shrinks the file that is page N then: free and undoable). `retention.set_retention` computes the
     shift of the kept originals' dates from the core settings row read under `select_for_update`, so two changes at once
     can't both shift by the same difference.
-  - *Tests*: `test_retention_setting.py` (Receipts' originals following core's setting, migrations `0014` to `0016`), `test_shrink_engine.py` (synthetic clean, noisy, faint, 1-bit, narrow receipts and scanned, multi-page,
+  - *Tests*: `test_retention_setting.py` (Receipts' originals following core's setting, migrations `0014` to `0017`), `test_shrink_engine.py` (synthetic clean, noisy, faint, 1-bit, narrow receipts and scanned, multi-page,
     rotated, text, mixed, signed and encrypted PDFs; `shrink_samples.py`), `test_shrinking.py`, `test_views_shrink.py`,
     `test_shrink_command.py`, `test_views_move.py::TestAShrunkFile`, `test_inbound.py::TestAutoCrop`. Receipts tests run
     with the automatic shrink off unless marked `@pytest.mark.auto_shrink` (`_no_auto_shrink` in `conftest.py`), and
