@@ -40,7 +40,10 @@ apps/core/            Site shell: base.html, landing page, the Privacy Policy an
                       `core/models/exports.py`, `core/services/exports.py`,
                       `export_names.py`, `export_errors.py`, `core/date_ranges.py`),
                       and renaming a stored file while keeping its extension
-                      (`apps.core.services.filenames`, `{% load filenames %}`; see "Renaming files").
+                      (`apps.core.services.filenames`, `{% load filenames %}`; see "Renaming files"),
+                      and how long the original of a shrunk file is kept, one site-wide setting
+                      (`CoreSettings.original_retention_days`, the `apps.core.kept_originals` registry and
+                      `apps.core.services.retention`, issue #403; see "Receipts" > "Shrinking stored files").
 apps/accounts/        User model, auth pages + API, JWT auth classes, the memory of confirmed
                       addresses (`KnownEmail`, issue #160), sign-in by emailed code or link (#295).
 apps/billing/         CreditAccount (balance) + CreditTransaction (ledger), credit services, the
@@ -2518,7 +2521,9 @@ they did themselves; a takedown's line carries the reason the sender sees, never
 
 Singleton settings pages (superusers only, one row, `changelist_view` redirects straight to the
 change form): `CoreSettingsAdmin` (`/admin/core/coresettings/`, email verification knobs -- issue
-#58), `BillingSettingsAdmin` (`/admin/billing/billingsettings/`, the storage price shared by all
+#58 --, and **"Keep originals for (days)"** with its **Confirm deleting originals** box, the info message and the
+warning at 0, issue #403, for every app that shrinks files: see "Receipts" > "Shrinking stored files"),
+`BillingSettingsAdmin` (`/admin/billing/billingsettings/`, the storage price shared by all
 products -- issue #98) and `FileTransferSettingsAdmin`
 (`/admin/file_transfer/filetransfersettings/`, spec section 9, plus the issue #59
 `auto_hold_report_threshold`). All three share the
@@ -4179,7 +4184,7 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
   `InboundEmail` has `attention_notified_at`; `InboundMessage` has `failed_key`. `ReceiptsSettings` is a
   `SingletonSettingsAdmin` singleton (`price_per_file`, `max_file_bytes` 15 MB, `allowed_types`,
   `min_inline_image_px`, `max_files_per_user_per_day`, `max_inbound_rows_per_day`, `trash_days`,
-  `max_pdf_pages_to_ai`, `max_ai_attempts`, `original_retention_days`: see "Shrinking stored files"); the per-GB storage price is the shared `BillingSettings` one.
+  `max_pdf_pages_to_ai`, `max_ai_attempts`; how long originals are kept is core's setting, see "Shrinking stored files"); the per-GB storage price is the shared `BillingSettings` one.
 - **Storage.** `services.storage.get_storage()` builds the core `S3Storage` from the `RECEIPTS_*`
   settings with `signature_version='s3v4'` (required: `presigned_put_url` fails closed on a client
   that doesn't sign `Content-Length`). One bucket shared with file transfer; keys
@@ -5191,17 +5196,39 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     `image_edit.editing_edit` is the original's edit, the dialog draws the original (`<img data-edit-original>` in the
     preview, `files.original_preview_url`) and `save_edit` restores it with the new edit, marks it `pending` and queues a
     new shrink by key (a receipt being read then is shrunk when its reading settles). **How long originals are kept is
-    the site's, not the user's**: `ReceiptsSettings.original_retention_days` ("Keep originals for (days)" on the
-    Receipts settings page of the admin; 0 to 365, default 30; migration `0014` added it and reset every kept
-    original's `kept_until` to "shrunk at + 30 days", whatever its account had chosen; the account's old column,
-    left unused for one release, is dropped by `0015`, #397). `shrinking.set_retention(days)` (the admin's
-    `save_model` calls it; the settings row `select_for_update`) moves every kept original's `kept_until`, every user's,
-    by the difference, one `F()` update per table, and returns how many it moved (`None` unchanged);
-    `originals_expiring(days)` counts the ones a lower value puts past their date. **0 deletes the original right after
+    the site's, not the user's, and one number for every app that shrinks files** (issue #403):
+    `CoreSettings.original_retention_days` ("Keep originals for (days)" on the **Core settings** page of the admin, `/admin/core/coresettings/`;
+    0 to 365, default 30; `db_default` too). It was `ReceiptsSettings.original_retention_days` (migration `0014` added
+    that and reset every kept original's `kept_until` to "shrunk at + 30 days", whatever its account had chosen; the
+    account's old column was dropped by `0015`, #397); `receipts.0016` copies the value into the core row (creating it)
+    and leaves the Receipts column for one release (unused, `editable=False`, the #102 pattern: the previous container
+    still reads it while the deploy migrates; **a later release drops it**, `core.0006` added the core column).
+    Until then `set_retention` also writes the new days to that column (the provider's optional `days_changed` hook,
+    `shrinking._days_changed`), so a rollback to the previous image reads the current number. **Deploy note: don't change
+    "Keep originals for" while this release deploys** (the previous container's Receipts page still edits the old column
+    and its save moves the dates without telling core); to roll back, run `migrate receipts 0015` first (it runs
+    `copy_back`).
+    **The registry**: `apps.core.kept_originals` (like `products`, `app_actions`, `document_targets`: `core` imports no
+    product, a test reads its source) holds one frozen `KeptOriginals(label, count_kept(), count_expiring(cutoff),
+    shift(timedelta))` per app, registered from `AppConfig.ready()` (Receipts: `shrinking.KEPT_ORIGINALS`, its `Receipt`
+    and `ReceiptPage` rows with a `kept_until` and a kept file; `kept_originals.replaced(*uses)` is the tests' swap).
+    `apps.core.services.retention`: `retention_days()`, `kept_original_count()` and `originals_expiring(days)` (sums over
+    the providers) and `set_retention(days)` (the admin's `save_model` calls it; validates 0 to `MAX_RETENTION_DAYS`,
+    locks the `CoreSettings` row with `select_for_update`, computes the shift from the locked row) moves every kept
+    original's `kept_until`, every user's and **every app's**, by the difference (each provider's `shift`, one `F()`
+    update per table), and returns how many it moved (`None` unchanged). **An app that computes a `kept_until` reads the
+    days with `retention.locked_retention_days()` inside its own transaction, never `retention_days()`**: on PostgreSQL it
+    is `SELECT ... FOR SHARE` of the core row, so a shrink racing `set_retention` waits for it (and the other way round)
+    and can't write a date from the old number (Receipts' `_store`; To-do must do the same). **0 deletes the original right after
     the shrink, no undo**: changing it to 0, or to fewer days that expire some kept originals, needs the admin form's
-    **Confirm deleting originals** box ticked (`ReceiptsSettingsForm`, the error says how many are deleted at the next
-    daily run), and the settings page shows a warning message while it is 0 (`render_change_form`, so a refused 403
-    leaves none behind). `delete_kept` **clears the columns and the bytes in the transaction and deletes the objects
+    **Confirm deleting originals** box ticked (`apps.core.admin.CoreSettingsForm`, the error says how many, across the
+    apps, are deleted at the next daily run), and the Core settings page shows a warning message while it is 0
+    (`render_change_form`, so a refused 403 leaves none behind). Receipts reads the days with
+    `retention.retention_days()` everywhere (`shrinking`, the receipt page, the Settings page, `GET /api/receipts/shrink`,
+    which still returns `original_retention_days`); its own settings page (`ReceiptsSettingsAdmin`) has no such field, only
+    a read-only "Keep originals for" line linking to the Core settings. Tests: `apps/core/tests/test_retention.py` (the
+    setting, the registry, the service across fake apps, the admin page), `apps/receipts/tests/test_retention_setting.py`
+    (Receipts' originals follow it, its admin note, migrations `0014` to `0016`). `delete_kept` **clears the columns and the bytes in the transaction and deletes the objects
     after commit** (an orphan, never a page pointing at nothing) and skips a receipt being read. The daily job
     **`receipts.purge_shrunk_originals`** (`purge_expired_originals`: oldest first, keyset batches of `PURGE_BATCH` until
     none is due or `PURGE_TIME_BUDGET_SECONDS`). Purging a receipt deletes both files (`PageFile.keys`,
@@ -5257,10 +5284,10 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     storage URL, `.part` then rename, refuses to overwrite without `--force`), `shrink-settings`, `shrink-all` (asks,
     saying plainly when the originals are deleted at once); `get` shows each page's shrink. Tests:
     `test_api_shrink.py`, `admin/tests/test_receipts.py`; AI case RCPT-100. A shrink by number has no file check (a
-    reorder in between shrinks the file that is page N then: free and undoable). `set_retention` computes the shift of
-    the kept originals' dates from the settings row read under `select_for_update`, so two changes at once can't both
-    shift by the same difference.
-  - *Tests*: `test_retention_setting.py` (the admin field, its warning and confirmation, the dates moving, migration `0014`'s reset, the column gone), `test_shrink_engine.py` (synthetic clean, noisy, faint, 1-bit, narrow receipts and scanned, multi-page,
+    reorder in between shrinks the file that is page N then: free and undoable). `retention.set_retention` computes the
+    shift of the kept originals' dates from the core settings row read under `select_for_update`, so two changes at once
+    can't both shift by the same difference.
+  - *Tests*: `test_retention_setting.py` (Receipts' originals following core's setting, migrations `0014` to `0016`), `test_shrink_engine.py` (synthetic clean, noisy, faint, 1-bit, narrow receipts and scanned, multi-page,
     rotated, text, mixed, signed and encrypted PDFs; `shrink_samples.py`), `test_shrinking.py`, `test_views_shrink.py`,
     `test_shrink_command.py`, `test_views_move.py::TestAShrunkFile`, `test_inbound.py::TestAutoCrop`. Receipts tests run
     with the automatic shrink off unless marked `@pytest.mark.auto_shrink` (`_no_auto_shrink` in `conftest.py`), and

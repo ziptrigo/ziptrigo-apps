@@ -35,10 +35,11 @@ class ReceiptPageShrinkSchema(Schema):
 class ReceiptShrinkSchema(Schema):
     """The account's shrink settings and where its files stand.
 
-    `shrink_new_files`: a new photo or PDF is shrunk once it has been read. `original_retention_days`
-    (0 to 365, read-only): how long the original of a shrunk file is kept (and billed as storage) so
-    it can be put back; 0 deletes it at once, with no undo. It is the site's setting, the same for
-    every account, changed only by staff. `unshrunk_count`: the files `POST /shrink/all`
+    `shrink_new_files`: a new photo or PDF is shrunk once it has been read.
+    `original_retention_days` (0 to 365, read-only): how long the original of a shrunk file is kept
+    (and billed as storage) so it can be put back; 0 deletes it at once, with no undo. It is the
+    site's setting (the Core settings page), the same for every account and every app, changed
+    only by staff. `unshrunk_count`: the files `POST /shrink/all`
     would shrink (never shrunk; not in the Trash, being read, an email body or a file that could
     not be read); `pending_count`: the files waiting to be shrunk."""
 

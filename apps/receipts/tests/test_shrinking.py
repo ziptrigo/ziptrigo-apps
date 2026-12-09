@@ -10,7 +10,10 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 from PIL import Image
 
-from ..models import Receipt, ReceiptPage, ReceiptsAccount, ReceiptsSettings, ReceiptStatus
+from apps.core.models import CoreSettings
+from apps.core.services import retention
+
+from ..models import Receipt, ReceiptPage, ReceiptsAccount, ReceiptStatus
 from ..services import (
     auto_merge,
     documents,
@@ -328,15 +331,15 @@ class TestRetention:
         merged = merging.merge_receipts(funded_user, [first.pk, second.pk])
         shrinking.shrink_page(merged.pk, 2)
         before = photo_receipt.kept_until
-        with django_assert_max_num_queries(8):  # one UPDATE per table, however many rows
-            assert shrinking.set_retention(5) == 2  # the two kept originals moved
+        with django_assert_max_num_queries(10):  # one UPDATE per table + the mirror, not per row
+            assert retention.set_retention(5) == 2  # the two kept originals moved
         photo_receipt.refresh_from_db()
         assert photo_receipt.kept_until == before - timedelta(days=25)
         page = ReceiptPage.objects.get(receipt=merged, number=2)
         assert abs(page.kept_until - (timezone.now() + timedelta(days=5))) < timedelta(minutes=1)
-        assert ReceiptsSettings.load().original_retention_days == 5
-        assert shrinking.kept_original_count() == 2
-        assert shrinking.set_retention(5) is None
+        assert CoreSettings.load().original_retention_days == 5
+        assert retention.kept_original_count() == 2
+        assert retention.set_retention(5) is None
 
     def test_it_applies_to_every_user(self, photo_receipt, other_user, fake_storage):
         """The setting is the site's: another account's kept originals move too."""
@@ -350,34 +353,28 @@ class TestRetention:
         shrink(theirs)
         before = theirs.kept_until
         assert before is not None
-        shrinking.set_retention(10)
+        retention.set_retention(10)
         theirs.refresh_from_db()
         assert theirs.kept_until == before - timedelta(days=20)
 
     def test_counts_leave_out_rows_with_no_kept_file(self, photo_receipt):
         shrink(photo_receipt)
-        assert shrinking.kept_original_count() == 1
+        assert retention.kept_original_count() == 1
         # A date with no kept file (an original already deleted) is not a kept original.
         Receipt.objects.filter(pk=photo_receipt.pk).update(kept_file_key='')
-        assert shrinking.kept_original_count() == 0
-        assert shrinking.set_retention(10) == 0
+        assert retention.kept_original_count() == 0
+        assert retention.set_retention(10) == 0
 
     def test_originals_expiring(self, photo_receipt):
         shrink(photo_receipt)
-        assert shrinking.originals_expiring(40) == 0  # more days: nothing expires
-        assert shrinking.originals_expiring(5) == 0  # shrunk just now
+        assert retention.originals_expiring(40) == 0  # more days: nothing expires
+        assert retention.originals_expiring(5) == 0  # shrunk just now
         Receipt.objects.filter(pk=photo_receipt.pk).update(
             kept_until=timezone.now() + timedelta(days=20)  # shrunk 10 days ago
         )
-        assert shrinking.originals_expiring(11) == 0
-        assert shrinking.originals_expiring(9) == 1
-        assert shrinking.originals_expiring(0) == 1
-
-    @pytest.mark.parametrize('value', [-1, 366, 'ten', True, 1.5])
-    def test_the_days_must_be_0_to_365(self, db, value):
-        with pytest.raises(ValidationError):
-            shrinking.set_retention(value)
-        assert ReceiptsSettings.load().original_retention_days == 30
+        assert retention.originals_expiring(11) == 0
+        assert retention.originals_expiring(9) == 1
+        assert retention.originals_expiring(0) == 1
 
     def test_the_automatic_shrink_can_be_turned_off(self, funded_user):
         shrinking.update_settings(funded_user, shrink_new_files=False)

@@ -20,9 +20,10 @@ from apps.accounts.http import AuthenticatedHttpRequest
 from apps.core import ratelimit
 from apps.core.field_errors import message_lines
 from apps.core.htmx import hx_redirect, is_htmx
+from apps.core.services import retention
 
 from ..forms import AutoCropSettingsForm, CategoryNameForm, InboxSettingsForm, ShrinkSettingsForm
-from ..models import InboundEmail, InboundEmailStatus, Receipt, ReceiptCategory, ReceiptsSettings
+from ..models import InboundEmail, InboundEmailStatus, Receipt, ReceiptCategory
 from ..services import (
     autocrop,
     create_category,
@@ -87,7 +88,7 @@ def _shrink_context(user, *, saved: bool = False) -> dict:
     account = get_account(user)
     return {
         'shrink_new_files': account.shrink_new_files,
-        'original_retention_days': ReceiptsSettings.load().original_retention_days,
+        'original_retention_days': retention.retention_days(),
         'shrink_saved': saved,
     }
 

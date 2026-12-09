@@ -6,8 +6,8 @@ is fetched with `GET /receipts/{id}/file?original=true` (`receipts.py`)."""
 from uuid import UUID
 
 from apps.core import ratelimit
+from apps.core.services import retention
 
-from ..models import ReceiptsSettings
 from ..schemas import (
     ReceiptSchema,
     ReceiptShrinkAllSchema,
@@ -24,7 +24,7 @@ def _summary(user) -> dict:
     account = get_account(user)
     return {
         'shrink_new_files': account.shrink_new_files,
-        'original_retention_days': ReceiptsSettings.load().original_retention_days,
+        'original_retention_days': retention.retention_days(),
         'unshrunk_count': shrinking.count_unshrunk(user),
         'pending_count': shrinking.count_pending(user),
     }
