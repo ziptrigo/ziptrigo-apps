@@ -228,7 +228,8 @@ class TestAskingForACode:
             assert 'Alice Owner' in body
             assert '/w9s/' not in body and 'http' not in body
             assert share.code not in body
-            assert '4417' not in body
+            # Not counting the emailed code: its random digits can be these four.
+            assert '4417' not in body.replace(code_of(mail), '')
         assert code_of(mail).isdigit()
 
     def test_a_stranger_gets_the_same_answer_and_no_email(
