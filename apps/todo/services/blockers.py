@@ -63,7 +63,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from apps.accounts.models import User
-from apps.core.markdown import normalize_for_search
+from apps.core.markdown import inline_plain_text, normalize_for_search
 from apps.core.services import notifications
 
 from ..limits import MAX_BLOCKERS_PER_TASK
@@ -91,8 +91,9 @@ def _error(field: str, message: str) -> ValidationError:
 
 
 def _quote(task: Task) -> str:
-    """`#1234 Title` with the title cut short, for a notice or a message."""
-    title = ' '.join(task.title.split())
+    """`#1234 Title` with the title without its Markdown marks and cut short, for a notice or a
+    message."""
+    title = ' '.join(inline_plain_text(task.title).split())
     if len(title) > NOTICE_TITLE_CHARS:
         title = f'{title[: NOTICE_TITLE_CHARS - 1].rstrip()}…'
     return f'#{task.number} {title}'

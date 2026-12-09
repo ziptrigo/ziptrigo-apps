@@ -1690,8 +1690,8 @@ also uses), `mdit-py-plugins` (`tasklists`), `linkify-it-py` (bare URLs) and `nh
 `bleach` is deprecated). Layout: `parser.py` (the one parser), `renderer.py` (token -> HTML
 rules), `references.py` (task references), `extract.py` (`extract_references`), `tasklist.py`
 (checklist items), `links.py` (which destinations are links), `inline_text.py` (the text of inline tokens, shared by plain text and
-image labels), `limits.py` (the length guard), and the public `render.py`, `plain.py`,
-`checklist.py`, all re-exported from `__init__.py`.
+image labels), `limits.py` (the length guard), and the public `render.py`, `inline.py` (one line,
+such as a title), `plain.py`, `checklist.py`, all re-exported from `__init__.py`.
 
 - **`render(markdown, *, reference_resolver=None, task_url_path=None) -> SafeString`.** Raises
   `ValueError('Document too long')` over `MAX_MARKDOWN_CHARS` (50,000); callers validate their own
@@ -1714,6 +1714,19 @@ image labels), `limits.py` (the length guard), and the public `render.py`, `plai
   filter never raises**: a value over the limit (a `ValueError` from `render`) comes out
   unrendered, HTML-escaped with line breaks kept, in one `<p>` (and a warning with its length,
   never its content, is logged), so a page showing an over-long field is not a 500.
+- **One line** (issue #402; `inline.py`, for a title). `render_inline(text, *, links=False)` and
+  `inline_plain_text(text)` read **inline syntax only** (its own parser, `parseInline`: no block rule
+  runs, no `breaks`, checklists or task references), so `1. x`, `# x`, `- x`, `> x`, `---` and
+  `[ ] x` show as typed and `#1234` stays text. The only tags are `strong`, `em`, `code` and, with
+  `links=True`, `a`: leave it off wherever the result goes inside a link or button, where a link shows
+  as its text. Raw HTML is escaped and unsafe destinations are text, as in a document. A text that
+  would show nothing (`[](url)`) shows as typed. A text with nothing the parser could act on is only
+  escaped, and parsed results (not the ones with anchors) are cached, so lists cost no parsing per
+  row. What the parser could act on is `inline._MAY_BE_MARKUP`, a second statement of the grammar:
+  a parser rule with a new trigger has to be added there (a test compares the two). Filters (`core_markdown`): `markdown_inline`, `markdown_inline_links`, `markdown_inline_text`
+  (plain, for `<title>`, `aria-label`s, `data-*`); the element holding the HTML gets `md-inline`
+  (`core/css/markdown.css`: code spans and links, scheme variables only). Tests:
+  `apps/core/tests/test_markdown_inline.py`.
 - **Profiles** (issue #260). `render`, `to_plain_text`, `search_text`, `extract_references`,
   `count_checklist_items` and `toggle_checklist_item` take `profile='basic'` (the default, everything
   described here, which To-do keeps using) or `'extended'` (Notes): `basic` plus **tables** (`table`
@@ -1836,8 +1849,9 @@ image labels), `limits.py` (the length guard), and the public `render.py`, `plai
   data-index`, `ol: start`, `li: class`; URL schemes `http`, `https`, `mailto`; `link_rel=None`
   (the renderer sets `rel`). A consequence: the plugin's `contains-task-list` class on `ul`/`ol`
   does not survive (style `li.task-list-item`). nh3 writes boolean attributes as `disabled=""`.
-- **One parser per thread** (`parser.get_parser`): `linkify-it-py` keeps match state on the
-  instance, so a shared parser is not thread-safe under a threaded gunicorn worker.
+- **One parser per thread** (`parser.get_parser`, and `get_inline_parser` for one line):
+  `linkify-it-py` keeps match state on the instance, so a shared parser is not thread-safe under a
+  threaded gunicorn worker.
 - **Tests:** `apps/core/tests/test_markdown.py`.
 
 ### Rate limiting
@@ -6477,6 +6491,27 @@ Layout like `receipts`/`short_url`: `models/`, `services/`, `forms/`, `views/`, 
   uses the `wednesday`/`freeze_now` fixtures (`timezone.now` is replaced), billing tests the
   `config` fixture (2 free tasks, price 5).
 
+#### Titles
+
+A title is **inline Markdown** (issue #402; see "Markdown" > "One line"): stored, edited,
+searched, exported and sent through the API as typed. **Formatted** on the pages (`|markdown_inline`, class
+`md-inline`) in rows (so every list, search and subtasks), the parent link, Blocked by / Blocks,
+Referenced by and the reminder history; links are **clickable only in the task page's heading**
+(`|markdown_inline_links`), since elsewhere the title is usually inside the task's own link and links
+can't nest (so the row click handler needs no change). **Plain, without the marks** (`|markdown_inline_text`,
+`inline_plain_text`): the tab title (`data-document-title` too), `aria-label`s, the drag handle's name,
+the confirm / close / Move dialogs (`todo:open-blockers` JSON included), the Blocked chip's tooltip, the
+blocker suggestions, the page's refusal and flash messages, **and every message a title is written
+into**: the reminder's in-app notice, push and email (subject and body), the blocker notices
+(`blockers._quote`) and the repeat's "next occurrence" notices -- the marks are dropped
+(`inline_plain_text`) **before** the title is cut to its limit, and a new message that quotes a title
+does the same. **As typed**: the title's edit box, the stored `ReminderDelivery.task_title` (formatted
+when the history shows it), the JWT API, the activity log's sentences, search and exports. `#1234` in a
+title is text (no link, no `TaskReference`). A new template that shows a title uses one of the three
+filters: `apps/todo/tests/test_title_guard.py` fails on a To-do template that writes `.title` without
+one (only the edit box is allowed). Tests: `apps/todo/tests/test_title_markdown.py`, the Playwright
+`tests_e2e/test_todo_title_markdown.py`; AI cases TODO-82, MAIL-22 and NOTIF-15.
+
 #### States and resolutions
 
 Issue #272 (part 1 of 4 of #271; spec `docs/todo-task-states.md`; migration `0011_task_states`).
@@ -7657,8 +7692,8 @@ Issue #182 (`models/reminder.py`, `services/reminders.py`, `views/reminders.py`,
   every minute. **Because the job's window (1 h) is much shorter than `LATE_GRACE` (24 h), a reminder
   added between 1 and 24 hours late is created unsent but swept at the next run without a
   delivery; `LATE_GRACE` only decides whether such a row is created already sent.**
-  - *In-app*: `notifications.notify(source='todo', title=task.title cut to 120, body='Due Oct 28,
-    2026, 2:30 PM', url=reverse('todo:task', ...))` (`Due today` for a date-only task due on the
+  - *In-app*: `notifications.notify(source='todo', title=<the title without its Markdown marks, cut
+    to 120>, body='Due Oct 28, 2026, 2:30 PM', url=reverse('todo:task', ...))` (`Due today` for a date-only task due on the
     owner's today, `Due Oct 30, 2026` for a date-only one on another day, with a reminder set days
     ahead; always the public wording, whatever the owner's date and time format: a message is written
     by a job, issue #245) and a `ReminderDelivery` with the notification's id. **One notice per task**: it carries the key
@@ -7681,7 +7716,8 @@ Issue #182 (`models/reminder.py`, `services/reminders.py`, `views/reminders.py`,
     body has autoescape off; the description through `render_markdown(text, None)`, so no task
     links; an absolute `BASE_URL` link; the due date and time with the zone's name) and sends
     through `apps.core.services.email.send_email` **only to a confirmed address**; the subject is
-    `Reminder: <title cut to 80>` and carries nothing else. The delivery row is written by the
+    `Reminder: <title cut to 80>` and carries nothing else (the title is without its Markdown marks
+    here, in both bodies and in the push; see "Titles"). The delivery row is written by the
     task, either way (`note='unconfirmed'`, or `failed` when every backend failed). The footer says
     "You set this reminder on <task>. Change or remove it on the task page; your default for new
     tasks is in To-do settings.", linking both with absolute `BASE_URL` URLs (the settings only

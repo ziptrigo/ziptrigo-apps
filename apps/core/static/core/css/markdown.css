@@ -19,3 +19,20 @@ input.task-list-item-checkbox {
 /* A disabled box (every box but those of an editable description or note) is drawn greyed by the
    browser whatever `accent-color` says; say so explicitly so it looks the same everywhere. */
 input.task-list-item-checkbox:disabled { opacity: 0.7; }
+
+/* One line of Markdown, such as a To-do title (`render_inline`, issue #402). The element holding it
+   gets `md-inline` and keeps its own size, weight and colour (a completed title stays struck
+   through); these only dress what is inside. Code spans look like the ones in a description. */
+.md-inline code {
+    border-radius: 0.25rem;
+    padding: 0 0.25em;
+    background-color: rgb(var(--c-gray-100));
+    font-size: 0.9em;
+    /* A span that wraps in a heading keeps its padding and corners on both lines. */
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+}
+.dark .md-inline code { background-color: rgb(var(--c-gray-900)); }
+/* Only where anchors are rendered (the task page's heading). */
+.md-inline a { color: rgb(var(--c-brand-600)); text-decoration: underline; }
+.dark .md-inline a { color: rgb(var(--c-brand-300)); }

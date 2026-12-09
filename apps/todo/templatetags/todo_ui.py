@@ -19,7 +19,7 @@ from django.utils.safestring import SafeString
 from apps.accounts.services.timezones import user_today
 from apps.core import datetime_format
 from apps.core.datetime_format import DisplayFormats, format_date, format_time
-from apps.core.markdown import render
+from apps.core.markdown import inline_plain_text, render
 from apps.core.templatetags.core_ui import pill_html
 
 from ..models import SELECTABLE_STATES, Label, Resolution, Task, TaskState
@@ -103,9 +103,13 @@ _TOOLTIP_BLOCKERS = 5
 
 def blockers_text(task: Task) -> str:
     """`#1200 Pay rent, #1201 Call` for the task's open blockers (the first few, then `and N more`):
-    what a Blocked chip's tooltip and the close question say it waits for."""
+    what a Blocked chip's tooltip says it waits for. Plain text: the titles without their
+    Markdown marks."""
     blockers = task.open_blockers
-    names = [f'#{blocker.number} {blocker.title}' for blocker in blockers[:_TOOLTIP_BLOCKERS]]
+    names = [
+        f'#{blocker.number} {inline_plain_text(blocker.title)}'
+        for blocker in blockers[:_TOOLTIP_BLOCKERS]
+    ]
     text = ', '.join(names)
     if len(blockers) > _TOOLTIP_BLOCKERS:
         text += f' and {len(blockers) - _TOOLTIP_BLOCKERS} more'

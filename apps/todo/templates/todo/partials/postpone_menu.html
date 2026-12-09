@@ -1,9 +1,10 @@
+{% load core_markdown %}
 {% comment %} The Postpone menu of a task: the three presets and a date. Used inside a row (`ctx=row`, inherited from the
    <li>) and on the task page (`ctx=page`, from the panel); the swap target is inherited too. {% endcomment %}
 <div class="relative" x-data="{ open: false }" @click.outside="open = false"
      @keydown.escape="if (open) { open = false; $refs.trigger.focus() }">
     <button type="button" x-ref="trigger" @click="open = !open" :aria-expanded="open"
-            aria-label="Postpone {{ task.title }}" title="Postpone"
+            aria-label="Postpone {{ task.title|markdown_inline_text }}" title="Postpone"
             class="btn {% if button_label %}inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700{% else %}p-2 rounded-full hover:bg-gray-200 dark:hover:bg-gray-600{% endif %} transition-colors">
         <i class="far fa-calendar-plus {% if not button_label %}text-gray-500 dark:text-gray-400{% else %}mr-2{% endif %}" aria-hidden="true"></i>{% if button_label %}Postpone{% endif %}
     </button>

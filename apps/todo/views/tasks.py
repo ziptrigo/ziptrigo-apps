@@ -26,6 +26,7 @@ from apps.accounts.services.timezones import user_today
 from apps.billing.services import InsufficientCreditsError
 from apps.core import ratelimit
 from apps.core.htmx import hx_redirect, is_htmx
+from apps.core.markdown import inline_plain_text
 
 from ..forms import (
     ChecklistForm,
@@ -498,15 +499,18 @@ def _unconfirmed_blockers(task: Task, subtasks: str) -> list[str]:
     close also closes its open subtasks -- those of the subtasks that are still blocked by something
     that stays open (`blockers.subtasks_with_open_blockers`)."""
 
+    def name(other: Task) -> str:
+        return f'#{other.number} {inline_plain_text(other.title)}'
+
     def names(tasks: list[Task]) -> str:
-        return ', '.join(f'#{other.number} {other.title}' for other in tasks)
+        return ', '.join(name(other) for other in tasks)
 
     sentences = []
     if waiting := task.open_blockers:
         sentences.append(f'This task is still blocked by {names(waiting)}.')
     if subtasks != SUBTASKS_LEAVE:
         sentences.extend(
-            f'#{sub.number} {sub.title} is still blocked by {names(its_blockers)}.'
+            f'{name(sub)} is still blocked by {names(its_blockers)}.'
             for sub, its_blockers in blockers.subtasks_with_open_blockers(task)
         )
     return sentences

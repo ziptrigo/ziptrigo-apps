@@ -23,6 +23,7 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 from apps.accounts.http import AuthenticatedHttpRequest
 from apps.accounts.services.timezones import user_today
 from apps.core.htmx import hx_redirect, is_htmx
+from apps.core.markdown import inline_plain_text
 
 from ..forms import MoveForm, ProjectForm, SectionForm, TaskForm
 from ..limits import MAX_SECTIONS_PER_PROJECT, PROJECT_PAGE_LIMIT
@@ -512,5 +513,5 @@ def task_move(request: AuthenticatedHttpRequest, number: int) -> HttpResponse:
         return refuse(request, validation_lines(exc), retarget=slot, fallback=fallback)
     if not is_htmx(request):
         where = f'to {target.name}' if target is not None else 'out of its project'
-        messages.success(request, f'Moved {task.title} {where}.')
+        messages.success(request, f'Moved {inline_plain_text(task.title)} {where}.')
     return after_action(request, task)

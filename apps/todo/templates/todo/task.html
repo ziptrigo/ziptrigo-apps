@@ -1,7 +1,8 @@
 {% extends 'todo/layout.html' %}
 {% load static %}
+{% load core_markdown %}
 
-{% block title %}{{ task.title }} - To-do - ZipTrigo{% endblock %}
+{% block title %}{{ task.title|markdown_inline_text }} - To-do - ZipTrigo{% endblock %}
 
 {% block todo_content %}
 <a href="{% if task.is_trashed %}{% url 'todo:trash' %}{% else %}{% url 'todo:all' %}{% endif %}"

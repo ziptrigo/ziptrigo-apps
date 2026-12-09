@@ -15,6 +15,8 @@ attachments and storage billing (#184), the "Add tasks by email" settings (#186)
   today", today's tasks, drag-and-drop and keyboard order), **Upcoming** `/todo/upcoming/` (14 days, "Nothing due"),
   **All** `/todo/all/` (sorts and their direction, 50 per page), **Closed** `/todo/closed/` (Done and Won't do, a
   filter), **Trash**;
+- task titles are formatted as inline Markdown wherever they are shown, and notices and emails carry them
+  without the marks (TODO-82);
 - the task page `/todo/<number>/`: inline title edit, the Markdown description (checklists, `#1234` references,
   links), Complete, Close as won't do, the state chip, Postpone, Move to trash, Restore, Delete forever, then the details (the "Or type a date" box, due
   date, time, priority, labels, repeat), reminders, subtasks (add, complete, reorder), "Referenced by", then,
@@ -1545,6 +1547,28 @@ with a `photo.png` file); paste the file helper (Test data > Files).
 | 1 | Edit `T3`'s description to `Check:` + blank line + `[x] Power`, `[ ] Car insurance`, `[ ] Renters insurance` (three lines, no `- `), save. | The description shows three real checkboxes (the first ticked) with no bullet, the box aligned where a bullet would be and a small gap before the text; no literal `[x]` brackets. |
 | 2 | Tick the second box. Reopen the editor. | The source now reads `[x] Car insurance` and the line stays without `- `. |
 | 3 | Switch to dark mode. | The boxes are dark (greyed when disabled, as in a comment or shared note; the accent colour shows on an editable description); the same boxes look identical in a comment with `- [ ] a`, in a note (Notes) and in a file transfer message preview. |
+
+### TODO-82 Titles are Markdown (issue #402)
+
+**Purpose:** bold, italic, `code` and links in a task's title are formatted wherever a page shows the title;
+where only plain text can go (dialogs, notices, emails) the title is written without the marks. The edit box
+keeps the source.
+**Preconditions:** signed in as the usual user, on All tasks. Write down the numbers of the tasks you add.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Quick-add ``Set up `ntfy` on the **server** with *care*``. | The row reads "Set up ntfy on the server with care": `ntfy` in the monospace font on a grey chip, "server" bold, "care" italic; no backticks or asterisks. |
+| 2 | Click on the word `ntfy` in the row. | The task opens. The heading is formatted the same way; the browser tab reads "Set up ntfy on the server with care - To-do - ZipTrigo". |
+| 3 | Press the pencil next to the heading. | The box holds the source, backticks and asterisks included. Change `ntfy` to `gotify` and save: the heading and the tab title show `gotify`, formatted. |
+| 4 | Add a subtask ``Read [the docs](https://example.com/docs) at https://example.com/a``. | Its row under Subtasks reads "Read the docs at https://example.com/a" as plain text inside the row's own link: clicking "the docs" opens the subtask, not example.com. "in Set up gotify ..." on its row in All tasks is formatted too. |
+| 5 | Open the subtask. | In the heading "the docs" and the URL are underlined links that open in a new tab. "Subtask of ..." above it shows the parent's title formatted. |
+| 6 | Quick-add, one at a time: `1. Buy milk`, `# ideas`, `- call Bob`, `> quoted`, `---`, `[ ] pack`. | Each title shows exactly as typed, in its row and on its page: no list, heading, quote, line or checkbox. |
+| 7 | Quick-add `<script>alert(1)</script> [bad](javascript:alert(1))`. | The tags show as text and "bad" is plain text, in the row and the heading. No alert, no console error. |
+| 8 | On the first task's page add the subtask as a blocker of it (**Add a blocker**, its number). | "Blocked by" lists `#<n> Read the docs at https://example.com/a`; the Blocked chip's tooltip and the dialog that **Complete** opens name it without any Markdown marks. Press Escape. |
+| 9 | Search for `gotify`. | The task is found; its title in the results is formatted (the snippet under it stays plain). |
+| 10 | Complete the `1. Buy milk` task and open **Closed**; then move the first task to the Trash and open **Trash**. | Both rows are struck through, formatted code included. The **Delete forever** question names the task without Markdown marks. Restore it. |
+| 11 | Switch to dark mode, then turn **High contrast** on in the account's Appearance. | The code chips stay readable on the cards in every combination. At a phone width a long title is still cut with "…" on one line. |
+| 12 | Complete the subtask that blocks the first task (step 8), then open the bell. | The notice reads `#<n> Set up gotify on the server with care is no longer blocked`: no backticks or asterisks. (Reminder notices and emails: NOTIF-15, MAIL-22.) |
 
 ## Out of scope
 

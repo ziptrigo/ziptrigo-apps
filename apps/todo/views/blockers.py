@@ -14,6 +14,7 @@ from django.views.decorators.http import require_GET, require_POST
 from apps.accounts.http import AuthenticatedHttpRequest
 from apps.core import ratelimit
 from apps.core.htmx import is_htmx
+from apps.core.markdown import inline_plain_text
 
 from ..forms import BlockerForm
 from ..models import Task
@@ -92,20 +93,18 @@ def open_blockers(request: AuthenticatedHttpRequest, number: int) -> JsonRespons
     """The task's open, non-trashed blockers as JSON (`{"blockers": [{"number", "title"}],
     "subtasks": [{"number", "title", "blockers": [...]}]}`): what the close dialog names before it
     asks to confirm. `subtasks` are the open subtasks that have open blockers of their own (the
-    dialog shows them when the person chose to close the subtasks)."""
+    dialog shows them when the person chose to close the subtasks). The titles are plain text,
+    without their Markdown marks."""
     task = owned_task(request, number, trashed=None)
+
+    def named(other: Task) -> dict:
+        return {'number': other.number, 'title': inline_plain_text(other.title)}
+
     response = JsonResponse(
         {
-            'blockers': [
-                {'number': blocker.number, 'title': blocker.title}
-                for blocker in blockers.open_blockers(task)
-            ],
+            'blockers': [named(blocker) for blocker in blockers.open_blockers(task)],
             'subtasks': [
-                {
-                    'number': sub.number,
-                    'title': sub.title,
-                    'blockers': [{'number': b.number, 'title': b.title} for b in waiting],
-                }
+                named(sub) | {'blockers': [named(blocker) for blocker in waiting]}
                 for sub, waiting in blockers.subtasks_with_open_blockers(task)
             ],
         }

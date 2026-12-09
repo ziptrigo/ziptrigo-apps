@@ -1,15 +1,16 @@
 {% load datetime_format %}
 {% load todo_ui %}
+{% load core_markdown %}
 {% comment %} The task page's content: what every action taken from the page re-renders (`ctx=page`, target #task-panel).
    Needs `task` (with subtask counts), `subtasks`, `labels`, `selected_label_ids`, `today` and `referenced_by`.
    The comments are not in it (`comments.html`, beside it on the page), so these actions leave a draft alone. A trashed task is
    read-only: Restore (and Delete forever), no editing. {% endcomment %}
-<div id="task-panel" hx-vals='{"ctx": "page"}' data-document-title="{{ task.title }} - To-do - ZipTrigo">
+<div id="task-panel" hx-vals='{"ctx": "page"}' data-document-title="{{ task.title|markdown_inline_text }} - To-do - ZipTrigo">
     <div id="task-msg" class="mb-4 text-sm" aria-live="polite"></div>
 
     <div class="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-500 dark:text-gray-400">
         <span>#{{ task.number }}</span>
-        {% if task.parent %}<span>Subtask of <a href="{% url 'todo:task' task.parent.number %}" class="text-sage-600 dark:text-sage-300 hover:underline">{{ task.parent.title }}</a></span>{% endif %}
+        {% if task.parent %}<span>Subtask of <a href="{% url 'todo:task' task.parent.number %}" class="md-inline text-sage-600 dark:text-sage-300 hover:underline">{{ task.parent.title|markdown_inline }}</a></span>{% endif %}
         {% if task.project %}<span id="task-project-line" class="inline-flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-full" style="background-color: {{ task.project.color }}" aria-hidden="true"></span>In <a href="{% url 'todo:project' task.project.pk %}" class="text-sage-600 dark:text-sage-300 hover:underline">{{ task.project.name }}</a>{% if task.section %} / {{ task.section.name }}{% endif %}{% if task.project.is_archived %} (archived){% endif %}{% if task.parent %}, with its parent{% endif %}</span>{% endif %}
         {% if task.is_trashed %}
         <span class="text-red-600 dark:text-red-400"><i class="fas fa-trash mr-1" aria-hidden="true"></i>In the trash since {{ task.deleted_at|fdate }}</span>
@@ -24,11 +25,11 @@
 
     <!-- Title -->
     {% if task.is_trashed %}
-    <h1 class="mb-6 text-3xl font-semibold tracking-tight text-gray-500 dark:text-gray-400 line-through">{{ task.title }}</h1>
+    <h1 class="md-inline mb-6 break-words text-3xl font-semibold tracking-tight text-gray-500 dark:text-gray-400 line-through">{{ task.title|markdown_inline_links }}</h1>
     {% else %}
     <div x-data="{ editing: false }" class="mb-6">
         <div x-show="!editing" class="flex items-start gap-3">
-            <h1 class="min-w-0 flex-1 break-words text-3xl font-semibold tracking-tight {% if task.is_completed %}text-gray-500 dark:text-gray-400 line-through{% else %}text-gray-900 dark:text-gray-100{% endif %}">{{ task.title }}</h1>
+            <h1 class="md-inline min-w-0 flex-1 break-words text-3xl font-semibold tracking-tight {% if task.is_completed %}text-gray-500 dark:text-gray-400 line-through{% else %}text-gray-900 dark:text-gray-100{% endif %}">{{ task.title|markdown_inline_links }}</h1>
             <button type="button" @click="editing = true; $nextTick(() => $refs.title.focus())"
                     aria-label="Edit the title" title="Edit title"
                     class="btn mt-1 p-2 rounded-full hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"><i class="fas fa-pen text-gray-500 dark:text-gray-400" aria-hidden="true"></i></button>
@@ -63,7 +64,7 @@
         <button type="button" @click="show($el)"
                 data-url="{% url 'todo:delete' task.number %}"
                 data-title="Delete forever"
-                data-body="Are you sure you want to delete {{ task.title }} forever? This can't be undone."
+                data-body="Are you sure you want to delete {{ task.title|markdown_inline_text }} forever? This can't be undone."
                 data-label="Delete forever"
                 class="btn inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg text-red-600 dark:text-red-400 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors">
             <i class="fas fa-trash mr-2" aria-hidden="true"></i>Delete forever
@@ -78,7 +79,7 @@
             <button type="button" @click="show($el)"
                     data-url="{% url 'todo:trash-task' task.number %}"
                     data-title="Move to trash"
-                    data-body="Move {{ task.title }} to the trash? It repeats: tick the box to stop repeating too, otherwise the repeat carries on."
+                    data-body="Move {{ task.title|markdown_inline_text }} to the trash? It repeats: tick the box to stop repeating too, otherwise the repeat carries on."
                     data-label="Move to trash" data-tone="primary"
                     data-checkbox-name="stop_recurrence" data-checkbox-label="Also stop repeating"
                     class="btn inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700">
