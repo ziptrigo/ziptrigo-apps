@@ -416,7 +416,7 @@ offers to resume the unfinished draft.
 | # | Action | Expected result |
 |---|---|---|
 | 1 | Go to `/transfer/`. | Heading **Your transfers**, a **New transfer** button, tabs **Active** (highlighted) and **Ended**. No "You have an unfinished upload." banner. Three rows, newest first: `qa-paused.txt` (C), `qa-limit.txt` (B), `qa-report.txt` (A). No draft or "Untitled transfer" rows. |
-| 2 | Read row A. | "2 files · sent YYYY-MM-DD h:mm AM/PM · ACTIVE" (local time; status rendered uppercase), then "Expires: <30 days ahead, local time> · Downloads: 0 / 10 (10 left) · Credits charged: 0". Buttons: **Copy link**, **Disable**, **Manage**, **Delete**. Page title "File Transfer - ZipTrigo". |
+| 2 | Read row A. | "2 files · sent YYYY-MM-DD h:mm AM/PM · ACTIVE" (local time; status rendered uppercase), then "Expires: <30 days ahead, local time> · Downloads: 0 / 10 (10 left) · Credits charged: 0". Buttons: **Copy link**, **Disable**, **Manage**, **Delete**, on their own line at the bottom of the card, right-aligned, below the details (in every row, however short or long its name, on the **Requests** tab too). Page title "File Transfer - ZipTrigo". |
 | 3 | Read row B. | "1 file · sent ... · ACTIVE", "Expires: <MM/15/YYYY>, 11:59 PM (local, the account's format) · Downloads: 0 / 1 (1 left) · Credits charged: 0". |
 | 4 | Read row C. | "1 file · ... · ACTIVE", "Expires: Never · Downloads: 0 · Credits charged: 0" (no "/ max" part). |
 | 5 | Click **Ended**. | The list swaps without a full reload to the empty state **No ended transfers** with "Transfers that expire or are deleted appear here." (no button); the URL becomes `/transfer/?filter=ended`; the **Ended** tab is now the highlighted one (`aria-selected="true"`). |

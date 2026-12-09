@@ -1,4 +1,5 @@
 from datetime import timedelta
+from html.parser import HTMLParser
 
 import pytest
 from django.urls import reverse
@@ -52,6 +53,68 @@ def test_dashboard_row_copy_link_has_its_url_and_a_handler(client, draft_transfe
 
     assert f'data-copy-url="{transfer.absolute_download_url}"' in content
     assert "closest('.copy-link-btn')" in content
+
+
+class _ActionGroup(HTMLParser):
+    """The classes of the group of buttons around a row's "Copy link" (`group`) and of the element
+    around that group (`container`)."""
+
+    VOID = {'br', 'hr', 'img', 'input', 'link', 'meta', 'source'}
+
+    def __init__(self):
+        super().__init__()
+        self.stack: list[set[str]] = []
+        self.group: set[str] = set()
+        self.container: set[str] = set()
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if 'data-copy-url' in attributes:
+            self.container, self.group = self.stack[-2], self.stack[-1]
+        if tag not in self.VOID:
+            self.stack.append(set((attributes.get('class') or '').split()))
+
+    def handle_endtag(self, tag):
+        if tag not in self.VOID:
+            self.stack.pop()
+
+
+@pytest.fixture(params=['send', 'request'])
+def listed_row(request, draft_transfer, make_request):
+    """An active row of each kind: a send and a file request."""
+    return _active(draft_transfer) if request.param == 'send' else make_request()
+
+
+def _list_html(client, transfer, filter_):
+    client.force_login(transfer.owner)
+    query = {'kind': transfer.kind, 'filter': filter_}
+    return client.get(reverse('file_transfer:transfer-list'), query).content.decode()
+
+
+def test_row_buttons_are_on_their_own_line_below_the_details(client, listed_row):
+    """Issue #401: whatever the title's length, a card's buttons are right-aligned on a line of
+    their own under the details, never beside the title."""
+    content = _list_html(client, listed_row, 'active')
+
+    assert content.index('Credits charged:') < content.index('data-copy-url=')
+    row = _ActionGroup()
+    row.feed(content)
+    assert 'flex-col' in row.container
+    assert 'justify-end' in row.group
+    assert 'ml-auto' not in row.group
+
+
+def test_an_ended_row_has_no_button_group(client, listed_row):
+    listed_row.status = TransferStatus.EXPIRED
+    listed_row.ended_at = timezone.now()
+    listed_row.save()
+
+    content = _list_html(client, listed_row, 'ended')
+
+    assert f'id="transfer-row-{listed_row.id}"' in content
+    assert '<button' not in content
+    # Not even an empty group, which would leave a gap at the bottom of the card.
+    assert 'justify-end' not in content
 
 
 def test_dashboard_offers_to_resume_a_draft_with_files(client, draft_transfer, fake_storage):
