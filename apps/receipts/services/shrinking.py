@@ -827,20 +827,12 @@ def _shift(delta: timedelta) -> int:
     return sum(_kept_originals(model).update(kept_until=moved) for model in (Receipt, ReceiptPage))
 
 
-def _days_changed(days: int) -> None:
-    """Keep the unused `ReceiptsSettings.original_retention_days` column equal to the site's days
-    until a later release drops it, so a rollback to the previous image reads the current number."""
-    ReceiptsSettings.load()
-    ReceiptsSettings.objects.filter(pk=1).update(original_retention_days=days)
-
-
 #: Receipts' kept originals, for `apps.core.services.retention` (registered by `ReceiptsConfig`).
 KEPT_ORIGINALS = KeptOriginals(
     label='receipts',
     count_kept=_count_kept,
     count_expiring=_count_expiring,
     shift=_shift,
-    days_changed=_days_changed,
 )
 
 

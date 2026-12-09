@@ -42,7 +42,7 @@ from .receipt import (
     ReceiptSource,
     ReceiptStatus,
 )
-from .settings import DEFAULT_ALLOWED_TYPES, MAX_RETENTION_DAYS, ReceiptsSettings
+from .settings import DEFAULT_ALLOWED_TYPES, ReceiptsSettings
 
 __all__ = [
     'CODE_ALPHABET',
@@ -55,7 +55,6 @@ __all__ = [
     'MAX_CATEGORY_NAME_LENGTH',
     'MAX_NOTES_LENGTH',
     'MAX_PAGES',
-    'MAX_RETENTION_DAYS',
     'MAX_VENDOR_NAME_LENGTH',
     'REQUIRED_FIELDS',
     'SETTLED_STATUSES',

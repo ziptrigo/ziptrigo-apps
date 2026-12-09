@@ -1,7 +1,8 @@
 """How long the originals of shrunk files are kept is the site's setting on the Core settings page
 (issues #391 and #403). The setting and its page are tested in `apps/core/tests/test_retention.py`
 with fake apps; this is Receipts' side: its kept originals follow a change (next to another app's),
-its own settings page points at the core one, and the migrations that moved the setting."""
+its own settings page points at the core one, and the migrations that moved the setting and dropped
+the old columns."""
 
 from datetime import timedelta
 from importlib import import_module
@@ -86,12 +87,6 @@ class TestReceiptsFollowsTheSetting:
         kept.refresh_from_db()
         assert kept.kept_until == before - timedelta(days=20)
         assert abs(Other.dates[0] - (timezone.now() - timedelta(days=10))) < timedelta(minutes=1)
-
-    def test_the_unused_receipts_column_follows_the_core_value(self, kept):
-        ReceiptsSettings.load()
-        with kept_originals.replaced(shrinking.KEPT_ORIGINALS):
-            retention.set_retention(12)
-        assert ReceiptsSettings.load().original_retention_days == 12
 
     def test_a_shrink_reads_the_days_with_the_locking_read(self, make_receipt, monkeypatch):
         seen = []
@@ -188,33 +183,20 @@ class TestTheMigrations:
         assert alter.field.editable is False  # Unused for one release, not dropped.
         assert run.reverse_code is not None  # Reversible.
 
-    def test_0016_copies_the_receipts_value_into_core(self, db):
-        migration = import_module('apps.receipts.migrations.0016_retention_to_core')
-        ReceiptsSettings.load()
-        ReceiptsSettings.objects.filter(pk=1).update(original_retention_days=12)
-        CoreSettings.objects.all().delete()  # No core row yet: it is created.
-        migration.copy_to_core(apps, None)
-        assert CoreSettings.load().original_retention_days == 12
-        assert CoreSettings.objects.count() == 1
+    def test_0017_drops_the_settings_column(self):
+        """Migration 0017 is exactly the drop of `ReceiptsSettings`' unused column, and the model
+        no longer has the field (0016's copy functions can't be called on the live models any
+        more, which have no such field)."""
+        from django.core.exceptions import FieldDoesNotExist
+        from django.db import migrations
 
-    def test_0016_overwrites_an_existing_core_row(self, db):
-        migration = import_module('apps.receipts.migrations.0016_retention_to_core')
-        ReceiptsSettings.load()
-        ReceiptsSettings.objects.filter(pk=1).update(original_retention_days=0)
-        keep_originals(30)
-        migration.copy_to_core(apps, None)
-        assert CoreSettings.load().original_retention_days == 0
-
-    def test_0016_does_nothing_without_a_receipts_row(self, db):
-        migration = import_module('apps.receipts.migrations.0016_retention_to_core')
-        ReceiptsSettings.objects.all().delete()
-        keep_originals(45)
-        migration.copy_to_core(apps, None)
-        assert CoreSettings.load().original_retention_days == 45
-
-    def test_0016_copies_back_when_reversed(self, db):
-        migration = import_module('apps.receipts.migrations.0016_retention_to_core')
-        ReceiptsSettings.load()
-        keep_originals(8)
-        migration.copy_back(apps, None)
-        assert ReceiptsSettings.load().original_retention_days == 8
+        migration = import_module('apps.receipts.migrations.0017_drop_settings_retention').Migration
+        assert migration.dependencies == [('receipts', '0016_retention_to_core')]
+        [operation] = migration.operations
+        assert isinstance(operation, migrations.RemoveField)
+        assert (operation.model_name, operation.name) == (
+            'receiptssettings',
+            'original_retention_days',
+        )
+        with pytest.raises(FieldDoesNotExist):
+            ReceiptsSettings._meta.get_field('original_retention_days')  # ty: ignore[missing-attribute]
