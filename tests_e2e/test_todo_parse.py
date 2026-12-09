@@ -156,8 +156,7 @@ def test_the_task_page_date_box_applies_only_the_date_fields(
     receipts_server.login(page)
     page.goto(f'{receipts_server.url}/todo/all/')
     page.fill('#quick-title', 'Plain task')
-    page.click('#quick-add-form button[type="submit"]')
-    page.locator('#task-list').get_by_text('Plain task').first.click()
+    _submit_and_open_new_task(page, receipts_server)
 
     box = page.get_by_label('Or type a date')
     _wired(page, '[id^="date-words-"]')
@@ -179,9 +178,9 @@ def test_the_chip_says_what_stays_when_the_text_has_no_time_or_repeat(
 ):
     receipts_server.login(page)
     page.goto(f'{receipts_server.url}/todo/all/')
+    # A new one, with no time or repeat: the test above leaves a "Plain task" that has both.
     page.fill('#quick-title', 'Plain task')
-    page.click('#quick-add-form button[type="submit"]')
-    page.locator('#task-list').get_by_text('Plain task').first.click()
+    _submit_and_open_new_task(page, receipts_server)
 
     form = page.locator('#task-details-form')
     box = page.get_by_label('Or type a date')
