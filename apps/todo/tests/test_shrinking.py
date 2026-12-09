@@ -8,12 +8,15 @@ from datetime import timedelta
 
 import pytest
 from django.core.exceptions import ValidationError
+from django.db import connection
+from django.db.models import QuerySet
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from PIL import Image
 
 from apps.core import kept_originals
 from apps.core.models import CoreSettings
-from apps.core.services import image_shrink, retention
+from apps.core.services import image_shrink, image_shrink_child, retention
 
 from ..models import Attachment, Task, TodoAccount
 from ..services import (
@@ -59,9 +62,18 @@ def key_of(attachment: Attachment) -> str:
     return attachment.object_key
 
 
+def run_shrink(attachment_id, file_key):
+    """What the queued task does, for a row marked `pending` first (as every real caller does):
+    `shrink_attachment` only works on a `pending` file."""
+    row = Attachment.objects.get(pk=attachment_id)
+    if not shrinking.state_of(row):
+        Attachment.objects.filter(pk=attachment_id).update(**shrinking.pending_fields())
+    return shrinking.shrink_attachment(attachment_id, file_key)
+
+
 def shrunk(task, fake_storage, **fields) -> Attachment:
     attachment = big_attachment(task, fake_storage, **fields)
-    assert shrinking.shrink_attachment(attachment.pk, key_of(attachment)) == shrinking.SHRUNK
+    assert run_shrink(attachment.pk, key_of(attachment)) == shrinking.SHRUNK
     attachment.refresh_from_db()
     return attachment
 
@@ -83,7 +95,7 @@ class TestShrinking:
         original_size = attachment.size_bytes
         before = stored(user)
 
-        state = shrinking.shrink_attachment(attachment.pk, original_key)
+        state = run_shrink(attachment.pk, original_key)
 
         attachment.refresh_from_db()
         assert state == shrinking.SHRUNK
@@ -109,13 +121,30 @@ class TestShrinking:
         assert stored(user) == before + attachment.size_bytes
         assert stored(user) == original_size + attachment.size_bytes
 
+    def test_the_thumbnail_address_changes_with_the_file_so_a_cached_redirect_is_not_reused(
+        self, task, fake_storage
+    ):
+        attachment = big_attachment(task, fake_storage)
+        first = attachment.cache_version
+        assert len(first) == 8
+
+        Attachment.objects.filter(pk=attachment.pk).update(**shrinking.pending_fields())
+        shrinking.shrink_attachment(attachment.pk, key_of(attachment))
+        attachment.refresh_from_db()
+        second = attachment.cache_version
+        shrinking.undo(attachment)
+        attachment.refresh_from_db()
+
+        assert len({first, second}) == 2
+        assert attachment.cache_version == first  # the original's key again: a cached one is right
+
     def test_shrinking_and_undoing_are_not_in_the_activity_log(self, task, fake_storage):
         from ..models import TaskEvent
 
         attachment = big_attachment(task, fake_storage)
         before = TaskEvent.objects.count()
 
-        shrinking.shrink_attachment(attachment.pk, key_of(attachment))
+        run_shrink(attachment.pk, key_of(attachment))
         attachment.refresh_from_db()
         shrinking.undo(attachment)
 
@@ -133,7 +162,7 @@ class TestShrinking:
         attachment = big_attachment(task, fake_storage)
         original_key = key_of(attachment)
 
-        shrinking.shrink_attachment(attachment.pk, original_key)
+        run_shrink(attachment.pk, original_key)
 
         attachment.refresh_from_db()
         assert attachment.shrink['state'] == shrinking.SHRUNK
@@ -148,7 +177,7 @@ class TestShrinking:
         attachment = make_attachment(task, fake_storage, data=small_png())
         before = stored(user)
 
-        state = shrinking.shrink_attachment(attachment.pk, key_of(attachment))
+        state = run_shrink(attachment.pk, key_of(attachment))
 
         attachment.refresh_from_db()
         assert state == shrinking.KEPT
@@ -164,7 +193,7 @@ class TestShrinking:
         monkeypatch.setattr(image_shrink, 'MIN_GAIN', 0.999)
         attachment = big_attachment(task, fake_storage)
 
-        assert shrinking.shrink_attachment(attachment.pk, key_of(attachment)) == shrinking.KEPT
+        assert run_shrink(attachment.pk, key_of(attachment)) == shrinking.KEPT
 
     def test_an_animated_image_is_refused_with_the_reason(self, task, fake_storage):
         frames = [noise_image(2100, 40), noise_image(2100, 40)]
@@ -174,7 +203,7 @@ class TestShrinking:
             task, fake_storage, data=out.getvalue(), filename='a.webp', inline_type='image/webp'
         )
 
-        state = shrinking.shrink_attachment(attachment.pk, key_of(attachment))
+        state = run_shrink(attachment.pk, key_of(attachment))
 
         attachment.refresh_from_db()
         assert state == shrinking.REFUSED
@@ -185,7 +214,7 @@ class TestShrinking:
         attachment = big_attachment(task, fake_storage)
         del fake_storage.objects[key_of(attachment)]
 
-        state = shrinking.shrink_attachment(attachment.pk, key_of(attachment))
+        state = run_shrink(attachment.pk, key_of(attachment))
 
         attachment.refresh_from_db()
         assert state == shrinking.FAILED
@@ -200,7 +229,7 @@ class TestShrinking:
         )
         fake_storage.failing_puts.add('todo/x/y')
 
-        state = shrinking.shrink_attachment(attachment.pk, key_of(attachment))
+        state = run_shrink(attachment.pk, key_of(attachment))
 
         attachment.refresh_from_db()
         assert state == shrinking.FAILED
@@ -217,7 +246,7 @@ class TestShrinking:
             filename='fake.png',
         )
 
-        assert shrinking.shrink_attachment(attachment.pk, key_of(attachment)) == shrinking.REFUSED
+        assert run_shrink(attachment.pk, key_of(attachment)) == shrinking.REFUSED
 
     @pytest.mark.parametrize('change', ['deleted', 'trashed', 'replaced', 'shrunk_already'])
     def test_a_row_changed_while_the_engine_ran_is_left_alone(
@@ -243,23 +272,24 @@ class TestShrinking:
         before = stored(user)
         objects_before = set(fake_storage.objects)
 
-        assert shrinking.shrink_attachment(attachment.pk, original_key) is None
+        assert run_shrink(attachment.pk, original_key) is None
 
         # The object it wrote is deleted again and nothing was counted.
         assert set(fake_storage.objects) == objects_before
         assert stored(user) == before
         if change != 'deleted':
             attachment.refresh_from_db()
-            assert attachment.kept_size_bytes == 0 and attachment.shrink == {}
+            assert attachment.kept_size_bytes == 0
+            assert attachment.shrink['state'] == shrinking.PENDING  # `run_and_settle` settles it
 
     def test_it_does_nothing_for_a_key_the_row_does_not_hold(self, task, fake_storage):
         attachment = big_attachment(task, fake_storage)
         original_key = key_of(attachment)
 
-        assert shrinking.shrink_attachment(attachment.pk, 'todo/not/its/key') is None
-        assert shrinking.shrink_attachment(attachment.pk, original_key) == 'shrunk'
+        assert run_shrink(attachment.pk, 'todo/not/its/key') is None
+        assert run_shrink(attachment.pk, original_key) == 'shrunk'
         # Shrunk already: asking for the old key again changes nothing.
-        assert shrinking.shrink_attachment(attachment.pk, original_key) is None
+        assert run_shrink(attachment.pk, original_key) is None
 
     def test_a_pending_file_that_cannot_be_shrunk_is_taken_out_of_pending(self, task, fake_storage):
         attachment = big_attachment(task, fake_storage, shrink=shrinking.pending_state())
@@ -289,7 +319,7 @@ class TestShrinking:
         TodoAccount.objects.filter(pk=user.pk).update(frozen_at=timezone.now())
         attachment = big_attachment(task, fake_storage)
 
-        assert shrinking.shrink_attachment(attachment.pk, key_of(attachment)) == 'shrunk'
+        assert run_shrink(attachment.pk, key_of(attachment)) == 'shrunk'
 
 
 class TestWhatCanBeShrunk:
@@ -697,7 +727,7 @@ class TestEveryDeletePathDeletesTheKeptOriginal:
 
         def delete_and_shrink(key):
             if not swapped:  # the first object the delete touches: a shrink lands now
-                swapped.append(shrinking.shrink_attachment(attachment.pk, original_key))
+                swapped.append(run_shrink(attachment.pk, original_key))
             real_delete(key)
 
         fake_storage.delete_object = delete_and_shrink
@@ -710,29 +740,393 @@ class TestEveryDeletePathDeletesTheKeptOriginal:
         assert stored(user) == 0
 
 
+def age_pending(attachment, minutes: int = 45) -> None:
+    """Make a pending file look queued `minutes` ago."""
+    Attachment.objects.filter(pk=attachment.pk).update(
+        shrink_pending_at=timezone.now() - timedelta(minutes=minutes)
+    )
+
+
 class TestResumingLostShrinks:
     def test_a_file_pending_for_a_while_is_queued_again(self, task, fake_storage):
-        old = (timezone.now() - timedelta(minutes=30)).isoformat()
-        stale = big_attachment(task, fake_storage, shrink={'state': 'pending', 'at': old})
+        stale = big_attachment(task, fake_storage, shrink=shrinking.pending_state())
+        age_pending(stale)
         fresh = big_attachment(task, fake_storage, shrink=shrinking.pending_state())
+        Attachment.objects.filter(pk=fresh.pk).update(shrink_pending_at=timezone.now())
 
         assert shrinking.resume_stale_pending() == 1
 
         stale.refresh_from_db()
         fresh.refresh_from_db()
         assert stale.shrink['state'] == shrinking.SHRUNK
+        assert stale.shrink_pending_at is None
         assert fresh.shrink['state'] == shrinking.PENDING
+
+    def test_the_window_is_half_an_hour(self, task, fake_storage):
+        assert shrinking.STALE_PENDING == timedelta(minutes=30)
+        almost = big_attachment(task, fake_storage, shrink=shrinking.pending_state())
+        age_pending(almost, minutes=29)
+
+        assert shrinking.resume_stale_pending() == 0
+
+    def test_it_looks_in_sql_at_the_indexed_column_not_at_every_row(self, task, fake_storage):
+        field = Attachment._meta.get_field('shrink_pending_at')  # ty: ignore[missing-attribute]
+        assert field.db_index
+        big_attachment(task, fake_storage)  # never pending: not even read
+        old = big_attachment(task, fake_storage, shrink=shrinking.pending_state())
+        age_pending(old)
+        with CaptureQueriesContext(connection) as queries:
+            shrinking.resume_stale_pending()
+
+        first = queries.captured_queries[0]['sql']
+        assert 'shrink_pending_at' in first and 'LIMIT' in first
 
     def test_the_job_runs_it(self, task, fake_storage):
         from .. import jobs
 
-        old = (timezone.now() - timedelta(hours=1)).isoformat()
-        stale = big_attachment(task, fake_storage, shrink={'state': 'pending', 'at': old})
+        stale = big_attachment(task, fake_storage, shrink=shrinking.pending_state())
+        age_pending(stale, minutes=60)
 
         jobs.resume_shrinks()
 
         stale.refresh_from_db()
         assert stale.shrink['state'] == shrinking.SHRUNK
+
+    def test_a_file_settled_meanwhile_is_not_queued(self, task, fake_storage):
+        done = big_attachment(task, fake_storage, shrink={'state': 'kept'})
+        age_pending(done)  # a stale stamp on a row that is no longer pending
+
+        assert shrinking.resume_stale_pending() == 0
+
+
+class Died(BaseException):
+    """The worker is killed in the middle of the decode (nothing in the task catches it)."""
+
+
+class TestAttempts:
+    def test_the_attempt_is_recorded_and_committed_before_the_file_is_decoded(
+        self, task, fake_storage, monkeypatch
+    ):
+        attachment = big_attachment(task, fake_storage, shrink=shrinking.pending_state())
+        seen = {}
+
+        def dies(data):
+            row = Attachment.objects.get(pk=attachment.pk)
+            seen.update(row.shrink)
+            raise Died
+
+        monkeypatch.setattr(image_shrink_child, 'shrink_in_child', dies)
+
+        with pytest.raises(Died):
+            shrinking.shrink_attachment(attachment.pk, key_of(attachment))
+
+        assert seen['state'] == shrinking.PENDING
+        assert seen['attempts'] == 1 and seen['started_at']
+        attachment.refresh_from_db()
+        assert attachment.shrink['attempts'] == 1  # still there: nothing rolled it back
+
+    def test_a_file_that_keeps_killing_the_worker_is_tried_twice_and_then_given_up_on(
+        self, task, fake_storage, monkeypatch
+    ):
+        attachment = big_attachment(task, fake_storage, shrink=shrinking.pending_state())
+        decoded = []
+
+        def dies(data):
+            decoded.append(1)
+            raise Died
+
+        monkeypatch.setattr(image_shrink_child, 'shrink_in_child', dies)
+
+        for expected in (1, 2):  # the task, killed; the job queues it again, killed again
+            with pytest.raises(Died):
+                shrinking.shrink_attachment(attachment.pk, key_of(attachment))
+            attachment.refresh_from_db()
+            assert attachment.shrink['attempts'] == expected
+            age_pending(attachment)
+            if expected == 1:
+                # Queued again by the job (its task dies in the same way, here: the job logs it).
+                assert shrinking.resume_stale_pending() == 1
+                attachment.refresh_from_db()
+                assert attachment.shrink['attempts'] == 2
+                break
+
+        age_pending(attachment)
+        assert shrinking.resume_stale_pending() == 0  # given up, not queued
+
+        attachment.refresh_from_db()
+        assert attachment.shrink['state'] == shrinking.FAILED
+        assert attachment.shrink['error'] == shrinking.GAVE_UP
+        assert attachment.shrink_pending_at is None
+        assert len(decoded) == 2  # the hostile file was decoded twice, never a third time
+        assert shrinking.can_shrink(attachment)  # the button still offers a hand-made retry
+
+    def test_a_task_that_finds_the_attempts_spent_does_not_decode(
+        self, task, fake_storage, monkeypatch
+    ):
+        attachment = big_attachment(
+            task, fake_storage, shrink=shrinking.pending_state(shrinking.MAX_ATTEMPTS)
+        )
+
+        def boom(data):
+            raise AssertionError('the file was decoded')
+
+        monkeypatch.setattr(image_shrink_child, 'shrink_in_child', boom)
+
+        assert run_shrink(attachment.pk, key_of(attachment)) == shrinking.FAILED
+
+        attachment.refresh_from_db()
+        assert attachment.shrink['error'] == shrinking.GAVE_UP
+
+    def test_a_hand_made_retry_starts_counting_again(self, task, fake_storage):
+        attachment = big_attachment(
+            task, fake_storage, shrink={'state': 'failed', 'error': shrinking.GAVE_UP}
+        )
+
+        shrinking.request_shrink(attachment)
+
+        attachment.refresh_from_db()
+        assert attachment.shrink['state'] == shrinking.SHRUNK  # the queued task ran at once
+
+    def test_the_job_gives_up_without_a_task_for_a_pending_row_that_is_gone(
+        self, task, fake_storage
+    ):
+        attachment = big_attachment(
+            task, fake_storage, shrink=shrinking.pending_state(shrinking.MAX_ATTEMPTS)
+        )
+        age_pending(attachment)
+        Attachment.objects.filter(pk=attachment.pk).update(uploaded=False)
+
+        assert shrinking.resume_stale_pending() == 0  # not an uploaded file: left alone
+
+
+class TestTheChildProcess:
+    def test_the_engine_is_run_through_the_sandbox_runner(self, task, fake_storage, monkeypatch):
+        attachment = big_attachment(task, fake_storage)
+        calls = []
+        real = image_shrink_child.shrink_in_child
+
+        def spy(data):
+            calls.append(len(data))
+            return real(data)
+
+        monkeypatch.setattr(image_shrink_child, 'shrink_in_child', spy)
+
+        assert run_shrink(attachment.pk, key_of(attachment)) == shrinking.SHRUNK
+        assert calls == [attachment.size_bytes]
+
+    def test_a_file_over_the_childs_budget_is_refused_for_good(
+        self, task, fake_storage, monkeypatch
+    ):
+        attachment = big_attachment(task, fake_storage)
+        monkeypatch.setattr(
+            image_shrink_child,
+            'shrink_in_child',
+            lambda data: image_shrink.Outcome(
+                image_shrink.REFUSED, len(data), reason=image_shrink.TOO_COMPLEX
+            ),
+        )
+
+        assert run_shrink(attachment.pk, key_of(attachment)) == shrinking.REFUSED
+
+        attachment.refresh_from_db()
+        assert attachment.shrink['reason'] == image_shrink.TOO_COMPLEX
+        assert not shrinking.can_shrink(attachment)
+        info = shrinking.describe(attachment, task_=task)
+        assert info is not None and info['reason'] == 'it is too large or complex to shrink'
+
+    def test_a_child_that_failed_is_a_failed_shrink_the_user_can_try_again(
+        self, task, fake_storage, monkeypatch
+    ):
+        attachment = big_attachment(task, fake_storage)
+
+        def broken(data):
+            raise image_shrink_child.ShrinkChildError('no')
+
+        monkeypatch.setattr(image_shrink_child, 'shrink_in_child', broken)
+
+        assert run_shrink(attachment.pk, key_of(attachment)) == shrinking.FAILED
+
+        attachment.refresh_from_db()
+        assert attachment.shrink['state'] == shrinking.FAILED
+        assert attachment.shrink['error'] == 'child_failed'
+        assert attachment.shrink_pending_at is None
+        assert shrinking.can_shrink(attachment)
+
+    def test_a_colour_format_the_engine_will_not_guess_has_its_own_wording(
+        self, task, fake_storage
+    ):
+        from PIL import Image
+
+        out = io.BytesIO()
+        Image.new('I;16', (2500, 100)).save(out, 'PNG')
+        attachment = make_attachment(
+            task, fake_storage, data=out.getvalue(), inline_type='image/png', filename='x.png'
+        )
+
+        assert run_shrink(attachment.pk, key_of(attachment)) == shrinking.REFUSED
+
+        attachment.refresh_from_db()
+        info = shrinking.describe(attachment, task_=task)
+        assert attachment.shrink['reason'] == image_shrink.UNSUPPORTED_MODE
+        assert info is not None and info['reason'] == 'its colour format is not supported'
+
+
+class TestAStaleTaskDoesNothing:
+    def test_a_second_task_after_undo_leaves_the_file_undone(self, task, user, fake_storage):
+        """Queued twice (the job after a backed-up queue, or a redelivery): the first shrinks, the
+        person undoes it, the second must not shrink the file again."""
+        attachment = big_attachment(task, fake_storage, shrink=shrinking.pending_state())
+        original_key = key_of(attachment)
+        assert shrinking.run_and_settle(attachment.pk, original_key) == shrinking.SHRUNK
+        attachment.refresh_from_db()
+        shrinking.undo(attachment)
+        objects = set(fake_storage.objects)
+        before = stored(user)
+
+        assert shrinking.run_and_settle(attachment.pk, original_key) is None
+
+        attachment.refresh_from_db()
+        assert attachment.shrink['state'] == shrinking.UNDONE
+        assert attachment.object_key == original_key and attachment.kept_file_key == ''
+        assert set(fake_storage.objects) == objects  # no new object
+        assert stored(user) == before
+
+    @pytest.mark.parametrize('state', ['kept', 'refused', 'failed'])
+    def test_a_settled_file_is_not_read_or_decoded_again(
+        self, state, task, fake_storage, monkeypatch
+    ):
+        attachment = big_attachment(task, fake_storage, shrink={'state': state})
+
+        def boom(*args, **kwargs):
+            raise AssertionError('the file was read')
+
+        fake_storage.get_object_bytes = boom
+
+        assert shrinking.run_and_settle(attachment.pk, key_of(attachment)) is None
+
+        attachment.refresh_from_db()
+        assert attachment.shrink['state'] == state  # left as it was, not taken out of anything
+
+    def test_a_row_undone_while_the_engine_ran_is_not_swapped(
+        self, task, fake_storage, monkeypatch
+    ):
+        """The state is checked again under the lock, not just on entry."""
+        attachment = big_attachment(task, fake_storage, shrink=shrinking.pending_state())
+        real = image_shrink_child.shrink_in_child
+
+        def meanwhile(data):
+            outcome = real(data)
+            Attachment.objects.filter(pk=attachment.pk).update(shrink={'state': 'undone'})
+            return outcome
+
+        monkeypatch.setattr(image_shrink_child, 'shrink_in_child', meanwhile)
+        objects = set(fake_storage.objects)
+
+        assert shrinking.shrink_attachment(attachment.pk, key_of(attachment)) is None
+
+        attachment.refresh_from_db()
+        assert attachment.shrink == {'state': 'undone'} and attachment.file_key == ''
+        assert set(fake_storage.objects) == objects
+
+    def test_a_state_recorded_for_a_file_no_longer_pending_is_dropped(self, task, fake_storage):
+        attachment = big_attachment(task, fake_storage, shrink={'state': 'undone'})
+
+        shrinking._record(attachment.pk, key_of(attachment), {'state': shrinking.KEPT})
+
+        attachment.refresh_from_db()
+        assert attachment.shrink == {'state': 'undone'}
+
+
+class TestLockOrder:
+    """Every write that moves `stored_bytes` locks the user's `TodoAccount` row before the
+    attachment's, as `delete_forever` (account, then the task's attachments) does; the other order
+    could deadlock on PostgreSQL. SQLite has no row locks, so this records the order the locks are
+    asked for (as `test_blocker_locking.TestLockOrder` does)."""
+
+    @pytest.fixture
+    def locks(self, monkeypatch) -> list[str]:
+        recorded: list[str] = []
+        real = QuerySet.select_for_update
+
+        def recording(self, *args, **kwargs):
+            recorded.append(self.model.__name__)
+            return real(self, *args, **kwargs)
+
+        monkeypatch.setattr(QuerySet, 'select_for_update', recording)
+        return recorded
+
+    @staticmethod
+    def assert_account_first(locks: list[str]) -> None:
+        assert 'TodoAccount' in locks and 'Attachment' in locks
+        assert locks.index('TodoAccount') < locks.index('Attachment')
+
+    def test_the_swap(self, task, fake_storage, locks):
+        attachment = big_attachment(task, fake_storage, shrink=shrinking.pending_state())
+        locks.clear()
+
+        assert shrinking.shrink_attachment(attachment.pk, key_of(attachment)) == 'shrunk'
+
+        # `_begin_attempt` locks only the attachment, in a transaction of its own; the swap's is
+        # the last transaction, which takes the account first.
+        swap = locks[locks.index('TodoAccount') :]
+        self.assert_account_first(swap)
+
+    def test_undo(self, task, fake_storage, locks):
+        attachment = shrunk(task, fake_storage)
+        locks.clear()
+
+        shrinking.undo(attachment)
+
+        assert locks[:2] == ['TodoAccount', 'Attachment']
+
+    def test_deleting_the_kept_original(self, task, fake_storage, locks):
+        attachment = shrunk(task, fake_storage)
+        locks.clear()
+
+        assert shrinking.delete_kept(attachment.pk, force=True)
+
+        assert locks[:2] == ['TodoAccount', 'Attachment']
+
+    def test_the_daily_purge(self, task, fake_storage, locks):
+        attachment = shrunk(task, fake_storage)
+        Attachment.objects.filter(pk=attachment.pk).update(
+            kept_until=timezone.now() - timedelta(days=1)
+        )
+        locks.clear()
+
+        assert shrinking.purge_expired_originals() == 1
+
+        assert locks.index('TodoAccount') < locks.index('Attachment')
+
+    def test_deleting_an_attachment(self, task, fake_storage, locks):
+        attachment = shrunk(task, fake_storage)
+        locks.clear()
+
+        delete_attachment(attachment)
+
+        assert locks[:2] == ['TodoAccount', 'Attachment']
+
+    def test_deleting_a_task_for_good_already_did(self, task, fake_storage, locks):
+        shrunk(task, fake_storage)
+        trash_task(task)
+        locks.clear()
+
+        delete_forever(task)
+
+        self.assert_account_first(locks)
+
+
+class TestTheWebsiteFollowsTheSetting:
+    def test_an_upload_started_by_the_website_follows_the_account_setting(self, task):
+        ticket = start_upload(
+            task,
+            filename='a.png',
+            size=10,
+            declared_type='image/png',
+            checksum_sha256='A' * 43 + '=',
+        )
+
+        assert ticket.attachment.shrink_requested is True
 
 
 class TestTheSettingAcrossApps:

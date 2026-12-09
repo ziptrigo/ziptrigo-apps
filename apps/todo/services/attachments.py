@@ -73,7 +73,7 @@ from apps.core.services.sniff import IMAGE_SNIFF_BYTES, sniff_image_type, sniff_
 
 from ..models import Attachment, Comment, EventKind, Task, TodoSettings
 from . import events, shrinking
-from .accounts import add_stored_bytes, get_account, is_frozen
+from .accounts import add_stored_bytes, get_account, is_frozen, lock_account
 from .errors import AccountFrozenError
 from .storage import GET_URL_EXPIRES_SECONDS, PUT_URL_EXPIRES_SECONDS, attachment_key, get_storage
 
@@ -296,7 +296,7 @@ def complete_upload(attachment: Attachment) -> Attachment:
         if task is not None and not trashed:
             fields: dict = {'uploaded': True, 'inline_type': inline_type}
             if queue_shrink:
-                fields['shrink'] = shrinking.pending_state()
+                fields.update(shrinking.pending_fields())
             won = Attachment.objects.filter(pk=attachment.pk, uploaded=False).update(**fields)
             if won:
                 add_stored_bytes(attachment.user_id, attachment.size_bytes)
@@ -407,6 +407,7 @@ def delete_attachment(attachment: Attachment) -> None:
     for key in deleted:
         storage.delete_object(key)
     with transaction.atomic():
+        lock_account(fresh.user_id)  # first, as every write that moves `stored_bytes` does
         current = Attachment.objects.select_for_update().filter(pk=attachment.pk).first()
         if current is None:
             return

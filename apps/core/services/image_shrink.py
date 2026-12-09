@@ -16,13 +16,22 @@ claimed is never used) and answers an `Outcome`:
   at least `MIN_GAIN` smaller.
 - `REFUSED`, with a `reason`: not an image the engine takes (`UNSUPPORTED`: a type other than
   JPEG, PNG, WebP or HEIC), `ANIMATED` (a GIF, an animated WebP or PNG: a single frame would lose
-  the animation), `TOO_MANY_PIXELS` (over `MAX_PIXELS`, read from the header **before** the image
-  is decoded) or `UNREADABLE` (corrupt, truncated, or a mode this does not convert).
+  the animation), `TOO_MANY_PIXELS` (over the limit of its type, `MAX_PIXELS`, read from the header
+  **before** the image is decoded), `UNSUPPORTED_MODE` (a colour format it will not guess at:
+  16-bit and float images, CMYK -- a CMYK JPEG's colours only come out right through its colour
+  profile, so it is left as it is rather than shifted --, Lab, ...), `UNREADABLE` (corrupt or
+  truncated) or `TOO_COMPLEX` (only ever said by the sandboxed child, see below).
 
 Pillow's process-wide `MAX_IMAGE_PIXELS` is left alone: the engine checks the size of the header
-itself. A JPEG is decoded at a reduced size (`Image.draft`), so a big photo costs little memory.
-The work runs in the caller's process: the limit above and the size caps of the callers are what
-bound it.
+itself. A JPEG is decoded at a reduced size (`Image.draft`), so a big photo costs little memory;
+any other type is decoded in full, so its limit is lower. The decode works in place (the EXIF
+turn, the resize before a mode conversion), so the peak is about the decoded image plus the file.
+
+**Where it runs.** The engine decodes files strangers can send (an email to a task's address), so
+callers run it through `apps.core.services.image_shrink_child.shrink_in_child`, a child process
+under a memory, CPU and wall-clock budget (the way Receipts reads documents), never in a worker.
+This module is therefore loaded **by its path** by `python -I` there: it imports no Django and no
+app (its one sibling, `sniff.py`, is loaded by path too when there is no package).
 """
 
 import io
@@ -32,7 +41,22 @@ from dataclasses import dataclass
 
 from PIL import Image, ImageOps
 
-from .sniff import IMAGE_SNIFF_BYTES, sniff_image_type
+if __package__:
+    from .sniff import IMAGE_SNIFF_BYTES, sniff_image_type
+else:  # loaded by its path, as the shrink child does (`python -I`): there is no package
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    _spec = importlib.util.spec_from_file_location(
+        'image_shrink_sniff', Path(__file__).resolve().with_name('sniff.py')
+    )
+    assert _spec is not None and _spec.loader is not None
+    _sniff = importlib.util.module_from_spec(_spec)
+    sys.modules['image_shrink_sniff'] = _sniff
+    _spec.loader.exec_module(_sniff)
+    IMAGE_SNIFF_BYTES = _sniff.IMAGE_SNIFF_BYTES
+    sniff_image_type = _sniff.sniff_image_type
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +68,14 @@ UNSUPPORTED = 'unsupported'
 ANIMATED = 'animated'
 TOO_MANY_PIXELS = 'too_many_pixels'
 UNREADABLE = 'unreadable'
+UNSUPPORTED_MODE = 'unsupported_mode'
+#: Over the child's memory or CPU budget (a reply of the sandbox, never of the engine itself).
+TOO_COMPLEX = 'too_complex'
+
+#: Every reason a `REFUSED` outcome can carry.
+REASONS = frozenset(
+    {UNSUPPORTED, ANIMATED, TOO_MANY_PIXELS, UNREADABLE, UNSUPPORTED_MODE, TOO_COMPLEX}
+)
 
 JPEG = 'image/jpeg'
 PNG = 'image/png'
@@ -68,9 +100,19 @@ WEBP_QUALITY = 80
 #: libwebp's effort, 0 (fast) to 6 (small): 4 is its default.
 WEBP_METHOD = 4
 
-#: An image of more pixels than this is not decoded (read from the header). 50 megapixels is
-#: 200 MB as RGBA.
+#: An image of more pixels than its type's limit is not decoded (read from the header). A JPEG is
+#: decoded at a reduced size (`Image.draft`), so it can be 50 megapixels; a HEIC too (a 48 MP
+#: phone photo is 144 MB as RGB); a PNG or a WebP is decoded in full (a 40 MP one is 160 MB as
+#: RGBA) and a screenshot or a scan that big is not a thing people attach.
 MAX_PIXELS = 50_000_000
+MAX_PIXELS_FULL_DECODE = 40_000_000
+_FULL_DECODE_TYPES = frozenset({PNG, WEBP})
+
+#: The colour formats the engine converts. Anything else (`I;16`, `F`, `CMYK`, `LAB`, ...) is
+#: refused as `UNSUPPORTED_MODE`.
+_MODES = frozenset({'1', 'L', 'LA', 'P', 'PA', 'RGB', 'RGBA'})
+#: Modes a smooth resize cannot take (Pillow falls back to nearest neighbour): converted first.
+_EXPAND_FIRST = frozenset({'1', 'P', 'PA'})
 
 #: The mode an image is converted to before it is saved: RGBA only when it has transparency.
 _OPAQUE = 'RGB'
@@ -166,7 +208,8 @@ def _shrink(data: bytes, size: int, content_type: str) -> Outcome:
         image = Image.open(io.BytesIO(data))
     with image:
         width, height = image.size
-        if width * height > MAX_PIXELS:
+        limit = MAX_PIXELS_FULL_DECODE if content_type in _FULL_DECODE_TYPES else MAX_PIXELS
+        if width * height > limit:
             return _refused(size, TOO_MANY_PIXELS)
         if getattr(image, 'is_animated', False) or getattr(image, 'n_frames', 1) > 1:
             return _refused(size, ANIMATED)
@@ -178,24 +221,30 @@ def _shrink(data: bytes, size: int, content_type: str) -> Outcome:
 
 
 def _encode(image: Image.Image, size: int, width: int, height: int, content_type: str) -> Outcome:
+    if image.mode not in _MODES:
+        return _refused(size, UNSUPPORTED_MODE)
     target = _target_size(width, height)
     if content_type == JPEG and target != (width, height):
         # Decode a big photo at a reduced size (1/2, 1/4 or 1/8, never below the target).
         image.draft(image.mode, (MAX_LONG_EDGE_PX, MAX_LONG_EDGE_PX))
-    if image.mode.startswith(('I', 'F')):
-        return _refused(size, UNREADABLE)  # 16-bit and float images: not worth guessing a scale
-    oriented = ImageOps.exif_transpose(image)
-    icc = _icc_profile(oriented)
-    mode = _TRANSPARENT if _has_alpha(oriented) else _OPAQUE
-    if oriented.mode != mode:
-        oriented = oriented.convert(mode)
-    if max(oriented.size) > MAX_LONG_EDGE_PX:
-        oriented.thumbnail((MAX_LONG_EDGE_PX, MAX_LONG_EDGE_PX), Image.Resampling.LANCZOS)
+    image.load()
+    icc = _icc_profile(image)
+    mode = _TRANSPARENT if _has_alpha(image) else _OPAQUE
+    # In place: no second copy of a big image just to turn it (a no-op without an orientation).
+    ImageOps.exif_transpose(image, in_place=True)
+    work = image
+    if work.mode in _EXPAND_FIRST:
+        work = work.convert(mode)  # a palette or 1-bit image can't be resized smoothly
+    if max(work.size) > MAX_LONG_EDGE_PX:
+        # Before any other conversion, so the colour conversion works on the small image.
+        work.thumbnail((MAX_LONG_EDGE_PX, MAX_LONG_EDGE_PX), Image.Resampling.LANCZOS)
+    if work.mode != mode:
+        work = work.convert(mode)
     out = io.BytesIO()
     options: dict = {'quality': WEBP_QUALITY, 'method': WEBP_METHOD}
     if icc is not None:
         options['icc_profile'] = icc
-    oriented.save(out, 'WEBP', **options)
+    work.save(out, 'WEBP', **options)
     result = out.getvalue()
     if not worth_it(size, len(result)):
         return Outcome(KEPT, size)
@@ -204,6 +253,6 @@ def _encode(image: Image.Image, size: int, width: int, height: int, content_type
         size,
         data=result,
         content_type=WEBP,
-        width=oriented.width,
-        height=oriented.height,
+        width=work.width,
+        height=work.height,
     )

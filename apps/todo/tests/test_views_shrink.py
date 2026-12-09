@@ -49,6 +49,7 @@ def task_page(web, task) -> str:
 
 def shrunk(task, fake_storage, **fields) -> Attachment:
     attachment = big_attachment(task, fake_storage, **fields)
+    Attachment.objects.filter(pk=attachment.pk).update(**shrinking.pending_fields())
     assert shrinking.shrink_attachment(attachment.pk, attachment.object_key) == 'shrunk'
     attachment.refresh_from_db()
     return attachment
@@ -148,7 +149,7 @@ class TestTheRow:
         assert 'photo.webp' in html
         # No Shrink button for a file that is shrunk already.
         assert f'action="{url("attachment-shrink", attachment)}"' not in html
-        assert f'?v={attachment.size_bytes}' in html  # the thumbnail's address changed
+        assert f'?v={attachment.cache_version}' in html  # the thumbnail's address changed
 
     def test_with_the_original_gone_only_the_sizes_remain(self, web, task, fake_storage):
         attachment = shrunk(task, fake_storage)

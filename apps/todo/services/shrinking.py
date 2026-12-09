@@ -1,9 +1,11 @@
 """Shrinking an attachment's image to save storage, and undoing it (issue #403).
 
 **What happens.** A sniffed JPEG, PNG, WebP or HEIC attachment is read from storage and handed to
-`apps.core.services.image_shrink`, in this process (the worker of the `receipts` queue, the queue
-for slow document work; a hostile file is bounded by the engine's 50 megapixel limit and the size
-cap of the upload, not by a child process). A result at least 10% smaller is a **WebP** written
+`apps.core.services.image_shrink`, **in a child process under a memory, CPU and time budget**
+(`image_shrink_child.shrink_in_child`: the files come from strangers too, by email, and a crash or
+an out-of-memory kill of the worker would restart the whole container). The task runs on the
+worker of the `receipts` queue (the queue for slow document work, so a burst of uploads queues
+ahead of Receipts' readings). A result at least 10% smaller is a **WebP** written
 under a new key (`storage.shrunk_key`) and the row is switched to it in one transaction: the
 columns of the file it replaces move to the `kept_*` columns and the name's extension becomes
 `.webp`. The original is **kept** for the site's `CoreSettings.original_retention_days` (core's
@@ -21,6 +23,12 @@ forgotten (its columns cleared) in the same transaction that stops billing it, a
 deleted after commit: an object left behind by a failed delete is an orphan, never a row pointing
 at a file that is gone.
 
+**Attempts.** Before the file is decoded the row records, in a transaction of its own, that an
+attempt began (`shrink['attempts']`, `started_at`): a file that kills the child's *worker* (the
+kernel's OOM killer, a deploy) leaves the row `pending`, and `resume_stale_pending` queues it again
+only below `MAX_ATTEMPTS`; past it the file is marked `failed` (`error: gave_up`) and never tried by
+itself again. A file over the child's budget is `refused` (`too_complex`) at once: final.
+
 **When.** Automatically once an upload is verified (`attachments.complete_upload`) or an emailed
 file is stored (`inbound`), when the file was uploaded with the "Shrink images" box ticked
 (`Attachment.shrink_requested`, the account's `shrink_new_images` unless the upload said
@@ -28,13 +36,18 @@ otherwise): `wanted` is that one decision. By hand with the **Shrink** button, f
 tried, one that failed and one whose shrink was undone (`request_shrink`). Files uploaded before
 this feature are never shrunk by themselves. A file is `pending` from the moment it is queued
 until the task has run; tasks name the file **by its key**, so a row that changed meanwhile is
-left alone. `resume_stale_pending` queues again the ones whose task was lost.
+left alone, and a task does nothing unless the row is **still `pending`** (a duplicate or stale
+task after Undo, or for a file already settled, finds it is not and returns). `shrink_pending_at`
+(indexed) is set while it is pending: `resume_stale_pending` queues again the ones whose task was
+lost, found in SQL.
 
 **Undo** (`undo`) puts the original back while it is kept: the state becomes `undone` (never
 shrunk by itself again). A name given to the shrunk file is kept, with the original's extension.
 
-**Races.** The engine runs outside any transaction; the swap locks the attachment's row (the task
-is read, not locked, as `attachments.rename_attachment` does) and finds the file again by the key
+**Races.** The engine runs outside any transaction; the swap locks the user's `TodoAccount` row
+first (it moves `stored_bytes`; the To-do order is account, task, then what hangs off it, which
+`tasks.delete_forever` follows too), then the attachment's row (the task is read, not locked, as
+`attachments.rename_attachment` does), and finds the file again by the key
 it read: a row that was deleted, undone, shrunk or whose task went to the Trash meanwhile is not
 touched, and the object just written is deleted again. Storage being frozen does not stop a shrink
 or an undo (they only lower what is stored); downloading the original is refused like any
@@ -54,14 +67,14 @@ from django.urls import reverse
 from django.utils import timezone
 
 from apps.core.kept_originals import KeptOriginals
-from apps.core.services import image_shrink
+from apps.core.services import image_shrink, image_shrink_child
 from apps.core.services.filenames import split_extension
 from apps.core.services.queue import enqueue_after_commit
 from apps.core.services.retention import locked_retention_days
 from apps.core.services.storage import ObjectTooLargeError
 
 from ..models import Attachment, Task, TodoSettings
-from .accounts import add_stored_bytes
+from .accounts import add_stored_bytes, lock_account
 from .storage import attachment_key, get_storage, shrunk_key
 
 logger = logging.getLogger(__name__)
@@ -92,6 +105,8 @@ REFUSAL_TEXT = {
     image_shrink.TOO_MANY_PIXELS: 'it has too many pixels',
     image_shrink.UNSUPPORTED: 'this kind of image cannot be shrunk',
     image_shrink.UNREADABLE: 'it could not be read',
+    image_shrink.UNSUPPORTED_MODE: 'its colour format is not supported',
+    image_shrink.TOO_COMPLEX: 'it is too large or complex to shrink',
 }
 
 #: How many times a row asks again whether a pending shrink is done (every 3 seconds).
@@ -213,8 +228,19 @@ def queue_pending(attachment_id: object, file_key: str) -> None:
     enqueue_after_commit(shrink_attachment_task, str(attachment_id), file_key)
 
 
-def pending_state() -> dict:
-    return {'state': PENDING, 'at': _now()}
+def pending_state(attempts: int = 0) -> dict:
+    return {'state': PENDING, 'at': _now(), 'attempts': attempts}
+
+
+def pending_fields() -> dict:
+    """The columns that make a row `pending` (for an `update()` or a constructor): the state and
+    the time `resume_stale_pending` looks at."""
+    return {'shrink': pending_state(), 'shrink_pending_at': timezone.now()}
+
+
+def _attempts(shrink: dict | None) -> int:
+    value = (shrink or {}).get('attempts', 0)
+    return value if type(value) is int else 0
 
 
 def request_shrink(attachment: Attachment) -> None:
@@ -230,35 +256,78 @@ def request_shrink(attachment: Attachment) -> None:
             raise ValidationError('This file no longer exists.')
         check_shrink(locked)
         locked.shrink = pending_state()
-        locked.save(update_fields=['shrink'])
+        locked.shrink_pending_at = timezone.now()
+        locked.save(update_fields=['shrink', 'shrink_pending_at'])
         queue_pending(locked.pk, locked.object_key)
 
 
-#: A file `pending` for this long lost its task (a queueing failure, a worker that died).
-STALE_PENDING = timedelta(minutes=15)
+#: A file `pending` for this long lost its task (a queueing failure, a worker that died). Long on
+#: purpose: the `receipts` queue is shared with Receipts' readings and can be backed up, and a
+#: second task for a file only wastes a decode.
+STALE_PENDING = timedelta(minutes=30)
+
+#: How many times a file is decoded before it is given up on: a file whose attempt never ends
+#: (the worker was killed) is tried once more, then marked `failed`.
+MAX_ATTEMPTS = 2
+
+#: Stale files `resume_stale_pending` handles in one run.
+RESUME_BATCH = 500
+
+GAVE_UP = 'gave_up'
 
 
 def resume_stale_pending(now: datetime | None = None) -> int:
     """The safety net of `pending` files (the `todo.resume_shrinks` job): queue the shrink again
-    of the ones marked longer ago than `STALE_PENDING`, restamping them so they are not queued
-    again at the next run; returns how many. A file that can't be shrunk any more is taken out of
-    `pending` when its task runs."""
-    cutoff = (now or timezone.now()) - STALE_PENDING
+    of the ones marked longer ago than `STALE_PENDING` (`shrink_pending_at`, indexed), restamping
+    them so they are not queued again at the next run, **unless they have already begun
+    `MAX_ATTEMPTS` times**: those are marked `failed` instead. Returns how many were queued. A
+    file that can't be shrunk any more is taken out of `pending` when its task runs."""
+    now = now or timezone.now()
+    cutoff = now - STALE_PENDING
     resumed = 0
-    stale = Attachment.objects.filter(shrink__state=PENDING, uploaded=True).values_list(
-        'pk', 'file_key', 'shrink', 'user_id'
+    stale = list(
+        Attachment.objects.filter(shrink_pending_at__lte=cutoff, uploaded=True)
+        .order_by('shrink_pending_at')
+        .values_list('pk', 'file_key', 'shrink', 'user_id')[:RESUME_BATCH]
     )
     for pk, file_key, shrink, user_id in stale:
         try:
-            at = shrink.get('at')
-            if isinstance(at, str) and datetime.fromisoformat(at) > cutoff:
+            if _attempts(shrink) >= MAX_ATTEMPTS:
+                _give_up(pk)
                 continue
-            Attachment.objects.filter(pk=pk, shrink__state=PENDING).update(shrink=pending_state())
+            # Restamp first, conditionally: a row settled or restamped meanwhile is skipped.
+            restamped = Attachment.objects.filter(
+                pk=pk, shrink_pending_at__lte=cutoff, shrink__state=PENDING
+            ).update(shrink_pending_at=now)
+            if not restamped:
+                continue
             queue_pending(pk, file_key or attachment_key(user_id, pk))
             resumed += 1
         except Exception:
             logger.exception('Could not resume the pending shrink of attachment %s', pk)
     return resumed
+
+
+def _give_up(attachment_id: object) -> None:
+    """Mark a pending file that has used up its attempts `failed` (it is never tried by itself
+    again; the Shrink button can still try it)."""
+    with transaction.atomic():
+        locked = _lock(attachment_id)
+        if locked is None or state_of(locked) != PENDING:
+            return
+        logger.error(
+            'Attachment %s: shrinking gave up after %d attempts',
+            locked.pk,
+            _attempts(locked.shrink),
+        )
+        locked.shrink = {
+            'state': FAILED,
+            'error': GAVE_UP,
+            'attempts': _attempts(locked.shrink),
+            'at': _now(),
+        }
+        locked.shrink_pending_at = None
+        locked.save(update_fields=['shrink', 'shrink_pending_at'])
 
 
 # -- Shrinking ------------------------------------------------------------------------------------
@@ -282,17 +351,48 @@ def _drop_pending(attachment_id: object, file_key: str) -> None:
         if locked is None or locked.object_key != file_key or state_of(locked) != PENDING:
             return
         locked.shrink = {}
-        locked.save(update_fields=['shrink'])
+        locked.shrink_pending_at = None
+        locked.save(update_fields=['shrink', 'shrink_pending_at'])
 
 
 def _record(attachment_id: object, file_key: str, state: dict) -> None:
-    """Remember what came of shrinking the file at `file_key` (when the row still holds it)."""
+    """Remember what came of shrinking the file at `file_key`, when the row still holds it **and
+    is still `pending`** (a file undone, shrunk or settled meanwhile is not overwritten)."""
     with transaction.atomic():
         locked = _lock(attachment_id)
-        if locked is None or locked.object_key != file_key:
+        if locked is None or locked.object_key != file_key or state_of(locked) != PENDING:
             return
         locked.shrink = {**state, 'at': _now()}
-        locked.save(update_fields=['shrink'])
+        locked.shrink_pending_at = None
+        locked.save(update_fields=['shrink', 'shrink_pending_at'])
+
+
+def _begin_attempt(attachment_id: object, file_key: str) -> str | None:
+    """Record, in a transaction of its own that commits **before** the file is decoded, that an
+    attempt begins (`shrink['attempts']`, `started_at`; `shrink_pending_at` is restamped so the
+    job doesn't queue it again while it runs). Returns `'run'`, `FAILED` when the file has already
+    begun `MAX_ATTEMPTS` times (it is marked failed and must not be decoded again: a worker that
+    dies on it leaves only this record) or `None` when the row is gone, holds another file or is
+    not `pending` any more."""
+    with transaction.atomic():
+        locked = _lock(attachment_id)
+        if locked is None or locked.object_key != file_key or state_of(locked) != PENDING:
+            return None
+        attempts = _attempts(locked.shrink)
+        if attempts >= MAX_ATTEMPTS:
+            locked.shrink = {
+                'state': FAILED,
+                'error': GAVE_UP,
+                'attempts': attempts,
+                'at': _now(),
+            }
+            locked.shrink_pending_at = None
+            locked.save(update_fields=['shrink', 'shrink_pending_at'])
+            return FAILED
+        locked.shrink = {**locked.shrink, 'attempts': attempts + 1, 'started_at': _now()}
+        locked.shrink_pending_at = timezone.now()
+        locked.save(update_fields=['shrink', 'shrink_pending_at'])
+    return 'run'
 
 
 def _new_name(name: str) -> str:
@@ -304,12 +404,21 @@ def _new_name(name: str) -> str:
 def shrink_attachment(attachment_id: object, file_key: str) -> str | None:
     """Shrink the attachment whose file is `file_key` and return the state it ends in (`shrunk`,
     `kept`, `refused` or `failed`), or `None` when nothing was done: the row is gone or holds
-    another file now, or it can't be shrunk now. Never raises for a file that can't be shrunk."""
+    another file now, it is not `pending` (a stale or duplicate task), or it can't be shrunk now.
+    Never raises for a file that can't be shrunk."""
     attachment = (
         Attachment.objects.select_related('task').filter(pk=attachment_id, uploaded=True).first()
     )
-    if attachment is None or attachment.object_key != file_key or not shrinkable(attachment):
+    if (
+        attachment is None
+        or attachment.object_key != file_key
+        or state_of(attachment) != PENDING
+        or not shrinkable(attachment)
+    ):
         return None
+    began = _begin_attempt(attachment.pk, file_key)
+    if began != 'run':
+        return began
     config = TodoSettings.load()
     try:
         data = get_storage().get_object_bytes(
@@ -319,7 +428,11 @@ def shrink_attachment(attachment_id: object, file_key: str) -> str | None:
         logger.warning('Attachment %s: could not read the file to shrink it', attachment.pk)
         _record(attachment.pk, file_key, {'state': FAILED, 'error': type(exc).__name__})
         return FAILED
-    outcome = image_shrink.shrink_image(data)
+    try:
+        outcome = image_shrink_child.shrink_in_child(data)
+    except image_shrink_child.ShrinkChildError:
+        _record(attachment.pk, file_key, {'state': FAILED, 'error': 'child_failed'})
+        return FAILED
     if outcome.state == image_shrink.REFUSED:
         _record(
             attachment.pk,
@@ -352,8 +465,14 @@ def _store(attachment: Attachment, outcome: image_shrink.Outcome) -> str | None:
     retention = 0
     try:
         with transaction.atomic():
+            lock_account(attachment.user_id)  # first, as the delete paths do
             locked = _lock(attachment.pk)
-            if locked is None or locked.object_key != file_key or not shrinkable(locked):
+            if (
+                locked is None
+                or locked.object_key != file_key
+                or state_of(locked) != PENDING
+                or not shrinkable(locked)
+            ):
                 return None
             retention = locked_retention_days()
             now = timezone.now()
@@ -374,7 +493,10 @@ def _store(attachment: Attachment, outcome: image_shrink.Outcome) -> str | None:
                 'to_bytes': len(outcome.data),
                 'at': now.isoformat(),
             }
-            locked.save(update_fields=[*_KEPT_COLUMNS, *_FILE_COLUMNS, 'shrink'])
+            locked.shrink_pending_at = None
+            locked.save(
+                update_fields=[*_KEPT_COLUMNS, *_FILE_COLUMNS, 'shrink', 'shrink_pending_at']
+            )
             # Both files are billed while the original is kept.
             add_stored_bytes(locked.user_id, len(outcome.data))
             switched = True
@@ -431,6 +553,7 @@ def undo(attachment: Attachment) -> Attachment:
             is gone.
     """
     with transaction.atomic():
+        lock_account(attachment.user_id)  # first: it moves `stored_bytes`
         locked = _lock(attachment.pk)
         if locked is None:
             raise ValidationError('This file no longer exists.')
@@ -465,7 +588,11 @@ def delete_kept(attachment_id: object, *, force: bool = False) -> bool:
     """Delete the kept original of the attachment, when its `kept_until` has passed (or `force`:
     retention 0). The row forgets it and its bytes stop being billed in one transaction; the
     object is deleted after commit. Returns whether it was deleted."""
+    user_id = Attachment.objects.filter(pk=attachment_id).values_list('user_id', flat=True).first()
+    if user_id is None:
+        return False
     with transaction.atomic():
+        lock_account(user_id)  # first: it moves `stored_bytes`
         locked = _lock(attachment_id)
         if locked is None or not locked.kept_file_key:
             return False

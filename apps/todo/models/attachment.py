@@ -1,3 +1,4 @@
+import hashlib
 import uuid
 from datetime import datetime
 from typing import ClassVar, cast
@@ -43,7 +44,8 @@ class Attachment(models.Model):
     extension changed, `size_bytes`, `declared_type` and `inline_type`) and the `kept_*` columns
     describe the original, kept until `kept_until` so it can be downloaded or the shrink undone;
     both files are counted in `TodoAccount.stored_bytes` while the original is kept. `shrink` is
-    the report (`{state, from_bytes, to_bytes, at, ...}`, `{}` = never tried) and
+    the report (`{state, from_bytes, to_bytes, at, ...}`, `{}` = never tried; while `pending` it
+    also counts `attempts`), `shrink_pending_at` is set only while it is pending, and
     `shrink_requested` the choice made when the file was uploaded. `sha256` stays the upload's.
     """
 
@@ -128,6 +130,16 @@ class Attachment(models.Model):
             'undone, refused), sizes and when. Empty: never tried.',
         ),
     )
+    shrink_pending_at = cast(
+        datetime | None,
+        models.DateTimeField(
+            null=True,
+            blank=True,
+            db_index=True,
+            help_text='When the shrink was queued or last started while it is pending (what the '
+            'job that resumes lost shrinks looks at); empty otherwise.',
+        ),
+    )
     kept_file_key = cast(
         str,
         models.CharField(
@@ -170,6 +182,13 @@ class Attachment(models.Model):
         from ..services.storage import attachment_key
 
         return self.file_key or attachment_key(self.user_id, self.pk)
+
+    @property
+    def cache_version(self) -> str:
+        """A short fingerprint of the stored file's key, for the `?v=` of its thumbnail's address:
+        the key changes with every shrink and undo, so a browser that cached the redirect to the
+        old object asks again."""
+        return hashlib.sha1(self.object_key.encode(), usedforsecurity=False).hexdigest()[:8]
 
     @property
     def object_keys(self) -> list[str]:

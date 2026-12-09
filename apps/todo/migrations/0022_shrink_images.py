@@ -52,6 +52,11 @@ class Migration(migrations.Migration):
         ),
         migrations.AddField(
             model_name='attachment',
+            name='shrink_pending_at',
+            field=models.DateTimeField(blank=True, db_index=True, help_text='When the shrink was queued or last started while it is pending (what the job that resumes lost shrinks looks at); empty otherwise.', null=True),
+        ),
+        migrations.AddField(
+            model_name='attachment',
             name='shrink_requested',
             field=models.BooleanField(db_default=False, default=False, help_text='The upload asked for the image to be shrunk (the "Shrink images" box).'),
         ),

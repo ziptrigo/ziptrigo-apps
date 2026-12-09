@@ -785,7 +785,7 @@ def _create(
                     sha256=base64.b64encode(hashlib.sha256(item.data).digest()).decode(),
                     uploaded=True,
                     shrink_requested=shrink_images,
-                    shrink=shrinking.pending_state() if item.attachment_id in shrink_ids else {},
+                    **(shrinking.pending_fields() if item.attachment_id in shrink_ids else {}),
                 )
                 for item in files
             )

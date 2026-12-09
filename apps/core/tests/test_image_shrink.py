@@ -115,10 +115,49 @@ class TestShrinking:
 
         assert result_image(outcome).mode == 'RGBA'
 
-    def test_a_cmyk_jpeg_becomes_rgb(self):
+    def test_a_cmyk_jpeg_is_left_alone_rather_than_given_shifted_colours(self):
         photo = encode(noise(2400, 1800).convert('CMYK'), 'JPEG', quality=95)
 
-        assert result_image(shrink_image(photo)).mode == 'RGB'
+        outcome = shrink_image(photo)
+
+        assert outcome.state == REFUSED
+        assert outcome.reason == image_shrink.UNSUPPORTED_MODE
+
+    @pytest.mark.parametrize('mode', ['L', 'LA'])
+    def test_grey_images_become_colour_webps(self, mode):
+        image = noise(2400, 1800).convert(mode)
+        outcome = shrink_image(encode(image, 'PNG'))
+
+        assert result_image(outcome).mode in ('RGB', 'RGBA')
+
+    def test_a_bilevel_image_is_resized_smoothly_not_by_nearest_neighbour(self):
+        image = noise(3000, 2400).convert('1')  # dithered, 1 bit
+        outcome = shrink_image(encode(image, 'PNG'))
+
+        # A 1-bit image can't be resized by a smooth filter: it is expanded first, so the
+        # result is a grey-scale-looking RGB image, not a 2-colour one.
+        if outcome.state == SHRUNK:
+            assert len(set(result_image(outcome).convert('L').getdata())) > 2  # ty: ignore[invalid-argument-type]
+        else:
+            assert outcome.state == KEPT
+
+    def test_a_big_oriented_png_is_turned_without_another_copy(self, monkeypatch):
+        """The turn is done in place (a copy of a 40 MP image is 160 MB)."""
+        exif = Image.Exif()
+        exif[0x0112] = 6
+        seen = {}
+        real = image_shrink.ImageOps.exif_transpose
+
+        def spy(image, *, in_place=False):
+            seen['in_place'] = in_place
+            return real(image, in_place=in_place)
+
+        monkeypatch.setattr(image_shrink.ImageOps, 'exif_transpose', spy)
+
+        outcome = shrink_image(encode(noise(2600, 1500), 'PNG', exif=exif))
+
+        assert seen == {'in_place': True}
+        assert (outcome.width, outcome.height) == (1154, 2000)
 
     def test_an_image_over_one_mib_but_within_2000_px_is_re_encoded_at_its_size(self):
         png = encode(noise(1800, 1800), 'PNG')
@@ -259,11 +298,25 @@ class TestRefusing:
         assert outcome.state == REFUSED
         assert outcome.reason == image_shrink.UNREADABLE
 
-    def test_a_16_bit_image_is_left_alone(self):
+    def test_a_16_bit_image_is_left_alone_with_a_reason_that_says_so(self):
         outcome = shrink_image(encode(Image.new('I;16', (2500, 100)), 'PNG'))
 
         assert outcome.state == REFUSED
-        assert outcome.reason == image_shrink.UNREADABLE
+        assert outcome.reason == image_shrink.UNSUPPORTED_MODE
+
+    def test_a_png_or_webp_has_a_lower_pixel_limit_than_a_jpeg(self, monkeypatch):
+        assert image_shrink.MAX_PIXELS_FULL_DECODE < image_shrink.MAX_PIXELS
+        flat = encode(Image.new('1', (7000, 6500)), 'PNG')  # 45.5 MP: over the PNG limit only
+        assert 7000 * 6500 > image_shrink.MAX_PIXELS_FULL_DECODE
+
+        def boom(*args, **kwargs):
+            raise AssertionError('the image was decoded')
+
+        monkeypatch.setattr(Image.Image, 'load', boom)
+
+        outcome = shrink_image(flat)
+
+        assert outcome.reason == image_shrink.TOO_MANY_PIXELS
 
 
 class TestTheModule:

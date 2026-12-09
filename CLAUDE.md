@@ -45,7 +45,8 @@ apps/core/            Site shell: base.html, landing page, the Privacy Policy an
                       (`CoreSettings.original_retention_days`, the `apps.core.kept_originals` registry and
                       `apps.core.services.retention`, issue #403; see "Receipts" > "Shrinking stored files"),
                       and the colour image shrink engine To-do's attachments use
-                      (`apps.core.services.image_shrink`, issue #403; see "To-do" > "Shrinking images").
+                      (`apps.core.services.image_shrink`, run in a sandboxed child by
+                      `image_shrink_child`, issue #403; see "To-do" > "Shrinking images").
 apps/accounts/        User model, auth pages + API, JWT auth classes, the memory of confirmed
                       addresses (`KnownEmail`, issue #160), sign-in by emailed code or link (#295).
 apps/billing/         CreditAccount (balance) + CreditTransaction (ledger), credit services, the
@@ -7501,20 +7502,49 @@ screenshot.
   `data`, `content_type`, `width`, `height`, `from_bytes`, `to_bytes`, `reason`). **The type is read from the bytes**
   (`apps.core.services.sniff.sniff_image_type`: JPEG, PNG, WebP, GIF and HEIC by its brands, AVIF is not one), never from a
   claimed type. It takes JPEG, PNG, WebP and HEIC (`SUPPORTED_TYPES`). Steps: open lazily (the header only); **refuse** over
-  `MAX_PIXELS` (50 megapixels, read from the header before anything is decoded; Pillow's process-wide `MAX_IMAGE_PIXELS` is left
-  alone, its own bomb warning silenced and its error mapped to the same refusal), **an animated image** (a GIF, an animated
-  WebP, APNG or a HEIC sequence: `is_animated` / `n_frames`, checked first) and an unsupported type; **keep** an image at
-  or under `MAX_LONG_EDGE_PX` (2000) on its long side **and** `MIN_BYTES_TO_TRY` (1 MiB) without decoding it; otherwise decode
-  (a JPEG at a reduced size with `Image.draft`), apply the EXIF orientation (`exif_transpose`), convert to RGB (RGBA only when it
-  has alpha or a palette transparency; 16-bit and float images are refused as unreadable), scale to at most 2000 px with LANCZOS
-  (never enlarged) and save a WebP of quality `WEBP_QUALITY` 80, method 4, **an RGB colour profile kept** (a gray or CMYK profile
-  is not), **EXIF and XMP not copied**, so the camera's location and device data are dropped (the Privacy Policy says so). A
-  result is used only when it is at least `MIN_GAIN` (10%) smaller. A file Pillow can't read is `refused` as `unreadable`, never
-  an error. Every threshold is a module constant.
+  the type's pixel limit (read from the header before anything is decoded: `MAX_PIXELS` 50 megapixels for a JPEG, which is
+  decoded at a reduced size, and for a HEIC; `MAX_PIXELS_FULL_DECODE` 40 for a PNG or WebP, which are decoded in full, 160 MB as
+  RGBA; Pillow's process-wide `MAX_IMAGE_PIXELS` is left alone, its own bomb warning silenced and its error mapped to the same
+  refusal), **an animated image** (a GIF, an animated WebP, APNG or a HEIC sequence: `is_animated` / `n_frames`, checked first)
+  and an unsupported type; **keep** an image at or under `MAX_LONG_EDGE_PX` (2000) on its long side **and** `MIN_BYTES_TO_TRY`
+  (1 MiB) without decoding it; otherwise **refuse a colour format it will not guess at** (`unsupported_mode`: 16-bit and float
+  images, CMYK -- a CMYK JPEG's colours come out right only through its colour profile, so it is left as it is rather than
+  shifted, a deliberate choice over converting through `ImageCms` --, Lab, ...), decode (a JPEG at a reduced size with
+  `Image.draft`), apply the EXIF orientation **in place** (`exif_transpose(in_place=True)`: no second copy of a big image),
+  scale to at most 2000 px with LANCZOS (never enlarged; **before** the conversion to RGB, so the conversion works on the small
+  image, except a palette or 1-bit image, which can't be resized smoothly and is converted first; RGBA only when it has alpha or
+  a palette transparency) and save a WebP of quality `WEBP_QUALITY` 80, method 4, **an RGB colour profile kept** (a gray or CMYK
+  profile is not), **EXIF and XMP not copied**, so the camera's location and device data are dropped (the Privacy Policy says
+  so). A result is used only when it is at least `MIN_GAIN` (10%) smaller. A file Pillow can't read is `refused` as
+  `unreadable`, never an error. The refusal `reason`s are `REASONS`: `unsupported`, `animated`, `too_many_pixels`,
+  `unreadable`, `unsupported_mode` and `too_complex` (only the sandbox says it). Every threshold is a module constant.
+- **The sandbox** (`apps/core/services/image_shrink_child.py`; `apps/core/tests/test_image_shrink_child.py`). The engine decodes
+  files strangers can send (an email to a task's address is enough; HEIC goes through libheif and libde265, native code), and the
+  deployed supervisor restarts the whole container when the worker dies, so `shrink_in_child(data) -> Outcome` runs it in a
+  **child process** (`python -I`, the file loaded by its path, the engine too), the way Receipts reads documents
+  (`apps.receipts.services.documents`; a short copy, since core can't import a product): `RLIMIT_AS` (Linux only) =
+  `IMAGE_SHRINK_MEMORY_MB` (1024), `RLIMIT_CPU` = `IMAGE_SHRINK_CPU_SECONDS` (20), no core dumps, a wall-clock
+  `IMAGE_SHRINK_TIMEOUT_SECONDS` (45), its own session, a minimal environment (no keys), stderr dropped, `oom_score_adj` 1000,
+  the `#started` marker (exit status 127 means "over the budget" only from a child that had started) and, for a root worker,
+  `IMAGE_SHRINK_CHILD_USER` (`nobody`, falling back to the worker's own user on `PermissionError`). Protocol: one JSON line of
+  limits then the file on stdin; `#started`, one JSON header line (`outcome` `shrunk` / `kept` / `refused` / `error`, `length`,
+  ...) and `length` raw bytes (the WebP) on stdout, **validated strictly by the parent** (types, the length, the WebP magic, the
+  known reasons: the reply comes from a process that has just decoded a hostile file). **Two kinds of failure**: over the budget
+  (SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGXCPU, exit 127 after the marker, a `MemoryError`, a `too_complex` reply) is a
+  `REFUSED` outcome with the reason `too_complex`: final; anything that says nothing about the file (no or a malformed reply, SIGKILL
+  = the OOM killer, any other signal, the timeout, a failure to start) raises `ShrinkChildError`, which To-do records as a
+  `failed` shrink. `IMAGE_SHRINK_SANDBOX` (default on, **off under pytest**: the unit tests run the engine in-process, and a test
+  that patches `image_shrink.shrink_image` still works) in `config/settings.py` and `.env.example`; `apps/core/image_shrink_checks.py`
+  (registered from `CoreConfig.ready()`, Warnings only because `migrate` runs the checks): `core.W022` (memory under 512 MB),
+  `core.W023` (CPU under 1 s, a non-positive timeout, or a timeout under 1.5x the CPU limit) and `core.W024`, a self-test that runs
+  the real child on a text and warns if it can't answer (skipped with the sandbox off and under `DEBUG`). **Container headroom:
+  the `receipts` worker plus `IMAGE_SHRINK_MEMORY_MB`** (one child at a time per worker; the Receipts child's budget is
+  separate and never runs at the same time in the same worker).
 - **Model** (`Attachment`, every new column with a `db_default`: the #102 lesson). `file_key` (empty = the default key made from
   the ids, `storage.attachment_key`; a shrunk file is a **new object** next to the original at `<id>.s<hex>`,
-  `storage.shrunk_key`), `shrink` (JSON `{state, from_bytes, to_bytes, at, reason, error}`, `{}` = never tried; states
-  `pending`, `shrunk`, `kept`, `refused`, `failed`, `undone`), `shrink_requested` (the upload's choice) and the kept original:
+  `storage.shrunk_key`), `shrink` (JSON `{state, from_bytes, to_bytes, at, reason, error, attempts, started_at}`, `{}` = never tried; states
+  `pending`, `shrunk`, `kept`, `refused`, `failed`, `undone`), `shrink_pending_at` (nullable, **indexed**: set while the row is
+  pending, cleared when it settles; what the job that resumes lost shrinks filters on in SQL), `shrink_requested` (the upload's choice) and the kept original:
   `kept_file_key`, `kept_filename`, `kept_declared_type`, `kept_inline_type`, `kept_size_bytes`, `kept_until` (indexed).
   **`Attachment.object_key` / `object_keys` / `stored_size` are what everything that reads, deletes or counts the stored file
   uses**, never `attachment_key(...)` and `size_bytes` alone (the file; the kept original too while it is kept; both sizes). The row
@@ -7525,11 +7555,18 @@ screenshot.
   `wanted(requested, image_type)` is the one decision of the automatic shrink (the upload asked for it and the *sniffed* type is one
   the engine takes), which the tests patch off. `shrinkable` (uploaded, task not in the Trash, looks like an image, no kept
   original), `can_shrink` (also never tried, `failed` or `undone`), `check_shrink` (the refusals with their messages, no write),
-  `request_shrink` (under the row lock: `pending`, queued on commit). `shrink_attachment(id, file_key)` is
+  `request_shrink` (under the row lock: `pending`, queued on commit; `pending_fields()` is what every place that marks a row
+  pending writes). `shrink_attachment(id, file_key)` is
   `@task(queue_name='receipts')` (`shrink_attachment_task` -> `run_and_settle`, which takes a file that was not shrunk out of
-  `pending`): it names the file **by its key**, reads the object, runs the engine **outside any transaction**, writes the new
-  object, then in one transaction locks the row (`of=('self',)`: the task is read, not locked, like `rename_attachment`),
-  finds the file again by the key it read and swaps the columns: the old ones go to `kept_*`, `kept_until = now +
+  `pending`): it names the file **by its key**, **does nothing unless the row is still `pending`** (a duplicate or stale task, e.g.
+  after Undo, finds it is not: `shrinking.state_of(...) != PENDING` is checked on entry and again under the lock in `_store` and
+  `_record`), **records the attempt first** (`_begin_attempt`: `attempts + 1` and `started_at`, in a transaction of its own that
+  commits before the file is decoded), reads the object, runs the engine through `image_shrink_child.shrink_in_child`
+  **outside any transaction**, writes the new object, then in one transaction locks the user's `TodoAccount` row
+  (`accounts.lock_account`, **first**, as every write that moves `stored_bytes` does, and as `tasks.delete_forever` does before
+  it locks the attachments: the other order could deadlock on PostgreSQL; `undo`, `delete_kept`, the purge job and
+  `attachments.delete_attachment` do the same, pinned by `TestLockOrder`) and then the row (`of=('self',)`: the task is read, not
+  locked, like `rename_attachment`), finds the file again by the key it read and swaps the columns: the old ones go to `kept_*`, `kept_until = now +
   locked_retention_days()` (core's setting, read the way `apps.core.services.retention` says), `add_stored_bytes(+ the new
   file)` so **both files are billed** while the original is kept. A row deleted, replaced, undone, shrunk or whose task was
   trashed meanwhile is not touched and the object just written is deleted again. Retention 0 deletes the original right after
@@ -7540,7 +7577,14 @@ screenshot.
   (`purge_expired_originals`, keyset batches, a time budget, one failure logged and skipped) calls it. **A shrink is not logged
   in the task's activity log** (it is housekeeping of a file, not a change to the task). **Frozen storage**: a shrink and an undo
   still run (they only lower what is stored); Download original is refused like any download. `resume_stale_pending` (the
-  `todo.resume_shrinks` job, every 5 minutes) queues again the files left `pending` for over 15 minutes (a lost task).
+  `todo.resume_shrinks` job, every 5 minutes) finds the files `pending` since over `STALE_PENDING` (30 minutes: the `receipts`
+  queue is shared with Receipts' readings and can be backed up) by the indexed `shrink_pending_at`, 500 a run, and queues them
+  again (a lost task) **only below `MAX_ATTEMPTS` (2) attempts**: a file whose decode never ends (the worker was killed and the
+  container restarted) is tried once more and then marked `failed` (`error: gave_up`, `attempts`), never by itself again (the
+  Shrink button still offers it; the task also gives up without decoding when it finds the attempts spent). A file the child
+  said was over its budget is `refused` (`too_complex`) at once; a child that failed is `failed` (`error: child_failed`).
+  **The `receipts` worker is shared**: a user dropping 30 photos queues 30 shrinks ahead of Receipts' AI readings (a lower
+  priority or a worker of its own is a possible follow-up).
   `KEPT_ORIGINALS` registers To-do's kept originals with `apps.core.kept_originals` from `TodoConfig.ready()`, so core's
   "Keep originals for" moves and counts them with Receipts'.
 - **Every delete path deletes the kept original too and subtracts both sizes**: `delete_attachment` (it re-reads the row, deletes
@@ -7548,13 +7592,17 @@ screenshot.
   purge; also deletes late keys), `discard_draft`, `remove_from_comment` and `abandon_comment_files` (all through
   `delete_attachment`). A pending upload has no kept object; deleting a user is one `delete_prefix`, which holds the `<id>.s<hex>`
   keys too. The export plan reads `file_key` (`exports.select_rows`); thumbnails and downloads use `object_key`
-  (the thumbnail's `src` carries `?v=<size>` so a browser's cached redirect to the original is not reused after a shrink).
+  (the thumbnail's `src` carries `?v=<cache_version>`, a short hash of `object_key`, which changes with every shrink and undo, so a
+  browser's cached redirect -- `private, max-age=600` -- to an object that was deleted is not reused). `exports.select_rows` plans
+  with the key and size the row has *then*: a shrink between planning and building exports the original while it is kept (larger
+  than planned) and skips and refunds the file when the original is already deleted (`TestShrunkImages`).
 - **When it runs.** `start_upload(..., shrink: bool | None)` stores `shrink_requested` (`None` = the account's
   `shrink_new_images`); `complete_upload` marks the row `pending` and queues the shrink on commit when `wanted(...)`, for a
   task's own file and a comment draft alike (`_read_back` keeps `IMAGE_SNIFF_BYTES`, 64, of the head: a HEIC's brands are not in
   the first 12). **Email intake** (`services/inbound._create`) follows `account.shrink_new_images`: the rows are created
-  `pending` and queued in the same transaction. Files uploaded before this feature are never shrunk by themselves. The API and CLI
-  upload follow the account setting until PR 3 adds the `shrink` flag.
+  `pending` and queued in the same transaction. Files uploaded before this feature are never shrunk by themselves. **Uploads through the JWT API (and the CLI) are
+  never shrunk until PR 3 adds a `shrink` field** (`api/attachments.py` passes `shrink=False`): the name, size and type of a file
+  would otherwise change after `complete` answered, which a client that cached them would not expect.
 - **Web.** The task's drop zone and every comment form's "Attach files" have a **"Shrink images"** checkbox, ticked from the
   account's setting (`#attachment-shrink`, `[data-files-shrink]`); `uploader.js` takes `options.getShrink()` **when the file is added**
   (picked, dropped or **pasted**: a pasted image follows the box of the area it is pasted into, no popup) and sends it as `shrink` in
@@ -7576,8 +7624,11 @@ screenshot.
   `#shrink-settings-msg`) saying how long the site keeps originals (and, at 0, that there is no undo). The Costs page has the
   line "Shrink images to save storage" (free). Admin: `AttachmentAdmin` lists the shrink state and `kept_until`, filters by
   state (`ShrinkFilter`) and **hides the object keys**; `TodoAccountAdmin` lists `shrink_new_images`.
-- **Tests.** `apps/todo/tests/test_shrinking.py` (the swap, retention 0, kept, refused, failed, every race, undo, download
-  original, the purge, every delete path, lost shrinks, the setting across apps), `test_views_shrink.py` (the boxes, the rows,
+- **Tests.** `apps/core/tests/test_image_shrink_child.py` (every way a child can end, a strict check of its reply, a real child,
+  the checks), `apps/todo/tests/test_shrinking.py` (the swap, retention 0, kept, refused, failed, every race, a stale task after
+  Undo, the attempt cap, the child's outcomes, the lock order, undo, download
+  original, the purge, every delete path, lost shrinks, the setting across apps), `test_exports.py::TestShrunkImages`,
+  `test_api_reminders_attachments.py::TestApiUploadsAreNotShrunk`, `test_views_shrink.py` (the boxes, the rows,
   the endpoints, rate limit, 404s, settings, costs, admin), `test_inbound_shrink.py` (email), `shrink_images.py` / `shrink_support.py`
   (real images made with Pillow). **The To-do suite turns the automatic shrink off** (`_no_auto_shrink` in `conftest.py` patches
   `shrinking.wanted`; `@pytest.mark.auto_shrink` keeps it on) and **the e2e server starts every To-do account with it off**
@@ -10586,7 +10637,9 @@ future app:
   process. **It is the queue for slow document work**: W-9 Tracker's reading of a W-9
   (`apps.w9.services.processing.process_w9`, issue #360 phase 3b) runs there too, so it needed no
   worker of its own, and so does To-do's image shrink (`apps.todo.services.shrinking.shrink_attachment_task`, issue #403:
-  the work is `apps.core.services.image_shrink`, run in the worker process, not a child). In the deployed image `supervise.py` runs `./manage.py db_worker` (the `default` queue)
+  the work is `apps.core.services.image_shrink`, run in a child process of its own under `IMAGE_SHRINK_MEMORY_MB`, see "To-do" >
+  "Shrinking images"; a burst of uploads queues ahead of Receipts' readings on this one worker; the container needs room for
+  the worker plus the larger of the two child budgets). In the deployed image `supervise.py` runs `./manage.py db_worker` (the `default` queue)
   *and* `./manage.py db_worker --queue-name receipts` as extra processes next to gunicorn (they
   install signal handlers, so they can't be threads); locally the `worker` and `worker-receipts`
   compose services run them. A task whose queue has no worker is never executed, so a new queue

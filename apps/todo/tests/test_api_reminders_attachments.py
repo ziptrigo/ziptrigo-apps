@@ -734,3 +734,42 @@ class TestAttachments:
         assert (
             get(client, f'/attachments/{attachment.pk}/url', bearer(other_user)).status_code == 404
         )
+
+
+class TestApiUploadsAreNotShrunk:
+    """Until the API says so (a `shrink` field, issue #403 PR 3) a file uploaded through it is left
+    as it is: its name, size and type don't change after `complete` answered. The website and
+    email intake follow the account's setting."""
+
+    def test_the_image_stays_as_uploaded_even_with_shrinking_on(
+        self, client, auth, funded_user, fake_storage, monkeypatch
+    ):
+        from ..services import attachments, shrinking
+        from .shrink_support import big_png
+
+        monkeypatch.setattr(shrinking, 'wanted', lambda requested, image_type: bool(requested))
+        assert get_account(funded_user).shrink_new_images is True
+        task = make_task(funded_user)
+        data = big_png()
+
+        started = post(
+            client,
+            f'/tasks/{task.number}/attachments',
+            auth,
+            {
+                'filename': 'big.png',
+                'size': len(data),
+                'content_type': 'image/png',
+                'checksum_sha256': b64_sha256(data),
+            },
+        )
+
+        assert started.status_code == 201
+        attachment = Attachment.objects.get(pk=started.json()['attachment_id'])
+        assert attachment.shrink_requested is False
+        fake_storage.seed(attachment_key(funded_user.pk, attachment.pk), data)
+        attachments.complete_upload(attachment)
+        attachment.refresh_from_db()
+        assert attachment.uploaded
+        assert attachment.shrink == {} and attachment.file_key == ''
+        assert attachment.filename == 'big.png' and attachment.size_bytes == len(data)

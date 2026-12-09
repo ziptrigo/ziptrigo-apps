@@ -21,7 +21,7 @@ class CoreConfig(AppConfig):
         # subscription. Registered in every process, unlike `checks` above.
         from django.contrib.auth.signals import user_logged_out
 
-        from . import push_checks  # noqa: F401
+        from . import image_shrink_checks, push_checks  # noqa: F401
 
         user_logged_out.connect(
             _forget_push_subscription, weak=False, dispatch_uid='core.push.logout'

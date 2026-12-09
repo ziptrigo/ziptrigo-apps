@@ -1137,6 +1137,20 @@ RECEIPTS_DOCUMENT_CPU_SECONDS = float(os.getenv('RECEIPTS_DOCUMENT_CPU_SECONDS',
 RECEIPTS_DOCUMENT_TIMEOUT_SECONDS = float(os.getenv('RECEIPTS_DOCUMENT_TIMEOUT_SECONDS', '60'))
 RECEIPTS_DOCUMENT_CHILD_USER = os.getenv('RECEIPTS_DOCUMENT_CHILD_USER', 'nobody')
 
+# Shrinking an image (issue #403: To-do's attachments, on the `receipts` queue's worker) decodes
+# files strangers can send, so `apps.core.services.image_shrink_child` runs the engine in a child
+# process under the same kind of budget as Receipts' documents: address space (Linux), CPU
+# seconds, a wall-clock timeout, an unprivileged user when the worker is root. A file over the
+# budget is refused for good; anything else that goes wrong is a failed shrink. Off under pytest:
+# unit tests run the engine in-process. `apps.core.image_shrink_checks` flags odd values.
+IMAGE_SHRINK_SANDBOX = os.getenv(
+    'IMAGE_SHRINK_SANDBOX', 'False' if _RUNNING_TOOLING else 'True'
+).lower() in ('true', '1')
+IMAGE_SHRINK_MEMORY_MB = int(os.getenv('IMAGE_SHRINK_MEMORY_MB', '1024'))
+IMAGE_SHRINK_CPU_SECONDS = float(os.getenv('IMAGE_SHRINK_CPU_SECONDS', '20'))
+IMAGE_SHRINK_TIMEOUT_SECONDS = float(os.getenv('IMAGE_SHRINK_TIMEOUT_SECONDS', '45'))
+IMAGE_SHRINK_CHILD_USER = os.getenv('IMAGE_SHRINK_CHILD_USER', 'nobody')
+
 # W-9 Tracker (issue #360, phase 3b) reads an uploaded W-9 with the same API key and base URL
 # (`apps.core.services.ai`), in the `receipts` queue's worker (the queue for slow document work).
 # `OPENAI_W9_MODEL` falls back to Receipts' model. Not in the prod required-secrets check: without

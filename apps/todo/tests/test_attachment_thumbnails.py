@@ -46,7 +46,7 @@ class TestRendering:
         html = page(web, task)
 
         assert html.count(MARKER) == 1
-        assert f'src="{thumb_url(attachment)}?v={attachment.size_bytes}"' in html
+        assert f'src="{thumb_url(attachment)}?v={attachment.cache_version}"' in html
         # Not a tab stop and hidden from assistive tech: "Open" is the keyboard path.
         assert 'tabindex="-1" aria-hidden="true"' in html
         assert 'alt=""' in html
@@ -119,7 +119,7 @@ class TestRendering:
         html = page(web, task)
 
         assert html.count(MARKER) == 1
-        assert f'src="{thumb_url(image)}?v={image.size_bytes}"' in html
+        assert f'src="{thumb_url(image)}?v={image.cache_version}"' in html
         assert thumb_url(pdf) not in html
 
     def test_the_task_list_does_not_show_a_comments_file_twice(
