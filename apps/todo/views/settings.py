@@ -11,12 +11,13 @@ from django.http import HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.csrf import ensure_csrf_cookie
-from django.views.decorators.http import require_http_methods
+from django.views.decorators.http import require_http_methods, require_POST
 
 from apps.accounts.http import AuthenticatedHttpRequest
 from apps.core.htmx import is_htmx
+from apps.core.services import retention
 
-from ..forms import SettingsForm
+from ..forms import SettingsForm, ShrinkSettingsForm
 from ..forms.reminder import UNITS as REMINDER_UNITS
 from ..models import DefaultView, MutedOverdue, ReminderChannel, SnoozeChoice, TodoSettings
 from ..services import (
@@ -32,6 +33,7 @@ from .common import (
     form_error_lines,
     free_line,
     limited,
+    message_response,
     refuse,
     render_page,
     validation_lines,
@@ -39,6 +41,7 @@ from .common import (
 from .inbox import inbox_context
 
 SLOT = '#settings-msg'
+SHRINK_SLOT = '#shrink-settings-msg'
 
 
 def _form_context(request: AuthenticatedHttpRequest, *, saved: bool = False) -> dict:
@@ -63,6 +66,17 @@ def _form_context(request: AuthenticatedHttpRequest, *, saved: bool = False) -> 
         'snooze_choices': SnoozeChoice.choices,
         'muted_overdue_choices': MutedOverdue.choices,
         'default_view_choices': DefaultView.choices,
+        **shrink_context(account),
+    }
+
+
+def shrink_context(account, *, saved: bool = False) -> dict:
+    """What the "Shrink new images" section needs: the account's choice and how long the site
+    keeps originals."""
+    return {
+        'shrink_new_images': account.shrink_new_images,
+        'original_retention_days': retention.retention_days(),
+        'shrink_saved': saved,
     }
 
 
@@ -105,3 +119,34 @@ def _save(request: AuthenticatedHttpRequest) -> HttpResponse:
         messages.success(request, 'Saved.')
         return redirect(fallback)
     return render(request, 'todo/partials/settings_form.html', _form_context(request, saved=True))
+
+
+@login_required
+@require_POST
+def settings_shrink(request: AuthenticatedHttpRequest) -> HttpResponse:
+    """`POST /todo/settings/shrink/`: save "Shrink new images" (issue #403), on change. Validated
+    first, then `TODO_EDIT_USER` is charged; a 422 into `#shrink-settings-msg`."""
+    fallback = reverse('todo:settings')
+    form = ShrinkSettingsForm(request.POST)
+    if not form.is_valid():
+        lines = form_error_lines(form)
+        if is_htmx(request):
+            return message_response(request, lines, retarget=SHRINK_SLOT)
+        for line in lines:
+            messages.error(request, line)
+        return redirect(fallback)
+    if (response := limited(request, 'TODO_EDIT_USER', retarget=SHRINK_SLOT)) is not None:
+        return response
+    account = get_account(request.user)
+    wanted = form.cleaned_data['shrink_new_images']
+    if account.shrink_new_images != wanted:
+        account.shrink_new_images = wanted
+        account.save(update_fields=['shrink_new_images'])
+    if not is_htmx(request):
+        messages.success(request, 'Saved.')
+        return redirect(fallback)
+    return render(
+        request,
+        'todo/partials/settings_shrink_form.html',
+        shrink_context(account, saved=True),
+    )

@@ -1,0 +1,53 @@
+{% load filenames attachment_ui %}
+{% comment %} One file of the task's list (`attachment_list.html`): name, size, and Download / Open / Rename / Remove, then what it says about
+   shrinking (`attachment_shrink.html`) and its thumbnail. Needs `task`, `attachment`, `attachments_can_rename` and `attachments_frozen`.
+   While its image is being shrunk the row fetches itself again every 3 s (`todo:attachment-row`) and swaps itself in place: the rest
+   of the list, and a Rename box open on another row, are untouched. {% endcomment %}
+{% attachment_shrink_info attachment task attachments_frozen polls|default:0 as shrink %}
+<li x-data="{ renaming: false }" class="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3"
+    {% if shrink.poll_url %}hx-get="{{ shrink.poll_url }}" hx-trigger="load delay:3s" hx-swap="outerHTML"{% endif %}>
+    <i class="fas {% if attachment.inline_type == 'application/pdf' %}fa-file-pdf{% elif attachment.inline_type %}fa-file-image{% else %}fa-file{% endif %} w-4 text-center text-sage-400" aria-hidden="true"></i>
+    <span x-show="!renaming" class="min-w-0 flex-1 break-words text-sm font-medium text-gray-900 dark:text-gray-100">{{ attachment.filename }}</span>
+    {% if attachments_can_rename %}
+    <form x-show="renaming" style="display: none" method="post" action="{% url 'todo:attachment-rename' attachment.pk %}"
+          hx-post="{% url 'todo:attachment-rename' attachment.pk %}" hx-target="#attachment-list" hx-swap="innerHTML"
+          hx-disabled-elt="find button[type='submit']" data-rename-attachment="{{ attachment.pk }}"
+          @keydown.escape="renaming = false; todoCancelEdit($el, '#attachment-msg')"
+          class="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+        {% csrf_token %}
+        <label for="attachment-name-{{ attachment.pk }}" class="sr-only">New name for {{ attachment.filename }}</label>
+        <span class="flex min-w-[12rem] flex-1 items-center gap-1">
+            <input id="attachment-name-{{ attachment.pk }}" name="filename" type="text" value="{{ attachment.filename|file_stem }}" maxlength="255" required
+                   autocomplete="off" x-effect="if (renaming) $nextTick(() => { $el.focus(); $el.select(); })"
+                   class="min-w-0 flex-1 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-2 py-1 text-sm">
+            {% if attachment.filename|file_extension %}<span class="text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap" data-file-extension>{{ attachment.filename|file_extension }}</span>{% endif %}
+        </span>
+        <button type="submit" aria-label="Save the new name" title="Save"
+                class="btn p-2 rounded-full hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"><i class="fas fa-check text-gray-500 dark:text-gray-400" aria-hidden="true"></i></button>
+        <button type="button" @click="renaming = false; todoCancelEdit($el.form, '#attachment-msg')" aria-label="Cancel renaming" title="Cancel"
+                class="btn p-2 rounded-full hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"><i class="fas fa-times text-gray-500 dark:text-gray-400" aria-hidden="true"></i></button>
+    </form>
+    {% endif %}
+    <span x-show="!renaming" class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">{{ attachment.size_bytes|filesizeformat }}</span>
+    <span x-show="!renaming" class="flex items-center gap-3 text-sm">
+        <a href="{% url 'todo:attachment-download' attachment.pk %}"
+           class="text-sage-600 dark:text-sage-300 hover:underline">Download</a>
+        {% if attachment.inline_type %}
+        <a href="{% url 'todo:attachment-download' attachment.pk %}?inline=1" target="_blank" rel="noopener noreferrer"
+           class="text-sage-600 dark:text-sage-300 hover:underline">Open</a>
+        {% endif %}
+        {% if attachments_can_rename %}
+        <button type="button" @click="renaming = true" aria-label="Rename {{ attachment.filename }}" data-rename-button="{{ attachment.pk }}"
+                class="text-sage-600 dark:text-sage-300 hover:underline">Rename</button>
+        {% endif %}
+        <button type="button" @click="show($el)"
+                data-url="{% url 'todo:attachment-delete' attachment.pk %}"
+                data-title="Remove file"
+                data-body="Remove {{ attachment.filename }} from this task? This can't be undone."
+                data-label="Remove"
+                aria-label="Remove {{ attachment.filename }}"
+                class="text-red-600 dark:text-red-400 hover:underline">Remove</button>
+    </span>
+    {% include 'todo/partials/attachment_shrink.html' with file=attachment shrink=shrink ctx='list' %}
+    {% include 'todo/partials/attachment_thumbnail.html' with file=attachment frozen=attachments_frozen %}
+</li>

@@ -67,6 +67,10 @@ def start_upload(request, number: int, payload: UploadStartSchema):
             declared_type=payload.content_type,
             checksum_sha256=payload.checksum_sha256,
             for_comment=payload.for_comment,
+            # The API's responses don't say a file was replaced by a WebP (its name, size and type
+            # change after `complete` answered), so its uploads are left as they are until the
+            # schema grows a `shrink` field (issue #403, PR 3).
+            shrink=False,
         )
     return 201, {
         'attachment_id': ticket.attachment.pk,

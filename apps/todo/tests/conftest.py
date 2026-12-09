@@ -37,6 +37,18 @@ def fake_title_parser(monkeypatch) -> FakeTitleParser:
     return fake
 
 
+@pytest.fixture(autouse=True)
+def _no_auto_shrink(request, monkeypatch):
+    """Shrinking an image attachment after its upload (issue #403) is off for every test unless it
+    is marked `@pytest.mark.auto_shrink`: it changes a file's key, name, type and size, which tests
+    about something else check. The shrink itself (by hand, or by calling the service) is always
+    available."""
+    if request.node.get_closest_marker('auto_shrink') is None:
+        from ..services import shrinking
+
+        monkeypatch.setattr(shrinking, 'wanted', lambda requested, image_type: False)
+
+
 @pytest.fixture
 def sent_emails(monkeypatch):
     """Capture what the To-do emails hand to `send_email` instead of sending anything."""

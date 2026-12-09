@@ -27,8 +27,14 @@ list, a refusal a 422 into `#attachment-msg`. A comment's files are renamed from
 edit form instead.
 
 Downloading redirects to a short-lived presigned URL (`?inline=1` for "Open", honoured only for a
-sniffed image or PDF); removing is a plain POST from the shared confirmation modal, redirecting
-back with a flash message.
+sniffed image or PDF; `?original=1` for the kept original of a shrunk image); removing is a plain
+POST from the shared confirmation modal, redirecting back with a flash message.
+
+Shrinking (issue #403): `start` takes an optional `shrink` (the upload's "Shrink images" box; left
+out it follows the account's setting). `POST /todo/attachments/<id>/shrink/` (the row's Shrink,
+`TODO_SHRINK_USER`, charged after every refusal that needs no write) and `.../shrink/undo/` answer
+the re-rendered list for htmx (`ctx=list`), else a flash and a redirect back; a pending file's row
+asks `GET /todo/attachments/<id>/row/` every 3 seconds until it is done.
 """
 
 import json
@@ -48,7 +54,7 @@ from apps.core.htmx import hx_redirect, is_htmx
 from apps.core.json_numbers import whole_number
 
 from ..models import Attachment, Task, TodoSettings
-from ..services import attachments, get_account
+from ..services import attachments, get_account, shrinking
 from ..services.errors import AccountFrozenError
 from ..services.storage import GET_URL_EXPIRES_SECONDS
 from .common import (
@@ -69,20 +75,29 @@ MSG_SLOT = '#attachment-msg'
 def attachments_context(request: AuthenticatedHttpRequest, task: Task) -> dict:
     """What `todo/partials/attachments.html` needs: the task's uploaded attachments, and whether
     this task takes new ones."""
-    config = TodoSettings.load()
-    account = get_account(request.user)
     return {
-        'task': task,
         'attachments': list(
             Attachment.objects.filter(task=task, uploaded=True, for_comment=False).order_by(
                 'created_at', 'id'
             )
         ),
+        **_flags(request, task),
+    }
+
+
+def _flags(request: AuthenticatedHttpRequest, task: Task) -> dict:
+    """What the attachment partials need besides the files themselves."""
+    config = TodoSettings.load()
+    account = get_account(request.user)
+    return {
+        'task': task,
         'attachments_can_upload': not task.is_trashed and not task.is_completed,
         'attachments_can_rename': not task.is_trashed,
         'attachments_frozen': account.is_frozen,
         'attachments_max_bytes': config.max_attachment_bytes,
         'attachments_max_files': config.max_attachments_per_task,
+        'attachments_shrink_default': account.shrink_new_images,
+        'comment_files_frozen': account.is_frozen,
     }
 
 
@@ -131,6 +146,8 @@ def attachment_start(request: AuthenticatedHttpRequest, number: int) -> HttpResp
             declared_type=str(body.get('content_type', '')),
             checksum_sha256=str(body.get('checksum_sha256', '')),
             for_comment=body.get('for_comment') is True,
+            # The upload's "Shrink images" box; anything but true/false follows the account.
+            shrink=body['shrink'] if isinstance(body.get('shrink'), bool) else None,
         )
     except AccountFrozenError as exc:
         return _frozen_response(exc)
@@ -241,18 +258,25 @@ def attachment_list(request: AuthenticatedHttpRequest, number: int) -> HttpRespo
 @login_required
 @require_GET
 def attachment_download(request: AuthenticatedHttpRequest, attachment_id: str) -> HttpResponse:
-    """Redirect to a fresh presigned URL (`?inline=1` to show it in the browser). While storage is
-    frozen: back to the task, with a message."""
+    """Redirect to a fresh presigned URL (`?inline=1` to show it in the browser, `?original=1` for
+    the kept original of a shrunk image). While storage is frozen, or when no original is kept
+    any more: back to the task, with a message."""
     if (response := limited(request, 'TODO_DOWNLOAD_USER')) is not None:
         return response
     attachment = _owned_attachment(request, attachment_id)
     task_url = reverse('todo:task', args=[attachment.task.number])
+    original = request.GET.get('original') == '1'
     try:
-        url = attachments.download_url(attachment, inline=request.GET.get('inline') == '1')
+        url = attachments.download_url(
+            attachment, inline=request.GET.get('inline') == '1', original=original
+        )
     except AccountFrozenError as exc:
         messages.error(request, exc.messages[0])
         return redirect(task_url)
     except ValidationError as exc:
+        if original:
+            messages.error(request, exc.messages[0])
+            return redirect(task_url)
         raise Http404(exc.messages[0]) from exc
     response = redirect(url)
     response['Cache-Control'] = 'no-store, private'
@@ -337,3 +361,86 @@ def attachment_rename(request: AuthenticatedHttpRequest, attachment_id: str) -> 
         return redirect(task_url)
     context = attachments_context(request, task) | {'attachments_clear_msg': True}
     return render(request, 'todo/partials/attachment_list.html', context)
+
+
+# -- Shrinking (issue #403) -------------------------------------------------------------------
+
+
+def _back(attachment: Attachment) -> str:
+    """Where a plain (non-htmx) action on a file goes back to: the task page, at the comment the
+    file belongs to."""
+    url = reverse('todo:task', args=[attachment.task.number])
+    return f'{url}#comment-{attachment.comment_id}' if attachment.comment_id else url
+
+
+def _after_shrink_action(
+    request: AuthenticatedHttpRequest, attachment: Attachment, message: str
+) -> HttpResponse:
+    """The answer of a successful shrink or undo: the re-rendered list of the task's files for
+    htmx from that list (`ctx=list`), else a flash message and a redirect back."""
+    if is_htmx(request) and request.POST.get('ctx') == 'list':
+        context = attachments_context(request, attachment.task) | {'attachments_clear_msg': True}
+        return render(request, 'todo/partials/attachment_list.html', context)
+    messages.success(request, message)
+    return hx_redirect(request, _back(attachment))
+
+
+@login_required
+@require_POST
+def attachment_shrink(request: AuthenticatedHttpRequest, attachment_id: str) -> HttpResponse:
+    """The row's **Shrink** button: queue the shrink of one image (`services.shrinking`). Every
+    refusal that needs no write comes first, then `TODO_SHRINK_USER` (120 an hour) is charged, so
+    a refused request spends none of it; a 422 into `#attachment-msg`."""
+    attachment = _owned_attachment(request, attachment_id)
+    back = _back(attachment)
+    try:
+        shrinking.check_shrink(attachment, attachment.task)
+    except ValidationError as exc:
+        return refuse(request, validation_lines(exc), retarget=MSG_SLOT, fallback=back)
+    if (response := limited(request, 'TODO_SHRINK_USER', retarget=MSG_SLOT)) is not None:
+        return response
+    try:
+        shrinking.request_shrink(attachment)
+    except ValidationError as exc:
+        return refuse(request, validation_lines(exc), retarget=MSG_SLOT, fallback=back)
+    attachment.refresh_from_db()
+    return _after_shrink_action(request, attachment, 'Shrinking the file. This takes a moment.')
+
+
+@login_required
+@require_POST
+def attachment_shrink_undo(request: AuthenticatedHttpRequest, attachment_id: str) -> HttpResponse:
+    """Put the kept original of a shrunk image back. No rate limit: one owner-only write of one
+    row. Allowed while storage is frozen (it only lowers what is stored)."""
+    attachment = _owned_attachment(request, attachment_id)
+    back = _back(attachment)
+    try:
+        shrinking.undo(attachment)
+    except ValidationError as exc:
+        return refuse(request, validation_lines(exc), retarget=MSG_SLOT, fallback=back)
+    attachment.refresh_from_db()
+    return _after_shrink_action(request, attachment, 'The original file is back.')
+
+
+@login_required
+@require_GET
+def attachment_row(request: AuthenticatedHttpRequest, attachment_id: str) -> HttpResponse:
+    """One file's row, fetched by a row whose shrink is pending until it is done (`polls` counts
+    the asks, capped). Opened directly it goes to the task page. Nothing is written, so no rate
+    limit and no `taskChanged`."""
+    attachment = _owned_attachment(request, attachment_id)
+    task = attachment.task
+    if not is_htmx(request):
+        return redirect(_back(attachment))
+    try:
+        polls = max(int(request.GET.get('polls', '0')), 0)
+    except ValueError:
+        polls = 0
+    context = _flags(request, task) | {'polls': polls}
+    if attachment.for_comment:
+        return render(
+            request, 'todo/partials/comment_file_row.html', context | {'file': attachment}
+        )
+    return render(
+        request, 'todo/partials/attachment_row.html', context | {'attachment': attachment}
+    )

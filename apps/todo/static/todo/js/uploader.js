@@ -18,6 +18,11 @@
  * else -- in particular the body is a type-less Blob so no Content-Type is sent, which would
  * otherwise need to be allowed by the bucket's CORS rules.
  *
+ * Images can be shrunk once uploaded (issue #403): `options.getShrink()` returns the state of the area's
+ * "Shrink images" box (true or false; undefined sends nothing, so the account's setting applies). It is read
+ * when the file is added (picked, dropped or pasted), so unticking the box afterwards does not change a file
+ * already waiting, and the answer travels as `shrink` in step 1.
+ *
  * Rows for the uploads in flight are built into `options.listEl`; when a file lands,
  * `options.onUploaded(item, data)` decides what happens to its row (`item.row.li`). A refusal
  * (size, the cap, a frozen account) is shown on the row, with a "Top up" link when the storage is
@@ -201,12 +206,14 @@
                 const checksum = await sha256Base64(item.file);
                 if (item.cancelled) return;
 
-                const started = await postWithRetry(item, options.startUrl, Object.assign({
+                const body = Object.assign({
                     name: item.file.name,
                     size: item.file.size,
                     content_type: item.file.type,
                     checksum_sha256: checksum,
-                }, options.startExtra || {}));
+                }, options.startExtra || {});
+                if (typeof item.shrink === 'boolean') body.shrink = item.shrink;
+                const started = await postWithRetry(item, options.startUrl, body);
                 if (started.response.ok) item.attachmentId = started.data.attachment_id;
                 if (item.cancelled) {
                     cancelOnServer(item);
@@ -271,6 +278,7 @@
                 const item = {
                     file: file, row: createRow(file), done: false, cancelled: false, xhr: null,
                     attachmentId: null, putDone: false, completed: false,
+                    shrink: options.getShrink ? options.getShrink() : undefined,
                 };
                 items.push(item);
                 item.row.cancel.addEventListener('click', function () {

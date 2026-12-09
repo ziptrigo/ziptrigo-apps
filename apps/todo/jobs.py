@@ -11,7 +11,7 @@ from django.utils import timezone
 from apps.billing.services import get_storage_price_per_gb_per_day
 
 from .models import TodoAccount
-from .services import attachments, exports, inbound, reminders, tasks
+from .services import attachments, exports, inbound, reminders, shrinking, tasks
 from .services.metering import meter_account, resume
 
 logger = logging.getLogger(__name__)
@@ -97,3 +97,19 @@ def retry_exports() -> None:
     retry is due), and fail and refund one whose attempts are spent. See
     `services.exports.resume_stalled`."""
     exports.resume_stalled()
+
+
+def purge_kept_originals() -> None:
+    """Daily: delete the originals of shrunk images whose "Keep originals for" days have passed
+    (issue #403, `services.shrinking.purge_expired_originals`). Errors propagate."""
+    deleted = shrinking.purge_expired_originals()
+    if deleted:
+        logger.info('Deleted %d kept original image(s).', deleted)
+
+
+def resume_shrinks() -> None:
+    """Every 5 minutes: queue again the image shrinks whose task was lost, a file left `pending`
+    for over 15 minutes (`services.shrinking.resume_stale_pending`). Errors propagate."""
+    resumed = shrinking.resume_stale_pending()
+    if resumed:
+        logger.info('Queued %d lost image shrink(s) again.', resumed)

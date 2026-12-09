@@ -136,6 +136,15 @@ class TodoAccount(models.Model):
             '`*@domain` wildcards, lowercase. Empty accepts anyone.',
         ),
     )
+    shrink_new_images = cast(
+        bool,
+        models.BooleanField(
+            default=True,
+            db_default=True,
+            help_text='New image files are shrunk after upload (issue #403): the preset of the '
+            '"Shrink images" box on the upload areas, and what emailed files follow.',
+        ),
+    )
     month_key = cast(
         str,
         models.CharField(

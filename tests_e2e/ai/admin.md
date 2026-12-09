@@ -1340,5 +1340,19 @@ ADM-40, or ones made in the shell).
 | 1 | `/admin/receipts/receipt/`, filter **By shrink**. | Choices Shrunk, Kept as it was (too little gain), Could not be shrunk, Shrink undone, Waiting to be shrunk, Never shrunk; each lists only the receipts whose first page is in that state. |
 | 2 | Open the merged receipt. | The **Receipt pages** table has a **Shrink** column (`Shrunk` for page 2) and **Kept until**; still no object key. |
 | 3 | `/admin/receipts/receiptsaccount/`. | A column **Shrink new files** and no retention column (how long originals are kept is the site's). |
-| 4 | `/admin/core/coresettings/` (issue #403: the setting is the site's, for every app that shrinks files, so it moved here from the Receipts settings). | A field **Keep originals for (days)** (30) whose help says `WARNING: 0 deletes each original as soon as its file is shrunk, with no undo.`, and right under it **Confirm deleting originals**. Changing it to `0`, or to fewer days that put some kept originals (in any app) past their date, without the box is refused, with it saved; while it is 0 the page shows a yellow warning `Keep originals for is 0 days: ...` (RCPT-97 has the steps). Put it back to `30`. |
+| 4 | `/admin/core/coresettings/` (issue #403: the setting is the site's, for every app that shrinks files, so it moved here from the Receipts settings). | A field **Keep originals for (days)** (30) whose help says `WARNING: 0 deletes each original as soon as its file is shrunk, with no undo.`, and right under it **Confirm deleting originals**. Changing it to `0`, or to fewer days that put some kept originals (in any app, To-do's images included: ADM-80) past their date, without the box is refused, with it saved; while it is 0 the page shows a yellow warning `Keep originals for is 0 days: ...` (RCPT-97 has the steps). Put it back to `30`. |
 | 5 | `/admin/receipts/receiptssettings/`. | **No** **Keep originals for (days)** field and no **Confirm deleting originals** box; a read-only line **Keep originals for** reads `30 days: set on the Core settings page, for every app.` with a link to `/admin/core/coresettings/` (it follows the number set there). |
+
+### ADM-80 Shrunk images in the To-do admin, and the one retention setting
+
+**Purpose:** what shrinking a task's images came to is visible read-only, without any object key, and "Keep originals for" on the Core
+settings page covers To-do too (issue #403).
+**Preconditions:** Session A (`qa.admin`); TODO-84 to TODO-88 done (a shrunk image, one left as it was, one refused, one undone).
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | `/admin/todo/attachment/`. | Columns **Shrink** (`Shrunk`, `Kept as it was (not smaller)`, `Not shrinkable (animated, too big, ...)`, `Failed`, `Shrink undone` or `-`) and **Kept until**; the filter **By shrink** offers the same states plus **Never tried**, and each lists only those files. |
+| 2 | Open a shrunk attachment. | Read-only; it shows the sizes, the shrink report and the kept original's name, type, size and date, but **no** object key (neither `File key` nor `Kept file key`). |
+| 3 | `/admin/todo/todoaccount/`. | A column **Shrink new images** (a tick for accounts where it is on). |
+| 4 | `/admin/core/coresettings/`: change **Keep originals for (days)** from 30 to 10. | The message counts the kept originals moved across **both apps** (To-do's included); the **Kept until** of a shrunk attachment in step 1 moved 20 days earlier. Put it back to 30 (it moves them forward again). |
+| 5 | Set it to 0 without the box, then with it (as in ADM-79 step 4). | The refusal and the warning count To-do's kept originals too; after saving with the box, the next run of `todo.purge_kept_originals` (TODO-88 step 5) deletes the originals of every shrunk image. Put it back to 30. |

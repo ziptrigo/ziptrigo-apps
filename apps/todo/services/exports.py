@@ -132,6 +132,7 @@ def select_rows(user: User, start: datetime | None, end: datetime | None) -> lis
         'size_bytes',
         'filename',
         'created_at',
+        'file_key',
     )
     return [
         ExportRow(
@@ -141,7 +142,7 @@ def select_rows(user: User, start: datetime | None, end: datetime | None) -> lis
             task_number=number,
             task_title=title,
             project=project or '',
-            file_key=attachment_key(user.pk, attachment_id),
+            file_key=file_key or attachment_key(user.pk, attachment_id),
             size_bytes=size_bytes,
             file_name=filename,
             created_at=created_at,
@@ -156,6 +157,7 @@ def select_rows(user: User, start: datetime | None, end: datetime | None) -> lis
             size_bytes,
             filename,
             created_at,
+            file_key,
         ) in queryset.iterator(chunk_size=1000)
     ]
 

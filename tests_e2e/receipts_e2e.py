@@ -22,6 +22,7 @@ class E2EConfig(AppConfig):
         # W-9 Tracker reads an uploaded W-9 with the AI: a fake scripted by the file's text.
         install_w9_reader()
         _start_accounts_without_auto_shrink()
+        _start_todo_accounts_without_auto_shrink()
         if settings.E2E_SERVICES == 'real':
             # Postgres, Floci and SMTP/IMAP (`real_services.py`); the storages build themselves
             # from the settings, which point every product at the e2e bucket.
@@ -68,3 +69,21 @@ def _start_accounts_without_auto_shrink() -> None:
             ReceiptsAccount.objects.filter(pk=instance.pk).update(shrink_new_files=False)
 
     post_save.connect(off, sender=ReceiptsAccount, weak=False, dispatch_uid='e2e_no_auto_shrink')
+
+
+def _start_todo_accounts_without_auto_shrink() -> None:
+    """A To-do account made on this server starts with "Shrink new images" off (issue #403),
+    unlike a real one: the shrink turns an uploaded image into a WebP with another name and size,
+    which the other browser tests and AI plan cases check. The cases about shrinking turn it on
+    (the box of the upload area, or the setting)."""
+    from django.db.models.signals import post_save
+
+    from apps.todo.models import TodoAccount
+
+    def off(sender, instance, created, **kwargs):
+        if created:
+            TodoAccount.objects.filter(pk=instance.pk).update(shrink_new_images=False)
+
+    post_save.connect(
+        off, sender=TodoAccount, weak=False, dispatch_uid='e2e_no_auto_shrink_todo_images'
+    )

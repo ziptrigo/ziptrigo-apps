@@ -28,6 +28,14 @@ class TodoConfig(AppConfig):
             )
         )
 
+        # How long originals of shrunk images are kept is core's setting; core moves the dates of
+        # the originals kept here when it changes (it can't import a product).
+        from apps.core import kept_originals
+
+        from .services.shrinking import KEPT_ORIGINALS
+
+        kept_originals.register(KEPT_ORIGINALS)
+
         self._register_jobs()
         self._connect_signals()
         self._register_push_answers()
@@ -82,6 +90,30 @@ class TodoConfig(AppConfig):
                 ),
                 interval=timedelta(hours=1),
                 lease=timedelta(minutes=30),
+            )
+        )
+        register_job(
+            JobSpec(
+                name='todo.purge_kept_originals',
+                func=jobs.purge_kept_originals,
+                description=(
+                    'Deletes the original files of shrunk images once the site\'s "Keep '
+                    'originals for" days have passed (their storage stops being billed).'
+                ),
+                interval=timedelta(hours=24),
+                lease=timedelta(hours=1),
+            )
+        )
+        register_job(
+            JobSpec(
+                name='todo.resume_shrinks',
+                func=jobs.resume_shrinks,
+                description=(
+                    'Queues again the image shrinks that were never run: a file left '
+                    '"Shrinking" for over 15 minutes.'
+                ),
+                interval=timedelta(minutes=5),
+                lease=timedelta(minutes=10),
             )
         )
         register_job(

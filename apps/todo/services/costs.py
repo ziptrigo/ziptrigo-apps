@@ -52,6 +52,11 @@ def cost_section(user: User) -> CostSection:
             f'{config.export_retention_days} days.',
         ),
         free(
+            'Shrink images to save storage',
+            'Smaller WebP copies of new images, if you leave "Shrink images" ticked. The original is '
+            'billed as storage while it is kept.',
+        ),
+        free(
             'Projects, reading dates from a title, reminders, comments, search, saved filters '
             'and exporting your tasks to a spreadsheet'
         ),

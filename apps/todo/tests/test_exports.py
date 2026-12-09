@@ -18,7 +18,7 @@ from openpyxl import load_workbook
 from apps.accounts.models import User
 from apps.billing.models import CreditTransaction, CreditTransactionType
 from apps.billing.services import InsufficientCreditsError, get_balance
-from apps.core.models import Notification
+from apps.core.models import CoreSettings, Notification
 from apps.core.services import exports as engine
 from apps.core.services.export_errors import ExportStillBuildingError
 
@@ -35,7 +35,7 @@ from ..models import (
     TodoExportPart,
     TodoSettings,
 )
-from ..services import emails
+from ..services import emails, shrinking
 from ..services import exports as svc
 from ..services.errors import AccountFrozenError
 from ..services.export_plan import DOWNLOAD_PREFIX
@@ -47,6 +47,7 @@ from ..services.exports import (
 )
 from ..services.storage import attachment_key, export_key, export_prefix, user_prefix
 from .factories import created, make_attachment, make_comment, make_task, utc
+from .shrink_support import big_attachment
 
 pytestmark = [pytest.mark.django_db, pytest.mark.unit]
 
@@ -907,6 +908,93 @@ class TestBuild:
 
 
 # -- Failures and refunds -----------------------------------------------------------------------
+
+
+class TestShrunkImages:
+    """An image shrunk under issue #403 has a new key, name and size and a kept original: the
+    export follows the row, never the default key made from the ids."""
+
+    @staticmethod
+    def shrink(attachment, django_capture_on_commit_callbacks):
+        Attachment.objects.filter(pk=attachment.pk).update(**shrinking.pending_fields())
+        with django_capture_on_commit_callbacks(execute=True):
+            assert (
+                shrinking.shrink_attachment(attachment.pk, attachment.object_key)
+                == shrinking.SHRUNK
+            )
+        attachment.refresh_from_db()
+
+    @pytest.fixture
+    def image(self, funded_user, fake_storage):
+        task = make_task(funded_user, number=7100, title='Whiteboard')
+        return big_attachment(task, fake_storage, filename='board.png')
+
+    def test_a_shrunk_image_is_exported_as_the_webp_it_is_now(
+        self, funded_user, image, fake_storage, django_capture_on_commit_callbacks
+    ):
+        original = fake_storage.objects[image.object_key]
+        self.shrink(image, django_capture_on_commit_callbacks)
+        assert image.kept_file_key  # the original is kept, and is not exported
+
+        export = make_export(funded_user)
+        build_all(export)
+
+        export.refresh_from_db()
+        assert export.status == ExportStatus.READY and export.skipped_count == 0
+        item = export.items.get()
+        assert item.path == 'No project/7100 - Whiteboard/board.webp'
+        assert item.size_bytes == image.size_bytes and item.file_key == image.file_key
+        archive = zip_of(fake_storage, export, 1)
+        assert archive.read(item.path) == fake_storage.objects[image.file_key]
+        assert archive.read(item.path) != original
+        assert 'board.png' not in ' '.join(archive.namelist())
+
+    def test_it_is_the_same_once_the_original_is_gone(
+        self, funded_user, image, fake_storage, django_capture_on_commit_callbacks
+    ):
+        self.shrink(image, django_capture_on_commit_callbacks)
+        with django_capture_on_commit_callbacks(execute=True):
+            assert shrinking.delete_kept(image.pk, force=True)
+        image.refresh_from_db()
+        assert not image.kept_file_key
+
+        export = make_export(funded_user)
+        build_all(export)
+
+        export.refresh_from_db()
+        assert export.status == ExportStatus.READY and export.skipped_count == 0
+        assert export.items.get().path.endswith('board.webp')
+        assert get_balance(funded_user) == 100 - PRICE
+
+    def test_a_shrink_between_planning_and_building_exports_the_original_while_it_is_kept(
+        self, funded_user, image, fake_storage, django_capture_on_commit_callbacks
+    ):
+        original = fake_storage.objects[image.object_key]
+        export = make_export(funded_user)  # planned with the original's key and size
+        self.shrink(image, django_capture_on_commit_callbacks)
+
+        build_all(export)
+
+        export.refresh_from_db()
+        assert export.status == ExportStatus.READY and export.skipped_count == 0
+        [name] = [n for n in zip_of(fake_storage, export, 1).namelist() if n != 'tasks.xlsx']
+        assert name.endswith('board.png')
+        assert zip_of(fake_storage, export, 1).read(name) == original
+
+    def test_a_shrink_with_no_days_before_building_skips_the_file_and_refunds_it(
+        self, funded_user, image, fake_storage, django_capture_on_commit_callbacks
+    ):
+        CoreSettings.load()
+        CoreSettings.objects.filter(pk=1).update(original_retention_days=0)
+        export = make_export(funded_user)
+        self.shrink(image, django_capture_on_commit_callbacks)  # the original goes at once
+
+        build_all(export)
+
+        export.refresh_from_db()
+        assert export.status == ExportStatus.READY
+        assert export.skipped_count == 1 and export.refunded_credits == PRICE
+        assert get_balance(funded_user) == 100
 
 
 class TestFailure:
