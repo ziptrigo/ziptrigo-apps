@@ -31,6 +31,7 @@ TYPE_EXTENSIONS = {
 }
 TYPE_BROWSER_TYPES = {'image/heic': ('image/heic', 'image/heif')}
 #: The longest the originals of shrunk files can be kept: the site's setting is core's now.
+#: Goes, with `ReceiptsSettings.original_retention_days`, in the follow-up release that drops it.
 MAX_RETENTION_DAYS = CORE_MAX_RETENTION_DAYS
 
 

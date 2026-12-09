@@ -10,7 +10,7 @@ kept now in every app, so it stays "when it was shrunk + the days".
 from datetime import datetime, timedelta
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import connection, transaction
 from django.utils import timezone
 
 from apps.core import kept_originals
@@ -23,6 +23,26 @@ RETENTION_MESSAGE = f'Keep originals for 0 to {MAX_RETENTION_DAYS} days.'
 def retention_days() -> int:
     """The site's "Keep originals for" now."""
     return CoreSettings.load().original_retention_days
+
+
+def locked_retention_days() -> int:
+    """The site's "Keep originals for", read for computing a `kept_until` **inside the caller's
+    transaction**: every app that stores a `kept_until` (Receipts now, To-do in PR 2) must use this
+    and not `retention_days()`.
+
+    On PostgreSQL the core row is read `FOR SHARE`: shrinks don't block each other, but one waits
+    for a `set_retention` in progress (which holds `FOR UPDATE` and shifts only the rows it can
+    see), and `set_retention` waits for shrinks that already read the old days, so a `kept_until`
+    is never written from the old number after the shift ran. Elsewhere (SQLite has no row locks)
+    it is a plain read.
+    """
+    CoreSettings.load()  # Make sure the row exists (outside the lock).
+    if connection.vendor != 'postgresql':
+        return retention_days()
+    table = connection.ops.quote_name(CoreSettings._meta.db_table)  # ty: ignore[missing-attribute]
+    with connection.cursor() as cursor:
+        cursor.execute(f'SELECT original_retention_days FROM {table} WHERE id = 1 FOR SHARE')
+        return int(cursor.fetchone()[0])
 
 
 def kept_original_count() -> int:
@@ -67,4 +87,8 @@ def set_retention(days: int) -> int | None:
         config.original_retention_days = days
         config.save(update_fields=['original_retention_days'])
         delta = timedelta(days=shift)
-        return sum(use.shift(delta) for use in kept_originals.registered())
+        moved = sum(use.shift(delta) for use in kept_originals.registered())
+        for use in kept_originals.registered():
+            if use.days_changed is not None:
+                use.days_changed(days)
+        return moved

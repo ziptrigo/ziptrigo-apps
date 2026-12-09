@@ -17,6 +17,6 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='coresettings',
             name='original_retention_days',
-            field=models.PositiveSmallIntegerField(db_default=30, default=30, help_text='How long the original of a shrunk file is kept so its owner can undo the shrink, in every app that shrinks files (Receipts now, To-do next; 0 to 365). WARNING: 0 deletes each original as soon as its file is shrunk, with no undo. A change also moves the date of every original kept now, so lowering it deletes the ones whose new date has passed at the next daily run.', validators=[django.core.validators.MaxValueValidator(365)], verbose_name='Keep originals for (days)'),
+            field=models.PositiveSmallIntegerField(db_default=30, default=30, help_text='How long the original of a shrunk file is kept so its owner can undo the shrink, in every app that shrinks files (0 to 365). WARNING: 0 deletes each original as soon as its file is shrunk, with no undo. A change also moves the date of every original kept now, so lowering it deletes the ones whose new date has passed at the next daily run.', validators=[django.core.validators.MaxValueValidator(365)], verbose_name='Keep originals for (days)'),
         ),
     ]

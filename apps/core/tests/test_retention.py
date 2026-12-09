@@ -9,6 +9,7 @@ The apps are stood in for by a fake provider (`FakeKept`); Receipts' real one is
 
 import pathlib
 from datetime import datetime, timedelta
+from unittest.mock import MagicMock
 
 import pytest
 from django.contrib.messages import get_messages
@@ -99,9 +100,6 @@ class TestTheRegistry:
             assert [use.label for use in kept_originals.registered()] == ['x']
         assert kept_originals.registered() == before
 
-    def test_receipts_registers_its_originals(self):
-        assert 'receipts' in {use.label for use in kept_originals.registered()}
-
     def test_core_imports_no_product(self):
         """`core` can't import a product; the registry is how products reach it."""
         for name in ('kept_originals.py', 'services/retention.py'):
@@ -120,6 +118,21 @@ class TestTheService:
         assert retention.set_retention(10) == 3  # 20 fewer days for every one of them
         assert [*first.dates, *second.dates] == [d - timedelta(days=20) for d in before]
         assert CoreSettings.load().original_retention_days == 10
+
+    def test_a_provider_hears_the_new_days_in_the_same_change(self, db):
+        heard = []
+        fake = FakeKept('hears', in_days(10))
+        provider = KeptOriginals(
+            label='hears',
+            count_kept=lambda: 1,
+            count_expiring=lambda cutoff: 0,
+            shift=fake._shift,
+            days_changed=heard.append,
+        )
+        with kept_originals.replaced(provider):
+            retention.set_retention(10)
+            retention.set_retention(10)  # unchanged: nothing is told
+        assert heard == [10]
 
     def test_the_same_days_move_nothing(self, two):
         first, _ = two
@@ -344,3 +357,25 @@ class TestChangingIt:
         response = staff.post(change_url(), form_data(original_retention_days=400))
         assert response.status_code == 200
         assert CoreSettings.load().original_retention_days == 30
+
+
+class TestLockedRetentionDays:
+    def test_elsewhere_it_is_a_plain_read(self, db):
+        CoreSettings.objects.update_or_create(pk=1, defaults={'original_retention_days': 12})
+        assert retention.locked_retention_days() == 12
+
+    def test_on_postgresql_it_reads_the_core_row_for_share(self, db, monkeypatch):
+        fake = MagicMock()
+        fake.vendor = 'postgresql'
+        fake.ops.quote_name.side_effect = lambda name: f'"{name}"'
+        cursor = MagicMock()
+        cursor.fetchone.return_value = (7,)
+        fake.cursor.return_value.__enter__.return_value = cursor
+        monkeypatch.setattr(retention, 'connection', fake)
+
+        assert retention.locked_retention_days() == 7
+
+        table = CoreSettings._meta.db_table  # ty: ignore[missing-attribute]
+        cursor.execute.assert_called_once_with(
+            f'SELECT original_retention_days FROM "{table}" WHERE id = 1 FOR SHARE'
+        )

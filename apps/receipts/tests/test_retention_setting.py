@@ -87,6 +87,21 @@ class TestReceiptsFollowsTheSetting:
         assert kept.kept_until == before - timedelta(days=20)
         assert abs(Other.dates[0] - (timezone.now() - timedelta(days=10))) < timedelta(minutes=1)
 
+    def test_the_unused_receipts_column_follows_the_core_value(self, kept):
+        ReceiptsSettings.load()
+        with kept_originals.replaced(shrinking.KEPT_ORIGINALS):
+            retention.set_retention(12)
+        assert ReceiptsSettings.load().original_retention_days == 12
+
+    def test_a_shrink_reads_the_days_with_the_locking_read(self, make_receipt, monkeypatch):
+        seen = []
+        monkeypatch.setattr(shrinking, 'locked_retention_days', lambda: seen.append(1) or 3)
+        receipt = make_receipt(data=shrink_samples.clean_photo(), status=ReceiptStatus.PROCESSED)
+        shrinking.shrink_page(receipt.pk, 1)
+        receipt.refresh_from_db()
+        assert seen
+        assert receipt.kept_until - receipt.updated_at < timedelta(days=4)
+
     def test_the_core_page_moves_the_receipts_originals(self, staff, kept):
         before = kept.kept_until
         response = staff.post(core_url(), core_form(original_retention_days=10))

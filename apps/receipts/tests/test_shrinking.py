@@ -331,7 +331,7 @@ class TestRetention:
         merged = merging.merge_receipts(funded_user, [first.pk, second.pk])
         shrinking.shrink_page(merged.pk, 2)
         before = photo_receipt.kept_until
-        with django_assert_max_num_queries(8):  # one UPDATE per table, however many rows
+        with django_assert_max_num_queries(10):  # one UPDATE per table + the mirror, not per row
             assert retention.set_retention(5) == 2  # the two kept originals moved
         photo_receipt.refresh_from_db()
         assert photo_receipt.kept_until == before - timedelta(days=25)

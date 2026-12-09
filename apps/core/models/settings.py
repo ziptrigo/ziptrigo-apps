@@ -19,9 +19,11 @@ MAX_RETENTION_DAYS = 365
 
 
 class CoreSettings(models.Model):
-    """Singleton admin-editable settings for cross-app `core` functionality (issue #58): today
-    just the knobs `apps.core.services.email_verification` reads on every call. Always the row
-    with `pk=1`; use `CoreSettings.load()`. Mirrors `apps.file_transfer.models.FileTransferSettings`.
+    """Singleton admin-editable settings for cross-app `core` functionality: the knobs
+    `apps.core.services.email_verification` reads on every call (issue #58) and how long the
+    original of a shrunk file is kept, for every app that shrinks files (issue #403, see
+    `apps.core.services.retention`). Always the row with `pk=1`; use `CoreSettings.load()`.
+    Mirrors `apps.file_transfer.models.FileTransferSettings`.
     """
 
     objects: ClassVar['models.Manager']
@@ -87,7 +89,7 @@ class CoreSettings(models.Model):
             validators=[MaxValueValidator(MAX_RETENTION_DAYS)],
             verbose_name='Keep originals for (days)',
             help_text='How long the original of a shrunk file is kept so its owner can undo the '
-            'shrink, in every app that shrinks files (Receipts now, To-do next; 0 to 365). '
+            'shrink, in every app that shrinks files (0 to 365). '
             'WARNING: 0 deletes each original as soon as its file is shrunk, with no undo. A '
             'change also moves the date of every original kept now, so lowering it deletes the '
             'ones whose new date has passed at the next daily run.',

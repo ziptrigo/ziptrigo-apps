@@ -5203,6 +5203,11 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     account's old column was dropped by `0015`, #397); `receipts.0016` copies the value into the core row (creating it)
     and leaves the Receipts column for one release (unused, `editable=False`, the #102 pattern: the previous container
     still reads it while the deploy migrates; **a later release drops it**, `core.0006` added the core column).
+    Until then `set_retention` also writes the new days to that column (the provider's optional `days_changed` hook,
+    `shrinking._days_changed`), so a rollback to the previous image reads the current number. **Deploy note: don't change
+    "Keep originals for" while this release deploys** (the previous container's Receipts page still edits the old column
+    and its save moves the dates without telling core); to roll back, run `migrate receipts 0015` first (it runs
+    `copy_back`).
     **The registry**: `apps.core.kept_originals` (like `products`, `app_actions`, `document_targets`: `core` imports no
     product, a test reads its source) holds one frozen `KeptOriginals(label, count_kept(), count_expiring(cutoff),
     shift(timedelta))` per app, registered from `AppConfig.ready()` (Receipts: `shrinking.KEPT_ORIGINALS`, its `Receipt`
@@ -5211,7 +5216,10 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     the providers) and `set_retention(days)` (the admin's `save_model` calls it; validates 0 to `MAX_RETENTION_DAYS`,
     locks the `CoreSettings` row with `select_for_update`, computes the shift from the locked row) moves every kept
     original's `kept_until`, every user's and **every app's**, by the difference (each provider's `shift`, one `F()`
-    update per table), and returns how many it moved (`None` unchanged). **0 deletes the original right after
+    update per table), and returns how many it moved (`None` unchanged). **An app that computes a `kept_until` reads the
+    days with `retention.locked_retention_days()` inside its own transaction, never `retention_days()`**: on PostgreSQL it
+    is `SELECT ... FOR SHARE` of the core row, so a shrink racing `set_retention` waits for it (and the other way round)
+    and can't write a date from the old number (Receipts' `_store`; To-do must do the same). **0 deletes the original right after
     the shrink, no undo**: changing it to 0, or to fewer days that expire some kept originals, needs the admin form's
     **Confirm deleting originals** box ticked (`apps.core.admin.CoreSettingsForm`, the error says how many, across the
     apps, are deleted at the next daily run), and the Core settings page shows a warning message while it is 0
