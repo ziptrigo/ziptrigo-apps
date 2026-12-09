@@ -4,6 +4,7 @@ from .activity import ActivityEventSchema, ActivityPageSchema
 from .attachment import (
     AttachmentRenameSchema,
     AttachmentSchema,
+    AttachmentShrinkSchema,
     CommentAttachmentSchema,
     FileUrlSchema,
     UploadStartSchema,
@@ -95,6 +96,7 @@ __all__ = [
     'ActivityPageSchema',
     'AttachmentRenameSchema',
     'AttachmentSchema',
+    'AttachmentShrinkSchema',
     'BlockerSchema',
     'BlockerSuggestionSchema',
     'ChecklistSchema',

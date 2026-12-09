@@ -9,6 +9,7 @@ from django.db import transaction
 
 from apps.accounts.models import User
 from apps.billing.services import get_balance
+from apps.core.services.retention import retention_days
 
 from .. import services
 from ..models import TodoAccount, TodoSettings
@@ -37,6 +38,8 @@ def _settings(user: User) -> dict:
         'muted_overdue': account.muted_overdue,
         'default_view': account.default_view,
         'sender_allowlist': list(account.sender_allowlist),
+        'shrink_new_images': account.shrink_new_images,
+        'original_retention_days': retention_days(),
         'tasks_created_this_month': used,
         'free_tasks_per_month': free,
         'task_price': config.task_price,
@@ -77,6 +80,12 @@ def _save(account: TodoAccount, user: User, changes: dict) -> None:
             set_default_view(account, changes['default_view'])
         if 'sender_allowlist' in changes:
             services.update_inbox_settings(user, sender_allowlist=changes['sender_allowlist'] or [])
+        if (
+            'shrink_new_images' in changes
+            and account.shrink_new_images != (changes['shrink_new_images'])
+        ):
+            account.shrink_new_images = changes['shrink_new_images']
+            account.save(update_fields=['shrink_new_images'])
 
 
 def _check(changes: dict) -> None:
@@ -93,6 +102,8 @@ def _check(changes: dict) -> None:
         clean_muted_overdue(changes['muted_overdue'])
     if 'default_view' in changes:
         clean_default_view(changes['default_view'])
+    if 'shrink_new_images' in changes and changes['shrink_new_images'] is None:
+        raise ValidationError({'shrink_new_images': 'Choose true or false.'})
 
 
 @router.get('/settings', response=SettingsSchema)
@@ -115,14 +126,20 @@ def update_settings(request, payload: SettingsUpdateSchema):
 
     A missing due time, a reminder time outside 0 to 43,200 minutes, an unknown channel and a
     snooze that isn't one of the four, a `muted_overdue` or a `default_view` that isn't one of the
-    three (`null` included) are refused before `TODO_EDIT_USER` is spent; a sender allowlist the service then refuses still
-    spends one."""
+    three (`null` included) and a `null` `shrink_new_images` are refused before
+    `TODO_EDIT_USER` is spent; a sender allowlist the service then refuses still spends one.
+    `shrink_new_images` (whether new images are shrunk after upload; see `GET /settings`) set to the
+    value it already has is a no-op and spends nothing; `original_retention_days` is read-only (a
+    422)."""
     changes = payload.model_dump(exclude_unset=True)
+    account = services.get_account(request.auth)
+    if 'shrink_new_images' in changes and changes['shrink_new_images'] == account.shrink_new_images:
+        del changes['shrink_new_images']  # already so: nothing to save, nothing to spend
     if changes:
         with mapped_errors():
             _check(changes)
             charge(request, 'TODO_EDIT_USER')
-            _save(services.get_account(request.auth), request.auth, changes)
+            _save(account, request.auth, changes)
     return _settings(request.auth)
 
 

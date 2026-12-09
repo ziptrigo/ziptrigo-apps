@@ -693,6 +693,75 @@ def test_get_shows_everything(api):
     assert 'Blocked by' not in out and 'History' not in out  # nothing to show, nothing asked
 
 
+SHRINK_PENDING = {
+    'state': 'pending',
+    'reason': None,
+    'from_bytes': None,
+    'to_bytes': None,
+    'at': '2026-12-09T10:00:00Z',
+    'original_kept_until': None,
+    'original_size_bytes': None,
+}
+SHRUNK = {
+    'state': 'shrunk',
+    'reason': None,
+    'from_bytes': 4404019,
+    'to_bytes': 389120,
+    'at': '2026-12-09T10:00:05Z',
+    'original_kept_until': '2027-01-08T10:00:05Z',
+    'original_size_bytes': 4404019,
+}
+
+
+@pytest.mark.parametrize(
+    ('shrink', 'expected'),
+    [
+        (SHRUNK, 'shrunk from 4.2 MB to 380.0 KB; original kept until 2027-01-08'),
+        (
+            {**SHRUNK, 'original_kept_until': None, 'original_size_bytes': None},
+            'the original is no longer kept',
+        ),
+        (SHRINK_PENDING, 'waiting to be shrunk'),
+        ({**SHRINK_PENDING, 'state': 'kept'}, 'left as it was'),
+        ({**SHRINK_PENDING, 'state': 'failed'}, 'could not be shrunk'),
+        ({**SHRINK_PENDING, 'state': 'undone'}, 'shrink undone'),
+        ({**SHRINK_PENDING, 'state': 'refused', 'reason': 'animated'}, 'it is animated'),
+    ],
+)
+def test_get_shows_each_files_shrink_line(api, shrink, expected):
+    attachment = {**DETAIL['attachments'][0], 'filename': '[bold]x[/bold].webp', 'shrink': shrink}
+    api.on('get', '/todo/tasks/1234', FakeResponse(200, {**DETAIL, 'attachments': [attachment]}))
+    api.on('get', '/todo/tasks/1234/comments', FakeResponse(200, []))
+
+    result = invoke('get', 'local', '1234')
+
+    assert result.exit_code == 0
+    assert '[bold]x[/bold].webp' in result.output  # a name is printed as typed
+    assert expected in flat(result)
+
+
+def test_get_shows_a_comment_files_shrink_line(api):
+    comment_file = {
+        'id': 'cf1',
+        'filename': 'pic.webp',
+        'size_bytes': 100,
+        'inline_type': 'image/webp',
+        'inline': True,
+        'shrink': SHRUNK,
+    }
+    api.on('get', '/todo/tasks/1234', FakeResponse(200, DETAIL))
+    api.on(
+        'get',
+        '/todo/tasks/1234/comments',
+        FakeResponse(200, [{**COMMENT, 'attachments': [comment_file]}]),
+    )
+
+    result = invoke('get', 'local', '1234')
+
+    assert 'file cf1 pic.webp (100 bytes)' in flat(result)
+    assert 'shrunk from 4.2 MB to 380.0 KB' in flat(result)
+
+
 LINKS = {
     **DETAIL,
     'state': 'blocked',
@@ -1560,6 +1629,40 @@ def test_upload_sends_the_whole_flow(api, tmp_path):
     assert 'contract.pdf: attached as' in result.output and '1 of 1 attached.' in result.output
 
 
+def _upload_routes(api, complete_body):
+    api.on('post', '/todo/tasks/1234/attachments', ticket())
+    api.on('put', 'https://fake-s3.test/key?put', FakeResponse(200))
+    api.on(
+        'post',
+        f'/todo/tasks/1234/attachments/{ATTACHMENT_ID}/complete',
+        FakeResponse(200, complete_body),
+    )
+
+
+def test_upload_sends_no_shrink_by_default_and_says_when_it_will_be_shrunk(api, tmp_path):
+    path = tmp_path / 'photo.png'
+    path.write_bytes(b'\x89PNG data')
+    _upload_routes(api, {**DETAIL['attachments'][0], 'shrink': SHRINK_PENDING})
+
+    result = invoke('upload', 'local', '1234', str(path))
+
+    assert result.exit_code == 0
+    assert 'shrink' not in api.calls[0]['json']  # the account setting decides
+    assert 'attached as' in result.output and 'waiting to be shrunk' in flat(result)
+
+
+def test_upload_no_shrink_sends_false(api, tmp_path):
+    path = tmp_path / 'photo.png'
+    path.write_bytes(b'\x89PNG data')
+    _upload_routes(api, DETAIL['attachments'][0])
+
+    result = invoke('upload', 'local', '1234', '--no-shrink', str(path))
+
+    assert result.exit_code == 0
+    assert api.calls[0]['json']['shrink'] is False
+    assert 'shrink' not in result.output.replace('--no-shrink', '')
+
+
 def test_upload_skips_an_empty_file_and_a_folder_with_a_warning(api, tmp_path):
     good = tmp_path / 'good.txt'
     good.write_bytes(b'data')
@@ -1760,6 +1863,111 @@ def test_download_defaults_to_the_files_name_in_a_folder(api, tmp_path, monkeypa
     assert (folder / 'contract.pdf').read_bytes() == b'x'
 
 
+def test_download_original_asks_for_the_original_and_streams_it(api, tmp_path):
+    api.on(
+        'get',
+        f'/todo/attachments/{ATTACHMENT_ID}/url',
+        link(url='https://fake-s3.test/orig?get', filename='photo.png'),
+    )
+    storage = FakeResponse(200, content=b'original bytes')
+    api.on('get', 'https://fake-s3.test/orig?get', storage)
+    out = tmp_path / 'photo.png'
+
+    result = invoke('download', 'local', ATTACHMENT_ID, '--original', '--out', str(out))
+
+    assert result.exit_code == 0 and out.read_bytes() == b'original bytes'
+    asked, fetched = api.calls
+    assert asked['params'] == {'disposition': 'attachment', 'original': 'true'}
+    assert 'headers' not in fetched  # the API token is never sent to storage
+    assert sorted(p.name for p in tmp_path.iterdir()) == ['.todo_token.local', 'photo.png']
+
+
+def test_download_original_refuses_to_overwrite_without_force(api, tmp_path):
+    api.on(
+        'get',
+        f'/todo/attachments/{ATTACHMENT_ID}/url',
+        link(url='https://fake-s3.test/orig?get', filename='photo.png'),
+    )
+    out = tmp_path / 'photo.png'
+    out.write_bytes(b'mine')
+
+    result = invoke('download', 'local', ATTACHMENT_ID, '--original', '--out', str(out))
+
+    assert result.exit_code == 1 and 'already exists' in result.output
+    assert out.read_bytes() == b'mine' and len(api.calls) == 1
+
+
+def test_download_original_when_it_is_gone_says_why(api, tmp_path):
+    api.on(
+        'get',
+        f'/todo/attachments/{ATTACHMENT_ID}/url',
+        FakeResponse(400, {'detail': 'The original of this file is no longer kept.'}),
+    )
+
+    result = invoke('download', 'local', ATTACHMENT_ID, '--original', '--out', str(tmp_path / 'x'))
+
+    assert result.exit_code == 1 and 'no longer kept' in flat(result)
+
+
+def test_shrink_queues_it_and_says_how_to_look(api):
+    api.on(
+        'post',
+        f'/todo/attachments/{ATTACHMENT_ID}/shrink',
+        FakeResponse(200, {**DETAIL['attachments'][0], 'task': 1234, 'shrink': SHRINK_PENDING}),
+    )
+
+    result = invoke('shrink', 'local', ATTACHMENT_ID)
+
+    assert result.exit_code == 0
+    assert 'is being shrunk' in result.output and 'todo get local 1234' in flat(result)
+    assert api.calls[0]['method'] == 'post'
+
+
+def test_shrink_shows_the_refusal(api):
+    api.on(
+        'post',
+        f'/todo/attachments/{ATTACHMENT_ID}/shrink',
+        FakeResponse(400, {'detail': 'This file is already as small as it gets.'}),
+    )
+
+    result = invoke('shrink', 'local', ATTACHMENT_ID)
+
+    assert result.exit_code == 1 and 'as small as it gets' in flat(result)
+
+
+def test_shrink_undo_says_the_original_is_back(api):
+    api.on(
+        'post',
+        f'/todo/attachments/{ATTACHMENT_ID}/shrink/undo',
+        FakeResponse(
+            200,
+            {
+                **DETAIL['attachments'][0],
+                'filename': 'photo.png',
+                'size_bytes': 4404019,
+                'shrink': {**SHRUNK, 'state': 'undone', 'original_kept_until': None},
+            },
+        ),
+    )
+
+    result = invoke('shrink-undo', 'local', ATTACHMENT_ID)
+
+    assert result.exit_code == 0
+    assert 'The original is back: photo.png (4.2 MB).' in flat(result)
+
+
+def test_shrink_undo_without_an_original(api):
+    api.on(
+        'post',
+        f'/todo/attachments/{ATTACHMENT_ID}/shrink/undo',
+        FakeResponse(400, {'detail': 'The original of this file is no longer kept.'}),
+    )
+
+    result = invoke('shrink-undo', 'local', ATTACHMENT_ID)
+
+    assert result.exit_code == 1 and 'no longer kept' in flat(result)
+
+
 def test_download_refuses_to_overwrite_without_force(api, tmp_path):
     out = tmp_path / 'saved.pdf'
     out.write_bytes(b'mine')
@@ -1927,6 +2135,8 @@ SETTINGS = {
     'muted_overdue': 'dimmed',
     'default_view': 'today',
     'sender_allowlist': ['me@example.com'],
+    'shrink_new_images': True,
+    'original_retention_days': 30,
     'tasks_created_this_month': 4,
     'free_tasks_per_month': 10,
     'task_price': 10,
@@ -1952,6 +2162,35 @@ def test_settings_shows_them(api):
     assert '4 (10 free, then 10 credits each)' in out and '2,048 bytes' in out
     assert 'Credits' in out and '1,250' in out
     assert '52,428,800 bytes' in out and 'Files per task' in out
+
+
+def test_settings_shows_the_shrink_setting_and_how_long_originals_are_kept(api):
+    api.on('get', '/todo/settings', FakeResponse(200, SETTINGS))
+
+    out = flat(invoke('settings', 'local'))
+
+    assert 'Shrink new images yes' in out and 'Originals kept (days) 30' in out
+
+    api.on(
+        'get',
+        '/todo/settings',
+        FakeResponse(200, {**SETTINGS, 'shrink_new_images': False, 'original_retention_days': 0}),
+    )
+    out = flat(invoke('settings', 'local'))
+
+    assert 'Shrink new images no' in out and 'Originals kept (days) 0 (no undo)' in out
+
+
+@pytest.mark.parametrize(
+    ('flag', 'value'), [('--shrink-new-images', True), ('--no-shrink-new-images', False)]
+)
+def test_settings_sends_shrink_new_images(api, flag, value):
+    api.on('patch', '/todo/settings', FakeResponse(200, {**SETTINGS, 'shrink_new_images': value}))
+
+    result = invoke('settings', 'local', flag)
+
+    assert result.exit_code == 0 and 'Saved.' in result.output
+    assert api.calls[0]['json'] == {'shrink_new_images': value}
 
 
 def test_settings_warns_about_a_block_and_a_frozen_storage(api):

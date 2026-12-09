@@ -182,6 +182,52 @@ def _confirm(question: str, yes: bool) -> None:
 # -- Formatting ----------------------------------------------------------------------------------
 
 
+_SHRINK_REASONS = {
+    'animated': 'it is animated',
+    'too_many_pixels': 'it has too many pixels',
+    'unsupported': 'this kind of image cannot be shrunk',
+    'unreadable': 'it could not be read',
+    'unsupported_mode': 'its colour format is not supported',
+    'too_complex': 'it is too large or complex to shrink',
+}
+
+
+def _shrink_text(shrink: dict | None) -> str:
+    """What shrinking an image attachment came to, in words (issue #403); empty for a file never
+    tried."""
+    if not shrink:
+        return ''
+    state = shrink['state']
+    if state == 'shrunk':
+        text = (
+            f'shrunk from {_size_text(shrink["from_bytes"] or 0)} '
+            f'to {_size_text(shrink["to_bytes"] or 0)}'
+        )
+        if shrink.get('original_kept_until'):
+            text += f'; original kept until {shrink["original_kept_until"][:10]}'
+        else:
+            text += '; the original is no longer kept'
+        return text
+    if state == 'refused':
+        why = _SHRINK_REASONS.get(shrink.get('reason') or '', '')
+        return f'cannot be shrunk ({why})' if why else 'cannot be shrunk'
+    return {
+        'pending': 'waiting to be shrunk',
+        'kept': 'left as it was (it would come out no smaller)',
+        'failed': 'could not be shrunk (try `shrink`)',
+        'undone': 'shrink undone',
+    }.get(state, state)
+
+
+def _file_line(attachment: dict, *, indent: str = '', prefix: str = '') -> str:
+    line = (
+        f'{indent}{prefix}{attachment["id"]}  {attachment["filename"]} '
+        f'({attachment["size_bytes"]:,} bytes)'
+    )
+    note = _shrink_text(attachment.get('shrink'))
+    return f'{line}  [{note}]' if note else line
+
+
 def _due(task: dict) -> str:
     """The due date and time as the owner wrote them (`2026-11-01 09:30`, or just the date)."""
     if not task['due_date']:
@@ -794,11 +840,7 @@ def todo_get(
     if task['attachments']:
         console.print(Text('\nFiles', style='cyan'))
         for attachment in task['attachments']:
-            console.print(
-                Text(
-                    f'{attachment["id"]}  {attachment["filename"]} ({attachment["size_bytes"]:,} bytes)'
-                )
-            )
+            console.print(Text(_file_line(attachment)))
     if comments:
         console.print(Text('\nComments', style='cyan'))
         for comment in comments:
@@ -1267,13 +1309,7 @@ def todo_restore(environment: EnvironmentAnnotation, number: NumberAnnotation):
 def _print_comment_files(comment: dict) -> None:
     for attachment in comment.get('attachments') or []:
         console = _console()
-        console.print(
-            Text(
-                f'  file {attachment["id"]}  {attachment["filename"]} '
-                f'({attachment["size_bytes"]:,} bytes)',
-                style='cyan',
-            )
-        )
+        console.print(Text(_file_line(attachment, indent='  ', prefix='file '), style='cyan'))
 
 
 def _discard_draft(attachment_id: str) -> None:
@@ -1779,10 +1815,13 @@ def _cancel_upload(attachment_id: str) -> None:
         )
 
 
-def _upload_file(number: int, path: Path, *, for_comment: bool = False) -> dict:
+def _upload_file(
+    number: int, path: Path, *, for_comment: bool = False, shrink: bool | None = None
+) -> dict:
     """Attach one file: `POST .../attachments` for a presigned URL, `PUT` the bytes to it with the
     headers the API returned, then `POST .../complete`. Returns the attachment. With `for_comment`
-    the file is a draft for a comment (attached by sending its id with the comment).
+    the file is a draft for a comment (attached by sending its id with the comment). `shrink` is
+    sent as it is (`None`: not sent, the account's setting decides).
 
     Raises:
         UploadFailed: the API refused the file (with its message), or the `PUT` failed.
@@ -1798,6 +1837,7 @@ def _upload_file(number: int, path: Path, *, for_comment: bool = False) -> dict:
             'content_type': content_type,
             'checksum_sha256': _sha256_base64_file(path),
             **({'for_comment': True} if for_comment else {}),
+            **({'shrink': shrink} if shrink is not None else {}),
         },
         headers=headers,
         exit_on_error=False,
@@ -1846,14 +1886,23 @@ def todo_upload(
     environment: EnvironmentAnnotation,
     number: NumberAnnotation,
     paths: list[Path] = typer.Argument(..., help='The files to attach.'),
+    no_shrink: bool = typer.Option(
+        False,
+        '--no-shrink',
+        help='Do not shrink images after the upload. By default the account setting '
+        '(`settings` shows it) decides.',
+    ),
 ):
     """
     Attach files to a task: each goes straight to storage, then is verified. An empty file (or a
     folder) is skipped with a warning; a file that fails doesn't stop the rest (the exit code is
-    non-zero if any did). Files are billed as storage once attached.
+    non-zero if any did). Files are billed as storage once attached. A JPEG, PNG, WebP or HEIC
+    image is shrunk on the server a moment after (a WebP of at most 2000 px; the original is kept
+    for a while) unless you pass --no-shrink or the account setting is off.
 
     Example:
         todo upload local 1234 contract.pdf photo.jpg
+        todo upload local 1234 --no-shrink diagram.png
     """
     select_environment(environment)
     get_headers(CLI)  # not logged in: say so before reading any file
@@ -1874,12 +1923,13 @@ def todo_upload(
     failed = 0
     for path in files:
         try:
-            attachment = _upload_file(number, path)
+            attachment = _upload_file(number, path, shrink=False if no_shrink else None)
         except (UploadFailed, NetworkError) as e:
             failed += 1
             logger.error(escape(f'{path.name}: {e}'))
         else:
-            _say(f'{path.name}: attached as {attachment["id"]}')
+            note = _shrink_text(attachment.get('shrink'))
+            _say(f'{path.name}: attached as {attachment["id"]}' + (f' ({note})' if note else ''))
 
     _say(f'{len(files) - failed} of {len(files)} attached.')
     if failed:
@@ -1894,6 +1944,11 @@ def todo_download(
         None, '--out', '-o', help='Where to save it: a file, or a folder (default: here).'
     ),
     force: bool = typer.Option(False, '--force', help='Overwrite an existing file.'),
+    original: bool = typer.Option(
+        False,
+        '--original',
+        help='Download the original of an image that was shrunk, while it is still kept.',
+    ),
 ):
     """
     Download an attachment. It is written to a temporary file next to the target and renamed into
@@ -1901,9 +1956,11 @@ def todo_download(
 
     Example:
         todo download local 1b6e2f4a-... --out ./contract.pdf
+        todo download local 1b6e2f4a-... --original --out ./photo.jpg
     """
     select_environment(environment)
-    link = _call('get', f'/attachments/{attachment_id}/url', params={'disposition': 'attachment'})
+    params = {'disposition': 'attachment'} | ({'original': 'true'} if original else {})
+    link = _call('get', f'/attachments/{attachment_id}/url', params=params)
     name = Path(link['filename'].replace('\\', '/')).name or 'attachment'
     target = out if out is not None else Path(name)
     if target.is_dir():
@@ -1955,6 +2012,45 @@ def todo_rename_file(
     select_environment(environment)
     attachment = _call('patch', f'/attachments/{attachment_id}', json={'filename': ' '.join(name)})
     _say(f'Renamed to {attachment["filename"]}.')
+
+
+@app.command(name='shrink')
+def todo_shrink(
+    environment: EnvironmentAnnotation,
+    attachment_id: str = typer.Argument(..., help='The attachment id (shown by `get`).'),
+):
+    """
+    Shrink an image attachment to save storage (free): a WebP of at most 2000 px, made on the
+    server in a moment. The original is kept for the days the site keeps originals (`settings`
+    shows them) so it can be downloaded with `download --original` or put back with `shrink-undo`.
+
+    Example:
+        todo shrink local 1b6e2f4a-...
+    """
+    select_environment(environment)
+    attachment = _call('post', f'/attachments/{attachment_id}/shrink')
+    _say(
+        f'{attachment["filename"]} is being shrunk. Run `todo get {environment} '
+        f'{attachment["task"]}` in a moment to see the result.'
+    )
+
+
+@app.command(name='shrink-undo')
+def todo_shrink_undo(
+    environment: EnvironmentAnnotation,
+    attachment_id: str = typer.Argument(..., help='The attachment id (shown by `get`).'),
+):
+    """
+    Put the kept original of a shrunk image back; the smaller file is deleted.
+
+    Example:
+        todo shrink-undo local 1b6e2f4a-...
+    """
+    select_environment(environment)
+    attachment = _call('post', f'/attachments/{attachment_id}/shrink/undo')
+    _say(
+        f'The original is back: {attachment["filename"]} ({_size_text(attachment["size_bytes"])}).'
+    )
 
 
 # -- Commands: saved filters ---------------------------------------------------------------------
@@ -2065,6 +2161,11 @@ def _print_settings(settings: dict) -> None:
         ('Files stored', f'{settings["stored_bytes"]:,} bytes'),
         ('Storage cost', f'{settings["storage_credits_per_day"]} credits a day'),
     ]
+    if 'shrink_new_images' in settings:
+        rows.append(('Shrink new images', 'yes' if settings['shrink_new_images'] else 'no'))
+    if 'original_retention_days' in settings:
+        days = settings['original_retention_days']
+        rows.append(('Originals kept (days)', f'{days} (no undo)' if days == 0 else f'{days}'))
     if 'max_attachment_bytes' in settings:
         rows.append(('Largest file', f'{settings["max_attachment_bytes"]:,} bytes'))
     if 'max_attachments_per_task' in settings:
@@ -2112,6 +2213,11 @@ def todo_settings(
         '--default-view',
         help='The list the website opens To-do on: today, upcoming or all.',
     ),
+    shrink_new_images: bool | None = typer.Option(
+        None,
+        '--shrink-new-images/--no-shrink-new-images',
+        help='Shrink new images after upload (the default of every upload and of emailed files).',
+    ),
 ):
     """
     Show the settings and this month's usage; pass options to change the defaults.
@@ -2123,6 +2229,7 @@ def todo_settings(
         todo settings local --snooze 60
         todo settings local --muted-overdue section
         todo settings local --default-view upcoming
+        todo settings local --no-shrink-new-images
     """
     select_environment(environment)
     payload: dict = {}
@@ -2156,6 +2263,8 @@ def todo_settings(
         if default_view not in DEFAULT_VIEW_CHOICES:
             raise typer.BadParameter('use today, upcoming or all.')
         payload['default_view'] = default_view
+    if shrink_new_images is not None:
+        payload['shrink_new_images'] = shrink_new_images
 
     if payload:
         settings = _call('patch', '/settings', json=payload)

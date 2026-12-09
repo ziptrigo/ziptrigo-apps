@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: ZipTrigo API
-  version: 3.0.1
+  version: 3.1.0
   description: API for every ZipTrigo app. Authenticate with a JWT from `/api/auth/login`.
 paths:
   /api/account:
@@ -3522,7 +3522,16 @@ paths:
 
         With `for_comment: true` the file is a draft for a comment: a completed task takes it (a task
 
-        in the Trash still does not), and it counts toward the same per-task limit.'
+        in the Trash still does not), and it counts toward the same per-task limit.
+
+
+        `shrink` (default: the account''s `shrink_new_images`) says whether an image is made smaller on
+
+        the server once `complete` has verified it. The attachment then turns into the smaller
+
+        WebP a moment later (its name, size and type change; `shrink` on the attachment says how it
+
+        went), and the original is kept for a while, see `AttachmentShrinkSchema`.'
       tags:
       - To-do
       requestBody:
@@ -3586,6 +3595,13 @@ paths:
           title: Disposition
           type: string
         required: false
+      - in: query
+        name: original
+        schema:
+          default: false
+          title: Original
+          type: boolean
+        required: false
       responses:
         '200':
           description: OK
@@ -3597,9 +3613,81 @@ paths:
 
         it; `inline` is for showing it in a browser and is honoured only for a PDF or an image (by what
 
-        the bytes are, never the name), otherwise the answer says `attachment`. 402 while storage is
+        the bytes are, never the name), otherwise the answer says `attachment`. `original=true` is the
 
-        paused. Never cache the URL; ask again.'
+        **original of an image that was shrunk**, while it is still kept (always a download, under the
+
+        name it gets back if the shrink is undone; `filename` says it): 400 once it is gone or with
+
+        `disposition=inline`. 402 while storage is paused. Never cache the URL; ask again.'
+      tags:
+      - To-do
+      security:
+      - JWTAuth: []
+  /api/todo/attachments/{attachment_id}/shrink:
+    post:
+      operationId: apps_todo_api_attachments_shrink_attachment
+      summary: Shrink Attachment
+      parameters:
+      - in: path
+        name: attachment_id
+        schema:
+          format: uuid
+          title: Attachment Id
+          type: string
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttachmentSchema'
+      description: 'Shrink an image that was uploaded without it (or whose shrink failed or was undone): it is
+
+        queued and the answer is the attachment with `shrink.state` `pending`; read it again in a
+
+        moment. 400 when it can''t be shrunk (not a JPEG, PNG, WebP or HEIC image, already shrunk or
+
+        being shrunk, it would come out no smaller, the engine refused it, or its task is in the
+
+        Trash; the message says which); 404 for another user''s file or one still uploading. Storage
+
+        being paused does not stop it (it only lowers what is stored). Spends `TODO_SHRINK_USER`
+
+        (120 an hour), after the 400s.'
+      tags:
+      - To-do
+      security:
+      - JWTAuth: []
+  /api/todo/attachments/{attachment_id}/shrink/undo:
+    post:
+      operationId: apps_todo_api_attachments_undo_shrink
+      summary: Undo Shrink
+      parameters:
+      - in: path
+        name: attachment_id
+        schema:
+          format: uuid
+          title: Attachment Id
+          type: string
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttachmentSchema'
+      description: 'Put the original of a shrunk image back while it is kept (`shrink.original_kept_until`):
+
+        the file is the original again (a name given to the smaller file is kept, with the original''s
+
+        extension) and is not shrunk by itself again. 400 when no original is kept (never shrunk, or
+
+        the site''s retention ran out) or the task is in the Trash; 404 for another user''s file. Not
+
+        rate limited, and allowed while storage is paused.'
       tags:
       - To-do
       security:
@@ -5212,9 +5300,15 @@ paths:
 
         snooze that isn''t one of the four, a `muted_overdue` or a `default_view` that isn''t one of the
 
-        three (`null` included) are refused before `TODO_EDIT_USER` is spent; a sender allowlist the service then refuses still
+        three (`null` included) and a `null` `shrink_new_images` are refused before
 
-        spends one.'
+        `TODO_EDIT_USER` is spent; a sender allowlist the service then refuses still spends one.
+
+        `shrink_new_images` (whether new images are shrunk after upload; see `GET /settings`) set to the
+
+        value it already has is a no-op and spends nothing; `original_retention_days` is read-only (a
+
+        422).'
       tags:
       - To-do
       requestBody:
@@ -13349,6 +13443,12 @@ components:
           description: Upload the file as a draft for a comment (see above).
           title: For Comment
           type: boolean
+        shrink:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          description: 'Shrink the image once it is uploaded (see `AttachmentShrinkSchema`): `true` asks for it, `false` leaves the file as it is, `null` or left out follows the account setting `shrink_new_images` (as the website''s "Shrink images" box). Only a JPEG, PNG, WebP or HEIC image is shrunk, whatever this says.'
+          title: Shrink
       required:
       - filename
       - size
@@ -13358,7 +13458,9 @@ components:
     AttachmentSchema:
       description: 'An uploaded attachment. `task` is its task''s number. `inline_type` is the type sniffed from
 
-        the bytes when a browser may show the file inline (a PDF or an image), else empty.'
+        the bytes when a browser may show the file inline (a PDF or an image), else empty. `shrink` is
+
+        what shrinking an image came to (`null`: never tried).'
       properties:
         id:
           format: uuid
@@ -13383,6 +13485,10 @@ components:
           format: date-time
           title: Created At
           type: string
+        shrink:
+          anyOf:
+          - $ref: '#/components/schemas/AttachmentShrinkSchema'
+          - type: 'null'
       required:
       - id
       - task
@@ -13391,7 +13497,99 @@ components:
       - declared_type
       - inline_type
       - created_at
+      - shrink
       title: AttachmentSchema
+      type: object
+    AttachmentShrinkSchema:
+      description: 'What shrinking an image attachment came to; `null` on a file never tried.
+
+
+        A JPEG, PNG, WebP or HEIC image is made smaller on the server after it is uploaded (a WebP of
+
+        at most 2000 px on its long side, kept only when at least 10% smaller). **The attachment then
+
+        describes the smaller file**: its `filename` ends in `.webp` and its `size_bytes`,
+
+        `declared_type` and `inline_type` change, a moment after `complete` answered (`pending`), so
+
+        read the attachment again to see them.
+
+
+        `state`: `pending` (queued: done in a moment), `shrunk` (the stored file is the smaller one),
+
+        `kept` (it would have come out no smaller, so it was left as it is), `refused` (the file can''t
+
+        be shrunk, see `reason`; trying again changes nothing), `failed` (it could not be shrunk right
+
+        now; it can be tried again) or `undone` (the original was put back; it is not shrunk by itself
+
+        again). `reason` (with `refused` only, else `null`): `animated`, `too_many_pixels`,
+
+        `unsupported`, `unreadable`, `unsupported_mode` or `too_complex`. `from_bytes` / `to_bytes` are
+
+        the sizes before and after and `at` when that happened (for `pending`, when it was asked for;
+
+        an `undone` file keeps the numbers of the shrink that was undone). While the original is kept,
+
+        `original_kept_until` says until when and `original_size_bytes` its size: download it with
+
+        `GET /attachments/{id}/url?original=true`, or put it back with `POST
+
+        /attachments/{id}/shrink/undo`. Both are `null` once it is gone (the site keeps originals for
+
+        `original_retention_days` of `GET /settings`).'
+      properties:
+        state:
+          enum:
+          - pending
+          - shrunk
+          - kept
+          - refused
+          - failed
+          - undone
+          title: State
+          type: string
+        reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reason
+        from_bytes:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: From Bytes
+        to_bytes:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: To Bytes
+        at:
+          anyOf:
+          - format: date-time
+            type: string
+          - type: 'null'
+          title: At
+        original_kept_until:
+          anyOf:
+          - format: date-time
+            type: string
+          - type: 'null'
+          title: Original Kept Until
+        original_size_bytes:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Original Size Bytes
+      required:
+      - state
+      - reason
+      - from_bytes
+      - to_bytes
+      - at
+      - original_kept_until
+      - original_size_bytes
+      title: AttachmentShrinkSchema
       type: object
     AttachmentRenameSchema:
       additionalProperties: false
@@ -13917,12 +14115,18 @@ components:
           description: Whether `GET /attachments/{id}/url?disposition=inline` works.
           title: Inline
           type: boolean
+        shrink:
+          anyOf:
+          - $ref: '#/components/schemas/AttachmentShrinkSchema'
+          - type: 'null'
+          description: What shrinking an image came to; `null` for a file never tried.
       required:
       - id
       - filename
       - size_bytes
       - inline_type
       - inline
+      - shrink
       title: CommentAttachmentSchema
       type: object
     CommentSchema:
@@ -15390,7 +15594,24 @@ components:
 
         (`max_attachment_bytes`, `max_attachments_per_task`), so a client can refuse a file before
 
-        uploading it.'
+        uploading it.
+
+
+        `shrink_new_images` is whether a new JPEG, PNG, WebP or HEIC image is shrunk after it is
+
+        uploaded (a WebP of at most 2000 px on its long side; free; the original is kept and can be put
+
+        back, see `AttachmentShrinkSchema`): the default of every upload that doesn''t say otherwise (the
+
+        website''s "Shrink images" box, `shrink` of `POST /tasks/{number}/attachments`, emailed files).
+
+        `original_retention_days` (0 to 365, read-only) is how long the original of a shrunk image is
+
+        kept (and billed as storage) so it can be downloaded or the shrink undone; 0 deletes it at once,
+
+        with no undo. It is the site''s setting, the same for every account and every app, changed only
+
+        by staff.'
       properties:
         default_due_time:
           format: time
@@ -15426,6 +15647,13 @@ components:
             type: string
           title: Sender Allowlist
           type: array
+        shrink_new_images:
+          title: Shrink New Images
+          type: boolean
+        original_retention_days:
+          description: 'How many days the original of a shrunk image is kept (read-only; 0: not kept).'
+          title: Original Retention Days
+          type: integer
         tasks_created_this_month:
           title: Tasks Created This Month
           type: integer
@@ -15467,6 +15695,8 @@ components:
       - muted_overdue
       - default_view
       - sender_allowlist
+      - shrink_new_images
+      - original_retention_days
       - tasks_created_this_month
       - free_tasks_per_month
       - task_price
@@ -15487,11 +15717,13 @@ components:
 
         `sender_allowlist` to accept anyone. `default_due_time`, `default_reminder_channel`,
 
-        `snooze_minutes`, `muted_overdue` (`dimmed`, `hidden` or `section`) and `default_view`
+        `snooze_minutes`, `muted_overdue` (`dimmed`, `hidden` or `section`), `default_view`
 
-        (`today`, `upcoming` or `all`) cannot be empty, so `null` there is a 400, as is any other
+        (`today`, `upcoming` or `all`) and `shrink_new_images` cannot be empty, so `null` there is a
 
-        value. A key that is not one of these is a 422.'
+        400, as is any other value. A key that is not one of these (`original_retention_days` is
+
+        read-only) is a 422.'
       properties:
         default_due_time:
           anyOf:
@@ -15531,6 +15763,11 @@ components:
             type: array
           - type: 'null'
           title: Sender Allowlist
+        shrink_new_images:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Shrink New Images
       title: SettingsUpdateSchema
       type: object
     RecentEmailSchema:

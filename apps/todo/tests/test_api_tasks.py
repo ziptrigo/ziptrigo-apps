@@ -658,7 +658,9 @@ class TestRead:
             'declared_type',
             'inline_type',
             'created_at',
+            'shrink',
         }
+        assert body['attachments'][0]['shrink'] is None
         assert body['referenced_by'] == [
             {'number': mentioner.number, 'title': 'Mentions', 'comment': None},
             {'number': commenter.number, 'title': 'Comments', 'comment': str(comment.pk)},

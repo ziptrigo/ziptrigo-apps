@@ -31,6 +31,15 @@ class SettingsSchema(Schema):
     task beyond the free ones is paid from). Also read-only, the attachment limits
     (`max_attachment_bytes`, `max_attachments_per_task`), so a client can refuse a file before
     uploading it.
+
+    `shrink_new_images` is whether a new JPEG, PNG, WebP or HEIC image is shrunk after it is
+    uploaded (a WebP of at most 2000 px on its long side; free; the original is kept and can be put
+    back, see `AttachmentShrinkSchema`): the default of every upload that doesn't say otherwise (the
+    website's "Shrink images" box, `shrink` of `POST /tasks/{number}/attachments`, emailed files).
+    `original_retention_days` (0 to 365, read-only) is how long the original of a shrunk image is
+    kept (and billed as storage) so it can be downloaded or the shrink undone; 0 deletes it at once,
+    with no undo. It is the site's setting, the same for every account and every app, changed only
+    by staff.
     """
 
     default_due_time: time
@@ -40,6 +49,10 @@ class SettingsSchema(Schema):
     muted_overdue: Literal['dimmed', 'hidden', 'section']
     default_view: Literal['today', 'upcoming', 'all']
     sender_allowlist: list[str]
+    shrink_new_images: bool
+    original_retention_days: int = Field(
+        description='How many days the original of a shrunk image is kept (read-only; 0: not kept).'
+    )
     tasks_created_this_month: int
     free_tasks_per_month: int
     task_price: int
@@ -63,9 +76,10 @@ class SettingsUpdateSchema(Schema):
     """Body for `PATCH /settings`; only the fields present are applied, and they are saved together
     or not at all. An explicit `null` clears: `default_reminder_minutes` to no default reminder,
     `sender_allowlist` to accept anyone. `default_due_time`, `default_reminder_channel`,
-    `snooze_minutes`, `muted_overdue` (`dimmed`, `hidden` or `section`) and `default_view`
-    (`today`, `upcoming` or `all`) cannot be empty, so `null` there is a 400, as is any other
-    value. A key that is not one of these is a 422."""
+    `snooze_minutes`, `muted_overdue` (`dimmed`, `hidden` or `section`), `default_view`
+    (`today`, `upcoming` or `all`) and `shrink_new_images` cannot be empty, so `null` there is a
+    400, as is any other value. A key that is not one of these (`original_retention_days` is
+    read-only) is a 422."""
 
     model_config = ConfigDict(extra='forbid')
 
@@ -76,6 +90,7 @@ class SettingsUpdateSchema(Schema):
     muted_overdue: str | None = None
     default_view: str | None = None
     sender_allowlist: list[str] | None = None
+    shrink_new_images: bool | None = None
 
 
 InboundStatus = Literal[

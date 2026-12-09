@@ -228,6 +228,7 @@ class TestCommentFiles:
                 'size_bytes': len(PNG_BYTES),
                 'inline_type': 'image/png',
                 'inline': True,
+                'shrink': None,
             }
         ]
         # It shows with the comment, never in the task's own list or count.

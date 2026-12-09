@@ -37,7 +37,7 @@ import re
 from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
@@ -437,6 +437,32 @@ def task_response(request, task: Task) -> dict[str, Any]:
     return task_data(load_task(request, task), context_for(request))
 
 
+_SHRINK_STATES = ('pending', 'shrunk', 'kept', 'refused', 'failed', 'undone')
+
+
+def shrink_data(attachment: Attachment) -> dict[str, Any] | None:
+    """An attachment's `shrink` (`AttachmentShrinkSchema`), from the row alone: no query."""
+    report = attachment.shrink or {}
+    state = report.get('state')
+    if state not in _SHRINK_STATES:
+        return None
+    try:
+        at = datetime.fromisoformat(report['at']) if report.get('at') else None
+    except TypeError, ValueError:
+        at = None
+    kept = bool(attachment.kept_file_key)
+    reason = report.get('reason')
+    return {
+        'state': state,
+        'reason': str(reason) if state == 'refused' and reason else None,
+        'from_bytes': report.get('from_bytes'),
+        'to_bytes': report.get('to_bytes'),
+        'at': at,
+        'original_kept_until': attachment.kept_until if kept else None,
+        'original_size_bytes': attachment.kept_size_bytes if kept else None,
+    }
+
+
 def attachment_data(attachment: Attachment, number: int) -> dict[str, Any]:
     return {
         'id': attachment.pk,
@@ -446,6 +472,7 @@ def attachment_data(attachment: Attachment, number: int) -> dict[str, Any]:
         'declared_type': attachment.declared_type,
         'inline_type': attachment.inline_type,
         'created_at': attachment.created_at,
+        'shrink': shrink_data(attachment),
     }
 
 
@@ -456,6 +483,7 @@ def comment_attachment_data(attachment: Attachment) -> dict[str, Any]:
         'size_bytes': attachment.size_bytes,
         'inline_type': attachment.inline_type,
         'inline': attachment.is_inline,
+        'shrink': shrink_data(attachment),
     }
 
 
