@@ -1027,10 +1027,12 @@ def answer_push(answer: PushAction) -> str | None:
     the transaction that records the answer), and what the device shows instead of the
     notification (`None`: nothing, the notification just goes away). Complete completes the task
     (and its open subtasks, as the website's Complete does once confirmed; a repeating task
-    creates its next occurrence) and says nothing, so the notification disappears; so does
-    Complete on a task already completed. Snooze arms the reminder again (`snooze`) and says
-    until when. A task that is gone or trashed, a reminder removed since, or Snooze on a
-    completed task, changes nothing and says so."""
+    creates its next occurrence) and says nothing, so the notification disappears, unless it
+    closed open subtasks too: the phone then says how many ("Completed, with 2 open subtasks."),
+    since the website would have asked first. Complete on a task already completed says nothing
+    either. Snooze arms the reminder again (`snooze`) and says until when. A task that is gone
+    or trashed, a reminder removed since, or Snooze on a completed task, changes nothing and
+    says so."""
     delivery = (
         ReminderDelivery.objects.select_related('task', 'task__user', 'reminder')
         .filter(push_id=answer.push_id, user_id=answer.user_id, channel=DeliveryChannel.PUSH)
@@ -1047,8 +1049,14 @@ def answer_push(answer: PushAction) -> str | None:
     if answer.action == ACTION_COMPLETE:
         from .tasks import complete_task  # `tasks` imports this module
 
+        subtasks = Task.objects.filter(
+            parent=task, completed_at__isnull=True, deleted_at__isnull=True
+        ).count()
         with events.channel(EventChannel.PUSH):
             complete_task(task)
+        if subtasks:
+            # The website asks before closing open subtasks; the phone can't, so it says so.
+            return f'Completed, with {subtasks} open subtask{"" if subtasks == 1 else "s"}.'
         return None
     if answer.action == ACTION_SNOOZE:
         reminder = delivery.reminder if delivery is not None else None

@@ -11,8 +11,8 @@
 // - notificationclick: a tap on a button posts the answer to `data.action_url` with the signed
 //   token and does not open the site. When the server answers with a `message` ("Snoozed until
 //   14:30") it replaces the notification, silently and without buttons; a 204 (To-do's Complete)
-//   leaves it closed, so it simply disappears; a refusal or a failure shows that it didn't work. A tap on the notification itself focuses a tab already on
-//   `data.url`, or opens one.
+//   leaves it closed, so it simply disappears; a refusal or a failure shows that it didn't work.
+//   A tap on the notification itself focuses a tab already on `data.url`, or opens one.
 'use strict';
 
 self.addEventListener('install', () => {

@@ -7708,7 +7708,10 @@ Issue #182 (`models/reminder.py`, `services/reminders.py`, `views/reminders.py`,
     changes nothing. **Complete** is `complete_task` (open subtasks too, as the website's confirmed
     Complete does; a repeating task creates its next occurrence and is billed as usual) and
     **returns no message**, so the endpoint answers 204 and the notification, closed by the tap,
-    simply disappears (Complete on a task already completed does the same). **Snooze** is `reminders.snooze`: the reminder is
+    simply disappears (Complete on a task already completed does the same), **except when it also
+    closed open subtasks**: "Completed, with N open subtask(s)." (the website asks first; the phone
+    can't, so it says what it did). The service worker's handling of the three answers (204, a
+    message, a failure) is tested by `tests_e2e/test_push.py::test_service_worker_answers`. **Snooze** is `reminders.snooze`: the reminder is
     armed again `TodoAccount.snooze_minutes` from now (`fire_at` = `snoozed_until`, `sent_at` null,
     not skipped, failures 0; the task must be open), "Snoozed until 2:30 PM." or, on another day of
     the user's clock, "Snoozed until Thu Oct 29, 12:00 PM." (`snoozed_label`, the public wording). A removed reminder is

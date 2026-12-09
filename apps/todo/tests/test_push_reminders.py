@@ -181,13 +181,25 @@ class TestAnswers:
         answer = PushAction.objects.get()
         assert (answer.kind, answer.action) == ('todo.reminder', 'complete')
 
-    def test_complete_closes_the_open_subtasks_too(self, client, payload, funded_user):
+    def test_complete_says_how_many_open_subtasks_went_with_it(self, client, payload, funded_user):
+        # The website asks before closing open subtasks; the phone can't, so it says what it did.
         create_task(funded_user, title='Find the account number', parent=self.task)
+        create_task(funded_user, title='Write the letter', parent=self.task)
 
         response = tap(client, payload, 'complete')
 
-        assert response.status_code == 204
+        assert response.json() == {'message': 'Completed, with 2 open subtasks.'}
         assert not Task.objects.filter(parent=self.task, completed_at__isnull=True).exists()
+
+    def test_complete_with_only_closed_or_trashed_subtasks_just_dismisses(
+        self, client, payload, funded_user
+    ):
+        done = create_task(funded_user, title='Find the account number', parent=self.task)
+        Task.objects.filter(pk=done.pk).update(completed_at=utc(2026, 10, 28, 14, 0))
+        trashed = create_task(funded_user, title='Write the letter', parent=self.task)
+        Task.objects.filter(pk=trashed.pk).update(deleted_at=utc(2026, 10, 28, 14, 0))
+
+        assert tap(client, payload, 'complete').status_code == 204
 
     def test_complete_on_an_already_completed_task_just_dismisses(self, client, payload):
         Task.objects.filter(pk=self.task.pk).update(completed_at=utc(2026, 10, 28, 14, 0))
