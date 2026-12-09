@@ -327,6 +327,8 @@ class TestSettings:
             'muted_overdue': 'dimmed',
             'default_view': 'today',
             'sender_allowlist': [],
+            'shrink_new_images': True,
+            'original_retention_days': 30,
             'tasks_created_this_month': 0,
             'free_tasks_per_month': 2,
             'task_price': 5,
@@ -463,6 +465,7 @@ class TestSettings:
             {'stored_bytes': 0},
             {'max_attachment_bytes': 1},
             {'max_attachments_per_task': 1},
+            {'original_retention_days': 1},
             {'default_due_time': 'noon'},
         ):
             assert patch(client, '/settings', auth, body).status_code == 422

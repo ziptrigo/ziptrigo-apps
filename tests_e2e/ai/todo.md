@@ -34,7 +34,7 @@ attachments and storage billing (#184), the "Add tasks by email" settings (#186)
   sniffed image or PDF; the size and per-task limits; trashed, completed and paused-storage states);
 - shrinking image attachments (issue #403): the "Shrink images" box of each upload area and the setting that presets
   it, a big image saved as a smaller WebP with its original kept, Download original, Undo, the Shrink button, a pasted
-  image following the box, comment files and the retention (TODO-83 to TODO-88);
+  image following the box, comment files, the retention and the same through the JWT API and CLI (TODO-83 to TODO-89);
 - reminders (presets, custom, edit, remove, the defaults from Settings, delivery in-app and by email, the history
   page `/todo/reminders/history/`);
 - the AI date chip (with the fake parser, see Preconditions), and the `@label` / `#project` pills under the quick-add and
@@ -56,8 +56,8 @@ attachments and storage billing (#184), the "Add tasks by email" settings (#186)
 
 Not covered here: inbound email itself (SES drops mail in S3 under `todo/inbound/`; the "Recent emails" list
 therefore stays empty here, and the parser is unit-tested), the JWT API beyond the state, blocker and activity calls of
-TODO-55, TODO-59 and TODO-60 (and the exports', TODO-74 and TODO-75), and the `inv todo` CLI (unit tests; the exports'
-commands are TODO-76 and TODO-77), the
+TODO-55, TODO-59 and TODO-60 (and the exports', TODO-74 and TODO-75; the shrink calls, TODO-89), and the `inv todo` CLI (unit tests; the exports'
+commands are TODO-76 and TODO-77, the shrink ones TODO-89), the
 daily trash purge and the real daily storage metering (unit tests; TODO-31 freezes the storage with a shell step
 instead), a real AI model.
 
@@ -1648,7 +1648,7 @@ downloaded; Undo restores it; Shrink shrinks it again by hand.
 | 5 | (Shell step, once) make the engine refuse a file: `tests_e2e/ai/manage.py shell -c "from apps.todo.models import Attachment; a=Attachment.objects.get(filename='photo.png'); a.shrink={'state':'refused','reason':'animated'}; a.save()"`, reload. | The row reads "**Not shrunk: it is animated. The image was kept as it is.**" and has no **Shrink** button. |
 | 6 | (Shell step) set `shrink={'state':'failed'}` on `photo.png`, reload. | "**Couldn't shrink this image: it was kept as it is.**" and a **Shrink** button (it can be tried again). |
 | 7 | (Shell step) set `shrink={'state':'refused','reason':'unsupported_mode'}`, reload; then `'reason':'too_complex'`, reload. | "**Not shrunk: its colour format is not supported. The image was kept as it is.**" and, for the second, "**Not shrunk: it is too large or complex to shrink. ...**" (a file over the shrink child's memory or CPU budget is refused for good). No **Shrink** button in either. |
-| 8 | Upload a big image through the JWT API instead of the page: `inv todo login local qa.t2@example.com`, then `inv todo upload local <T2_TASK> big.png` (any image over 2000 px wide or over 1 MiB), reload the task. | The row keeps the uploaded name (`big.png`) and size, with **no** shrink line and no pending state: files uploaded through the API are not shrunk until the API has a `shrink` field (a later PR); the row has a **Shrink** button to do it by hand. |
+| 8 | Upload a big image through the JWT API instead of the page: `inv todo login local qa.t2@example.com`, then `inv todo upload local <T2_TASK> big.png` (any image over 2000 px wide or over 1 MiB; the setting is on), reload the task. | The CLI line says `big.png: attached as <id> (waiting to be shrunk)`; after a moment the row is shrunk like TODO-84 step 1 (`big.webp` with the "Shrunk from" line): the API follows the account setting. The rest of this goes to TODO-89. |
 
 ### TODO-86 A pasted image follows the box of the area it is pasted into
 
@@ -1689,6 +1689,26 @@ an original past its date is deleted by the daily job, and the file stays.
 | 6 | (Shell step) mark a file lost: on an image set `shrink={'state':'pending','attempts':0}` and `shrink_pending_at` to an hour ago (`timezone.now()-timedelta(hours=1)`; the job only looks at that column and at files pending for over 30 minutes), then `from apps.todo import jobs; jobs.resume_shrinks()` and reload. | The image is shrunk (or says "kept as it is" if small): a shrink whose task was lost is queued again. A file marked a few minutes ago is left alone. |
 | 7 | (Shell step) a file that kills the worker: on another image set `shrink={'state':'pending','attempts':2}` and `shrink_pending_at` to an hour ago, run `jobs.resume_shrinks()` and reload. | It is **not** shrunk and not decoded again: the row reads "Couldn't shrink this image: it was kept as it is." (the attempts were used up; `shrink.error` is `gave_up`) and has a **Shrink** button. Press it: the shrink runs as a fresh attempt. With `attempts` 1 instead of 2 the job queues it again (a file is tried twice before it is given up on). |
 
+### TODO-89 Shrinking through the JWT API and the CLI
+
+**Purpose:** the `shrink` flag of an upload, the shrink report on every attachment, `shrink` / `shrink/undo`, `url?original=true` and the settings, over
+`/api/todo/...` and `inv todo ...` (issue #403).
+**Preconditions:** TODO-84 done (so the setting is on); `inv todo login local qa.t2@example.com` done (`TODO_PASSWORD` or the prompt); `<T2_TASK>` the task of TODO-84; a big
+image on disk: `python -c "from PIL import Image; import os; Image.frombytes('RGB', (2400, 300), os.urandom(2400 * 300 * 3)).save('big.png')"`. For the API calls use a token
+(`inv todo login` stores it in `~/.todo_token.local`) with `curl -H "Authorization: Bearer $TOKEN" http://localhost:<port>/api/todo/...`.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | `inv todo settings local`, then `inv todo settings local --no-shrink-new-images`, then `GET /api/todo/settings`. | The table has **Shrink new images** `yes` and **Originals kept (days)** `30`; the change prints `Saved.` and the table says `no`; the JSON has `"shrink_new_images": false, "original_retention_days": 30`. Put it back with `--shrink-new-images`. |
+| 2 | `PATCH /api/todo/settings` with `{"shrink_new_images": null}`, then `{"original_retention_days": 5}`. | The first is a 400 `shrink_new_images: Choose true or false.`; the second a 422 (the days are read-only, the site's setting); nothing changes. |
+| 3 | `inv todo upload local <T2_TASK> --no-shrink big.png`, then `inv todo get local <T2_TASK>`. | The upload line has no shrink note; `get` lists `big.png` (full size) with **no** bracketed shrink note. |
+| 4 | `inv todo upload local <T2_TASK> big.png` (the setting is on), wait a few seconds, `inv todo get local <T2_TASK>`. | The line says `(waiting to be shrunk)` at first; then `get` shows `big.webp  (... bytes)  [shrunk from 2.x MB to ... KB; original kept until <30 days ahead>]`. Via the API, `POST /api/todo/tasks/<n>/attachments` with `"shrink": true` and `"shrink": "maybe"` (a 422), and with `"shrink": false` for a file the account setting would shrink (it stays as uploaded). |
+| 5 | `inv todo shrink local <the big.png id from step 3>`. | `big.png is being shrunk. Run \`todo get local <T2_TASK>\` in a moment...`; a moment later `get` shows it shrunk. Run the command again: exit 1 `This file is already shrunk.` (or `... already being shrunk.` straight away). `POST /api/todo/attachments/<id>/shrink` answers the attachment with `shrink.state` `pending`. |
+| 6 | `mkdir orig`, then `inv todo download local <id of big.webp> --original --out ./orig`, then `--out ./orig --original` again. | The first writes `./orig/big.png` (the full PNG, 2400 x 300, several times larger than the WebP) with no `.part` file left; the second exits 1 `... already exists. Use --force to overwrite it.` `GET /api/todo/attachments/<id>/url?original=true&disposition=inline` is a 400; without `original` the URL is the WebP. |
+| 7 | `inv todo shrink-undo local <id>`. | `The original is back: big.png (2.x MB).`; `get` shows `big.png` with `[shrink undone]`. Run it again: exit 1 `The original of this file is no longer kept.`; `download --original` says the same. `inv todo shrink local <id>` shrinks it again (an undone file can be shrunk by hand). |
+| 8 | Freeze the storage (TODO-88 step 1) and run `shrink-undo` on a shrunk file, `download --original` on another and `GET .../url` for a file. | The undo works; the original's URL and the plain URL are a 402 `Storage is paused: top up your credits to upload or download files.`; `shrink` itself still works. Clear `frozen_at`. |
+| 9 | `inv todo shrink local <the id of another user's attachment>` (log in as `T1` and use T2's id) and `POST .../shrink/undo` the same way. | Both are a 404 `Not Found`; nothing changes. |
+
 ## Out of scope
 
 - **Tasks added by email** (and the images in them: an emailed image follows the account's "Shrink new images" setting, `test_inbound_shrink.py`). Mail to the `todo+<code>@` address reaches the site only through SES, which drops it
@@ -1704,7 +1724,7 @@ an original past its date is deleted by the daily job, and the file stays.
 - **A reminder email to an unconfirmed address** ("not sent: your email address is not confirmed"): reaching it
   needs an email change through the JWT API, which is out of scope here; unit-tested.
 - **Rate limits** (switched off on this server), the rest of the JWT API `/api/todo/` and the `inv todo` CLI (unit tests;
-  only the exports' API and CLI are driven here, TODO-74 to TODO-77). The
+  only the exports' and the shrink API and CLI are driven here, TODO-74 to TODO-77 and TODO-89). The
   activity log's entries made through the email intake (automatic, with the files), the phone's Complete
   button and the daily purge, and the channel each is recorded under, are unit-tested (`test_activity_log.py`); the
   API's own endpoints are exercised only by TODO-55, TODO-59 and TODO-60 (every status code is unit-tested).

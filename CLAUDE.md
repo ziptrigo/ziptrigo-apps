@@ -200,14 +200,15 @@ inv todo project-archive|project-unarchive|project-delete local Website [--yes] 
 inv todo add local "review mockups" --project Website --section Design | edit local 1234 --project Website | --no-project | --section Design | --no-section
 inv todo list local --project Website [--project none --include-archived --sort manual]
 inv todo remind local 1234 60 [--channel in_app|email|both] | unremind local 1234 <reminder-id>
-inv todo upload local 1234 contract.pdf photo.jpg   # SHA-256, presigned PUT, complete; exit 1 if any failed
-inv todo download local <attachment-id> [--out contract.pdf --force]   # streams to .part, then renames
+inv todo upload local 1234 contract.pdf photo.jpg [--no-shrink]   # SHA-256, presigned PUT, complete; exit 1 if any failed; an image is shrunk on the server unless --no-shrink or the account setting is off (issue #403)
+inv todo download local <attachment-id> [--out contract.pdf --force --original]   # streams to .part, then renames; --original: the kept original of a shrunk image
+inv todo shrink local <attachment-id> | shrink-undo local <attachment-id>   # shrink an image by hand / put its original back (issue #403)
 inv todo rename-file local <attachment-id> Whiteboard notes   # the new name without the extension, which is kept
 inv todo export-files local --out ./zips [--range this-year|last-30-days|... --from 2026-01-01 --to 2026-12-31 --yes --force --wait 30]   # the files of the tasks created in the range as zip files: quotes, asks to confirm the cost, waits, downloads (issue #326)
 inv todo exports local | export-get local <id> | export-download local <id> --out ./zips [--force] | export-delete local <id> [--yes]
 inv todo export-xlsx local --out tasks.xlsx [--range ... --from ... --to ... --force]   # the free quick workbook of the tasks (a Tasks and a Comments sheet)
 inv todo filters local | filter-run local <id-or-name> [--limit 20]
-inv todo settings local [--default-due-time 09:00 --default-reminder 15|none --default-channel both --default-view today|upcoming|all]
+inv todo settings local [--default-due-time 09:00 --default-reminder 15|none --default-channel both --default-view today|upcoming|all --shrink-new-images/--no-shrink-new-images]
 inv todo inbox local                            # the address tasks can be emailed to
 inv todo regenerate local [--yes]               # retire the address and issue a new one
 inv notes login local <email>                   # password: NOTES_PASSWORD, else a hidden prompt (never an argument)
@@ -2287,7 +2288,7 @@ a trashed task, with its uploaded `attachments` and `referenced_by`), `POST /tas
 .../history`), reminders (`POST /tasks/{number}/reminders`, `PATCH|DELETE .../reminders/{id}`,
 `GET /reminders/history`, optionally `?task=<number>` for one task's deliveries), attachments (`POST /tasks/{number}/attachments`, `POST
 .../attachments/{id}/complete`, `POST /attachments/{id}/cancel`, `POST /attachments/{id}/discard`, `GET /attachments/{id}/url`,
-`PATCH /attachments/{id}` (rename, `{filename}` without the extension; OpenAPI 2.19.0), `DELETE /attachments/{id}`), saved
+`PATCH /attachments/{id}` (rename, `{filename}` without the extension; OpenAPI 2.19.0), `POST /attachments/{id}/shrink` and `.../shrink/undo`, `GET /attachments/{id}/url?original=true` (shrinking images, issue #403, OpenAPI 3.1.0: see "API and CLI" > "Shrinking images"), `DELETE /attachments/{id}`), saved
 filters (`GET|POST /filters`, `GET /filters/counts`, `PATCH|DELETE /filters/{id}`, `POST /filters/reorder`, `GET
 /filters/{id}/tasks`), `GET|PATCH /settings`, `GET /inbox`, `POST /inbox/regenerate` and `POST
 /parse`. Status codes (`api/common.py`): **400** a service `ValidationError` (`field: message`, a
@@ -6158,8 +6159,8 @@ added by email (#186, "Email intake" below), the JWT API with the `inv todo` CLI
 CLI" below), task states and resolutions (#272, part 1 of 4 of #271, "States and resolutions"
 below) blockers (#273, part 2 of 4, "Blockers" below) and the activity log (#274, part 3 of 4,
 "Activity log" below), the API/CLI change for all of that (#275, version 2 of the JWT API, "API and
-CLI" below; the Android app follows in its own repository) and shrinking image attachments (#403, PR 2 of 3:
-the engine, the web and the email intake, "Shrinking images" below; the API and CLI are PR 3).
+CLI" below; the Android app follows in its own repository) and shrinking image attachments (#403: the engine,
+the web and the email intake, "Shrinking images" below; the JWT API and CLI, "API and CLI" below).
 Layout like `receipts`/`short_url`: `models/`, `services/`, `forms/`, `views/`, `templatetags/`,
 `templates/todo/`, `static/todo/`, `jobs.py`, `admin.py`, `checks.py`, `urls.py` (mounted at
 `/todo/`, `app_name = 'todo'`).
@@ -7600,9 +7601,8 @@ screenshot.
   `shrink_new_images`); `complete_upload` marks the row `pending` and queues the shrink on commit when `wanted(...)`, for a
   task's own file and a comment draft alike (`_read_back` keeps `IMAGE_SNIFF_BYTES`, 64, of the head: a HEIC's brands are not in
   the first 12). **Email intake** (`services/inbound._create`) follows `account.shrink_new_images`: the rows are created
-  `pending` and queued in the same transaction. Files uploaded before this feature are never shrunk by themselves. **Uploads through the JWT API (and the CLI) are
-  never shrunk until PR 3 adds a `shrink` field** (`api/attachments.py` passes `shrink=False`): the name, size and type of a file
-  would otherwise change after `complete` answered, which a client that cached them would not expect.
+  `pending` and queued in the same transaction. Files uploaded before this feature are never shrunk by themselves. **The JWT API and the CLI** take the same optional
+  `shrink` (`null` or left out: the account's setting) and report each file's state, see "API and CLI" > "Shrinking images".
 - **Web.** The task's drop zone and every comment form's "Attach files" have a **"Shrink images"** checkbox, ticked from the
   account's setting (`#attachment-shrink`, `[data-files-shrink]`); `uploader.js` takes `options.getShrink()` **when the file is added**
   (picked, dropped or **pasted**: a pasted image follows the box of the area it is pasted into, no popup) and sends it as `shrink` in
@@ -7628,14 +7628,14 @@ screenshot.
   the checks), `apps/todo/tests/test_shrinking.py` (the swap, retention 0, kept, refused, failed, every race, a stale task after
   Undo, the attempt cap, the child's outcomes, the lock order, undo, download
   original, the purge, every delete path, lost shrinks, the setting across apps), `test_exports.py::TestShrunkImages`,
-  `test_api_reminders_attachments.py::TestApiUploadsAreNotShrunk`, `test_views_shrink.py` (the boxes, the rows,
+  `test_api_shrink.py` (the JWT API), `test_views_shrink.py` (the boxes, the rows,
   the endpoints, rate limit, 404s, settings, costs, admin), `test_inbound_shrink.py` (email), `shrink_images.py` / `shrink_support.py`
   (real images made with Pillow). **The To-do suite turns the automatic shrink off** (`_no_auto_shrink` in `conftest.py` patches
   `shrinking.wanted`; `@pytest.mark.auto_shrink` keeps it on) and **the e2e server starts every To-do account with it off**
   (`tests_e2e/receipts_e2e.py`); the Playwright `tests_e2e/test_todo_shrink.py` (a big image shrunk, the original downloaded
   byte for byte, Undo, Shrink by hand, a pasted image following the box, a comment file, the settings page); AI cases
   TODO-83 to TODO-88 and ADM-80.
-- **Not done:** the JWT API and CLI (PR 3), a bulk "shrink all my existing images", images for Notes.
+- **Not done:** a bulk "shrink all my existing images", images for Notes.
 
 #### Exports
 
@@ -8729,6 +8729,51 @@ budgets are listed under "API" above; this is how they are built and what the CL
     `filters` adds an "Open" count column (blank dash when it can't be told, and the list still shows against
     a server without the endpoint); `inbox` adds a "Recent emails" table; `settings` shows the credit balance;
     new `block-suggest <n> [--q text]`.
+- **Shrinking images** (issue #403, PR 3; `api/attachments.py`, `api/settings.py`, `schemas/attachment.py`, `admin/todo.py`; no
+  migration; OpenAPI 3.1.0, additive). The website's rules (see "To-do" > "Shrinking images") for a client; every endpoint
+  calls `services.shrinking` / `services.attachments` and adds no rule.
+  - **`shrink` on an upload.** `POST /tasks/{number}/attachments` takes an optional `shrink: bool | null` (`UploadStartSchema`,
+    still `extra='forbid'`; a non-boolean is a 422): `true` asks for it, `false` leaves the file as it is, `null` or left
+    out follows the account's `shrink_new_images` (the website's rule: the box's preset). Only a JPEG, PNG, WebP or HEIC image
+    is shrunk, whatever it says. It is stored as `Attachment.shrink_requested`, so **a file that is shrunk changes after
+    `complete` answered**: its `filename` ends in `.webp` and its `size_bytes`, `declared_type` and `inline_type` change a
+    moment later; `complete`'s answer has `shrink.state` `pending`, and reading the attachment again shows the result. A client
+    that cached those values refreshes them when `shrink` leaves `pending`.
+  - **`shrink` on every attachment** (`AttachmentSchema` and `CommentAttachmentSchema`, built by `api/common.shrink_data` from the
+    row alone, so no query per file: the task GET, the task list and the comments list are pinned): `null` for a file never
+    tried, else `AttachmentShrinkSchema` `{state, reason, from_bytes, to_bytes, at, original_kept_until,
+    original_size_bytes}`. `state` is `pending`, `shrunk`, `kept` (it would have come out no smaller), `refused` (the engine
+    won't: `reason` is then one of `animated`, `too_many_pixels`, `unsupported`, `unreadable`, `unsupported_mode`,
+    `too_complex`, else `null`), `failed` (try again) or `undone`. `original_kept_until` and `original_size_bytes` are `null`
+    once no original is kept (the site keeps originals for `original_retention_days`, below). A report with an unknown state
+    reads as `null`; a bad `at` as `null`. An error's text is never shown.
+  - **Behaviour change for existing clients** (decided: the default follows the account setting, on for every account). A
+    client that sends no `shrink` (the Android app, older CLI builds) now has its images shrunk: an image uploaded without it
+    becomes a `.webp` with a different `size_bytes`, `declared_type` and `inline_type` shortly after `complete`, whose answer has
+    `shrink.state: pending`. A client re-reads the attachment when it leaves `pending`, or sends `shrink` explicitly (`false`
+    keeps the file as uploaded). The `shrink` field's and the endpoint's descriptions in the OpenAPI document say so.
+  - **`POST /attachments/{id}/shrink`**: `check_shrink` (no write) first, then **`TODO_SHRINK_USER`** (120 an hour), then
+    `request_shrink`; answers the attachment with `shrink.state` `pending` (the task runs on the `receipts` queue). 400 with the
+    service's message (not an image, already shrunk or being shrunk, it would come out no smaller, refused, a task in the Trash),
+    404 for another user's file or one still uploading, 429 over the budget; a refusal spends none. Storage being paused does not
+    stop it. **`POST /attachments/{id}/shrink/undo`**: `check_undo`, then `undo`; answers the attachment (`state` `undone`, the
+    original's name and size back, a name given to the smaller file kept with the original's extension); 400 when no original is
+    kept or the task is in the Trash; **never rate limited**, allowed while storage is paused.
+  - **`GET /attachments/{id}/url?original=true`** presigns the kept original as an attachment (`filename` is the name an undo
+    would give it, `shrinking.original_name`; **`TODO_DOWNLOAD_USER`**, charged after the 400 for `disposition=inline`, which needs no
+    database): 400 once it is gone or never kept, and with `disposition=inline`;
+    402 while storage is paused; 404 for another user's file. Without it the URL is the (shrunk) file as before.
+  - **`GET /settings` adds `shrink_new_images` and `original_retention_days`**; `PATCH /settings` takes `shrink_new_images`
+    (`null` is a 400 before `TODO_EDIT_USER` is spent; the value the account already has, sent alone, is a no-op that spends nothing (only that field has this rule; `services.accounts.set_shrink_new_images` is the one write, shared with the Settings page); saved
+    together with the other fields or not at all). `original_retention_days` (0 to 365, `CoreSettings`, the site's, 0 = deleted
+    at once, no undo) is **read-only**: sending it is a 422.
+  - **CLI**: `upload --no-shrink` (sends `shrink: false`; otherwise nothing, so the account setting decides; the line after the
+    upload says when the file is waiting to be shrunk), `shrink <attachment-id>` (free; says to run `get` in a moment),
+    `shrink-undo <attachment-id>`, `download <attachment-id> --original` (asks for `original=true`; the same `.part`-then-rename,
+    `--force` and no-token-on-storage rules), `settings --shrink-new-images/--no-shrink-new-images` (the settings table has "Shrink
+    new images" and "Originals kept (days)", `0 (no undo)` at 0) and `get` / `comments` print a bracketed shrink line after each
+    file (`shrunk from 4.2 MB to 380.0 KB; original kept until 2027-01-08`, `waiting to be shrunk`, `cannot be shrunk (it is
+    animated)`...). Tests: `apps/todo/tests/test_api_shrink.py`, `admin/tests/test_todo.py`; AI cases TODO-83 to TODO-88.
 - **Judgement calls** where the issue left room: `GET /tasks/{number}` also returns the task's
   uploaded `attachments` and `referenced_by` (the CLI's `get` needs them and no list endpoint was
   specified); `POST /tasks` answers an extra `parsed`; `POST /tasks/reorder` answers `{count}` (the

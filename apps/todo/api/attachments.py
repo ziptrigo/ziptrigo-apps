@@ -33,7 +33,7 @@ from ..schemas import (
     UploadStartSchema,
     UploadTicketSchema,
 )
-from ..services import attachments
+from ..services import attachments, shrinking
 from ..services.storage import GET_URL_EXPIRES_SECONDS
 from .common import attachment_data, charge, choice, mapped_errors, owned_task
 from .router import router
@@ -56,7 +56,18 @@ def start_upload(request, number: int, payload: UploadStartSchema):
     too large file (`max_attachment_bytes`, 50 MB by default), a task that already has its
     `max_attachments_per_task` (20), a malformed checksum, or a task in the Trash or completed.
     With `for_comment: true` the file is a draft for a comment: a completed task takes it (a task
-    in the Trash still does not), and it counts toward the same per-task limit."""
+    in the Trash still does not), and it counts toward the same per-task limit.
+
+    `shrink` (default: the account's `shrink_new_images`) says whether an image is made smaller on
+    the server once `complete` has verified it. The attachment then turns into the smaller
+    WebP a moment later (its name, size and type change; `shrink` on the attachment says how it
+    went), and the original is kept for a while, see `AttachmentShrinkSchema`.
+
+    **Behaviour change for existing clients:** a client that sends no `shrink` now gets its images
+    shrunk by default (the account setting is on for every account). A JPEG or PNG just uploaded
+    becomes a `.webp` with another `size_bytes`, `declared_type` and `inline_type` shortly after
+    `complete`, whose answer has `shrink.state` `pending`: read the attachment again when it
+    leaves `pending`, or send `shrink` explicitly (`false` to keep the file as uploaded)."""
     charge(request, 'TODO_UPLOAD_USER')
     task = owned_task(request, number)
     with mapped_errors():
@@ -67,10 +78,7 @@ def start_upload(request, number: int, payload: UploadStartSchema):
             declared_type=payload.content_type,
             checksum_sha256=payload.checksum_sha256,
             for_comment=payload.for_comment,
-            # The API's responses don't say a file was replaced by a WebP (its name, size and type
-            # change after `complete` answered), so its uploads are left as they are until the
-            # schema grows a `shrink` field (issue #403, PR 3).
-            shrink=False,
+            shrink=payload.shrink,
         )
     return 201, {
         'attachment_id': ticket.attachment.pk,
@@ -99,15 +107,30 @@ def complete_upload(request, number: int, attachment_id: UUID):
 
 
 @router.get('/attachments/{attachment_id}/url', response=FileUrlSchema)
-def attachment_url(request, attachment_id: UUID, disposition: str = 'attachment'):
+def attachment_url(
+    request, attachment_id: UUID, disposition: str = 'attachment', original: bool = False
+):
     """A short-lived presigned URL for the file. `disposition=attachment` (the default) downloads
     it; `inline` is for showing it in a browser and is honoured only for a PDF or an image (by what
-    the bytes are, never the name), otherwise the answer says `attachment`. 402 while storage is
-    paused. Never cache the URL; ask again."""
-    charge(request, 'TODO_DOWNLOAD_USER')
+    the bytes are, never the name), otherwise the answer says `attachment`. `original=true` is the
+    **original of an image that was shrunk**, while it is still kept (always a download, under the
+    name it gets back if the shrink is undone; `filename` says it): 400 once it is gone or with
+    `disposition=inline`. 402 while storage is paused. Never cache the URL; ask again."""
     choice('disposition', disposition, ('attachment', 'inline'))
+    if original and disposition == 'inline':
+        raise HttpError(400, 'The original is always a download: drop disposition=inline.')
+    charge(request, 'TODO_DOWNLOAD_USER')
     attachment = _owned_attachment(request, attachment_id)
     wants_inline = disposition == 'inline'
+    if original:
+        with mapped_errors():
+            url = attachments.download_url(attachment, original=True)
+        return {
+            'url': url,
+            'disposition': 'attachment',
+            'filename': shrinking.original_name(attachment),
+            'expires_in': GET_URL_EXPIRES_SECONDS,
+        }
     try:
         with mapped_errors():
             url = attachments.download_url(attachment, inline=wants_inline)
@@ -121,6 +144,41 @@ def attachment_url(request, attachment_id: UUID, disposition: str = 'attachment'
         'filename': attachment.filename,
         'expires_in': GET_URL_EXPIRES_SECONDS,
     }
+
+
+@router.post('/attachments/{attachment_id}/shrink', response=AttachmentSchema)
+def shrink_attachment(request, attachment_id: UUID):
+    """Shrink an image that was uploaded without it (or whose shrink failed or was undone): it is
+    queued and the answer is the attachment with `shrink.state` `pending`; read it again in a
+    moment. 400 when it can't be shrunk (not a JPEG, PNG, WebP or HEIC image, already shrunk or
+    being shrunk, it would come out no smaller, the engine refused it, or its task is in the
+    Trash; the message says which); 404 for another user's file or one still uploading. Storage
+    being paused does not stop it (it only lowers what is stored). Spends `TODO_SHRINK_USER`
+    (120 an hour), after the 400s."""
+    attachment = _owned_attachment(request, attachment_id)
+    number = attachment.task.number
+    with mapped_errors():
+        shrinking.check_shrink(attachment, attachment.task)
+    charge(request, 'TODO_SHRINK_USER')
+    with mapped_errors():
+        shrinking.request_shrink(attachment)
+    attachment.refresh_from_db()
+    return attachment_data(attachment, number)
+
+
+@router.post('/attachments/{attachment_id}/shrink/undo', response=AttachmentSchema)
+def undo_shrink(request, attachment_id: UUID):
+    """Put the original of a shrunk image back while it is kept (`shrink.original_kept_until`):
+    the file is the original again (a name given to the smaller file is kept, with the original's
+    extension) and is not shrunk by itself again. 400 when no original is kept (never shrunk, or
+    the site's retention ran out) or the task is in the Trash; 404 for another user's file. Not
+    rate limited, and allowed while storage is paused."""
+    attachment = _owned_attachment(request, attachment_id)
+    number = attachment.task.number
+    with mapped_errors():
+        shrinking.check_undo(attachment, attachment.task)
+        attachment = shrinking.undo(attachment)
+    return attachment_data(attachment, number)
 
 
 @router.post('/attachments/{attachment_id}/cancel', response={204: None})

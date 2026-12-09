@@ -27,7 +27,7 @@ from ..services import (
     reminders,
     update_default_due_time,
 )
-from ..services.accounts import set_default_view, set_muted_overdue
+from ..services.accounts import set_default_view, set_muted_overdue, set_shrink_new_images
 from ..services.reminders import split_offset
 from .common import (
     form_error_lines,
@@ -139,9 +139,7 @@ def settings_shrink(request: AuthenticatedHttpRequest) -> HttpResponse:
         return response
     account = get_account(request.user)
     wanted = form.cleaned_data['shrink_new_images']
-    if account.shrink_new_images != wanted:
-        account.shrink_new_images = wanted
-        account.save(update_fields=['shrink_new_images'])
+    set_shrink_new_images(account, wanted)
     if not is_htmx(request):
         messages.success(request, 'Saved.')
         return redirect(fallback)
