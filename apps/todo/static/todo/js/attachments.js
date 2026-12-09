@@ -32,6 +32,11 @@
         cancelUrl: function (id) { return cancelUrlTemplate.replace(NIL_UUID, id); },
         listEl: document.getElementById('attachment-uploads'),
         maxBytes: parseInt(root.dataset.maxBytes, 10),
+        // The "Shrink images" box of this drop zone (a pasted image follows it too).
+        getShrink: function () {
+            const box = document.getElementById('attachment-shrink');
+            return box ? box.checked : undefined;
+        },
         // The file landed: its progress row goes and the list of attached files is fetched again.
         onUploaded: function (item) {
             item.row.li.remove();

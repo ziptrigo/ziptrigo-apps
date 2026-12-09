@@ -1,0 +1,52 @@
+{% load datetime_format %}
+{% comment %} What a file's row says about shrinking its image (issue #403): the sizes of a shrunk image and until when its
+   original is kept (Download original, Undo), that it is being shrunk (the row asks again every 3 s, see
+   `attachment_row.html`), why it was left as it is, and the Shrink button for an image that can be shrunk. Needs `file` (an
+   Attachment), `shrink` (`{% attachment_shrink_info %}`, nothing is rendered for `None`) and `ctx`: `list` posts with htmx
+   into `#attachment-list`, anything else is a plain form that redirects back to the page. {% endcomment %}
+{% if shrink %}
+<div class="basis-full text-xs text-gray-600 dark:text-gray-400" data-shrink-state="{{ shrink.state }}">
+    {% if shrink.state == 'shrunk' %}
+    <p>
+        <i class="fas fa-compress mr-1 text-sage-600 dark:text-sage-300" aria-hidden="true"></i>
+        Shrunk from {{ shrink.from_bytes|filesizeformat }} to {{ shrink.to_bytes|filesizeformat }}.
+        {% if shrink.kept_until %}The original is kept until {{ shrink.kept_until|fdate }}.{% endif %}
+    </p>
+    {% if shrink.original_url or shrink.can_undo %}
+    <div class="mt-1 flex flex-wrap items-center gap-3 text-sm">
+        {% if shrink.original_url %}
+        <a href="{{ shrink.original_url }}" class="text-sage-600 dark:text-sage-300 hover:underline">Download original</a>
+        {% endif %}
+        {% if shrink.can_undo %}
+        <form method="post" action="{% url 'todo:attachment-shrink-undo' file.pk %}" class="inline"
+              {% if ctx == 'list' %}hx-post="{% url 'todo:attachment-shrink-undo' file.pk %}" hx-target="#attachment-list" hx-swap="innerHTML"{% endif %}>
+            {% csrf_token %}
+            <input type="hidden" name="ctx" value="{{ ctx }}">
+            <button type="submit" aria-label="Undo the shrink of {{ file.filename }}" class="text-sage-600 dark:text-sage-300 hover:underline">Undo shrink</button>
+        </form>
+        {% endif %}
+    </div>
+    {% endif %}
+    {% elif shrink.state == 'pending' %}
+    <p role="status"><i class="fas fa-spinner fa-spin mr-1 text-sage-600 dark:text-sage-300" aria-hidden="true"></i>Shrinking this image{% if shrink.poll_url %}...{% else %}. Reload the page in a moment to see the result.{% endif %}</p>
+    {% elif shrink.state == 'kept' %}
+    <p><i class="fas fa-compress mr-1 text-gray-400" aria-hidden="true"></i>Already as small as it gets: the image was kept as it is.</p>
+    {% elif shrink.state == 'refused' %}
+    <p><i class="fas fa-compress mr-1 text-gray-400" aria-hidden="true"></i>Not shrunk{% if shrink.reason %}: {{ shrink.reason }}{% endif %}. The image was kept as it is.</p>
+    {% elif shrink.state == 'failed' %}
+    <p><i class="fas fa-compress mr-1 text-gray-400" aria-hidden="true"></i>Couldn't shrink this image: it was kept as it is.</p>
+    {% endif %}
+    {% if shrink.can_shrink %}
+    <form method="post" action="{% url 'todo:attachment-shrink' file.pk %}" class="mt-1 flex flex-wrap items-center gap-2"
+          {% if ctx == 'list' %}hx-post="{% url 'todo:attachment-shrink' file.pk %}" hx-target="#attachment-list" hx-swap="innerHTML"{% endif %}>
+        {% csrf_token %}
+        <input type="hidden" name="ctx" value="{{ ctx }}">
+        <button type="submit" aria-label="Shrink {{ file.filename }}"
+                class="btn inline-flex items-center px-2 py-1 border border-gray-300 dark:border-gray-600 text-xs font-medium rounded-lg text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700">
+            <i class="fas fa-compress mr-1" aria-hidden="true"></i>Shrink
+        </button>
+        <span class="text-xs text-gray-500 dark:text-gray-400">Free. A smaller WebP picture; the original is kept for a while so you can undo it.</span>
+    </form>
+    {% endif %}
+</div>
+{% endif %}

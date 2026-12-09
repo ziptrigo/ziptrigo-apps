@@ -39,6 +39,13 @@ being added or edited, and `remove_from_comment` deletes ones the edit removes. 
 day. Deleting a comment keeps its files, still billed, like the comment's own text, until it is
 restored or its task is deleted. They share the task's cap on files.
 
+**Shrinking** (issue #403, `services.shrinking`): an image uploaded with the "Shrink images" box
+ticked (`Attachment.shrink_requested`) is queued for a smaller WebP once `complete_upload` has
+verified it. The shrunk file is a second object (`Attachment.file_key`) and the original is kept
+for a while (`kept_file_key`), so **every place that reads or deletes an object uses
+`Attachment.object_key` / `object_keys`** and subtracts `stored_size` (both files), never
+`attachment_key` and `size_bytes` alone.
+
 Trashing a task keeps its attachments, still billed (like Receipts' Trash). They go with the task
 when it is deleted for good or purged (`delete_for_tasks`, called by `services.tasks` inside the
 transaction that deletes the task), and with the user (`services.lifecycle.delete_user_storage`).
@@ -62,10 +69,10 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from apps.core.services.filenames import EMPTY_NAME_MESSAGE, renamed
-from apps.core.services.sniff import SNIFF_BYTES, sniff_inline_type
+from apps.core.services.sniff import IMAGE_SNIFF_BYTES, sniff_image_type, sniff_inline_type
 
 from ..models import Attachment, Comment, EventKind, Task, TodoSettings
-from . import events
+from . import events, shrinking
 from .accounts import add_stored_bytes, get_account, is_frozen
 from .errors import AccountFrozenError
 from .storage import GET_URL_EXPIRES_SECONDS, PUT_URL_EXPIRES_SECONDS, attachment_key, get_storage
@@ -130,10 +137,13 @@ def start_upload(
     declared_type: str,
     checksum_sha256: str,
     for_comment: bool = False,
+    shrink: bool | None = None,
 ) -> UploadTicket:
     """Register a new upload on `task` and presign its PUT. The caller must have checked that
     `task` belongs to the requesting user. With `for_comment` the file is a draft for a comment
-    (see the module docstring) and a completed task is fine.
+    (see the module docstring) and a completed task is fine. `shrink` is whether an image is
+    shrunk once uploaded (the upload's "Shrink images" box); `None` follows the account's
+    `shrink_new_images`.
 
     Raises:
         AccountFrozenError: the account's storage is unpaid.
@@ -142,7 +152,7 @@ def start_upload(
             (uploads in progress count), or the checksum is malformed.
     """
     config = TodoSettings.load()
-    get_account(task.user)
+    account = get_account(task.user)
 
     if task.is_trashed:
         raise ValidationError('Files cannot be attached to a task in the trash.')
@@ -165,6 +175,7 @@ def start_upload(
         sha256=checksum_sha256,
         uploaded=False,
         for_comment=for_comment,
+        shrink_requested=account.shrink_new_images if shrink is None else bool(shrink),
     )
     with transaction.atomic():
         # The task row is the lock the cap is counted under, so two starts can't both take the last
@@ -193,8 +204,9 @@ def start_upload(
 
 
 def _delete_object(user_id: object, attachment_id: object) -> None:
-    """Delete the attachment's object, logging (not raising) a storage error: callers have already
-    removed the row, and a lost delete only leaves an unreferenced object."""
+    """Delete the object of an upload that never completed (its default key: a file is only
+    shrunk once uploaded), logging (not raising) a storage error: callers have already removed
+    the row, and a lost delete only leaves an unreferenced object."""
     key = attachment_key(user_id, attachment_id)
     try:
         get_storage().delete_object(key)
@@ -222,16 +234,16 @@ def discard_orphan_object(user_id: object, attachment_id: object) -> None:
 
 
 def _read_back(storage, key: str) -> tuple[int, str, bytes]:
-    """Stream the object once: its size, base64 SHA-256 and first `SNIFF_BYTES` bytes. Memory
-    stays at one chunk, whatever the size."""
+    """Stream the object once: its size, base64 SHA-256 and first `IMAGE_SNIFF_BYTES` bytes.
+    Memory stays at one chunk, whatever the size."""
     digest = hashlib.sha256()
     total = 0
     head = b''
     stream = storage.get_object_stream(key)
     try:
         while chunk := stream.read(READ_CHUNK_BYTES):
-            if len(head) < SNIFF_BYTES:
-                head += chunk[: SNIFF_BYTES - len(head)]
+            if len(head) < IMAGE_SNIFF_BYTES:
+                head += chunk[: IMAGE_SNIFF_BYTES - len(head)]
             digest.update(chunk)
             total += len(chunk)
     finally:
@@ -254,7 +266,7 @@ def complete_upload(attachment: Attachment) -> Attachment:
     if attachment.uploaded:
         return attachment
     storage = get_storage()
-    key = attachment_key(attachment.user_id, attachment.pk)
+    key = attachment.object_key
 
     try:
         info = storage.head_object(key)
@@ -275,17 +287,21 @@ def complete_upload(attachment: Attachment) -> Attachment:
         _discard(attachment)
         raise ValidationError('The upload did not complete correctly.')
     inline_type = sniff_inline_type(head) or ''
+    queue_shrink = shrinking.wanted(attachment.shrink_requested, sniff_image_type(head))
 
     with transaction.atomic():
         task = Task.objects.filter(pk=attachment.task_id).only('deleted_at').first()
         trashed = task is not None and task.is_trashed
         won = 0
         if task is not None and not trashed:
-            won = Attachment.objects.filter(pk=attachment.pk, uploaded=False).update(
-                uploaded=True, inline_type=inline_type
-            )
+            fields: dict = {'uploaded': True, 'inline_type': inline_type}
+            if queue_shrink:
+                fields['shrink'] = shrinking.pending_state()
+            won = Attachment.objects.filter(pk=attachment.pk, uploaded=False).update(**fields)
             if won:
                 add_stored_bytes(attachment.user_id, attachment.size_bytes)
+                if queue_shrink:
+                    shrinking.queue_pending(attachment.pk, key)
                 if not attachment.for_comment:  # a comment's file is logged once it is attached
                     events.record_many(
                         [
@@ -300,6 +316,8 @@ def complete_upload(attachment: Attachment) -> Attachment:
     if won:
         attachment.uploaded = True
         attachment.inline_type = inline_type
+        if queue_shrink:
+            attachment.shrink = shrinking.pending_state()
         return attachment
     if trashed:
         _discard(attachment)
@@ -377,18 +395,24 @@ def with_attachment_counts(queryset: QuerySet) -> QuerySet:
 
 
 def delete_attachment(attachment: Attachment) -> None:
-    """Delete one attachment: its object, then its row, subtracting its bytes from the account's
-    storage. A storage error raises and leaves the attachment as it was. Deleting an attachment
-    that is already gone is a no-op, and the bytes are subtracted only by the call that deleted
-    the row."""
-    get_storage().delete_object(attachment_key(attachment.user_id, attachment.pk))
+    """Delete one attachment: its objects (the file and, while it is kept, the original of a
+    shrunk image), then its row, subtracting its bytes from the account's storage. A storage error
+    raises and leaves the attachment as it was. Deleting an attachment that is already gone is a
+    no-op, and the bytes are subtracted only by the call that deleted the row."""
+    fresh = Attachment.objects.filter(pk=attachment.pk).first()
+    if fresh is None:
+        return
+    storage = get_storage()
+    deleted = fresh.object_keys
+    for key in deleted:
+        storage.delete_object(key)
     with transaction.atomic():
         current = Attachment.objects.select_for_update().filter(pk=attachment.pk).first()
         if current is None:
             return
         current.delete()
         if current.uploaded:
-            add_stored_bytes(current.user_id, -current.size_bytes)
+            add_stored_bytes(current.user_id, -current.stored_size)
             if not current.for_comment or current.comment_id is not None:
                 # A comment's file that was never attached was never logged either.
                 events.record_many(
@@ -401,6 +425,11 @@ def delete_attachment(attachment: Attachment) -> None:
                         )
                     ]
                 )
+        # A shrink that landed between the read above and the lock moved the file to a new key:
+        # its object is not one we deleted.
+        late = [key for key in current.object_keys if key not in deleted]
+        if late:
+            transaction.on_commit(lambda: shrinking.delete_quietly(*late))
 
 
 TRASHED_TASK_MESSAGE = 'Restore the task before changing it.'
@@ -516,10 +545,15 @@ def delete_for_tasks(task_ids: Iterable[UUID]) -> int:
     ids = list(task_ids)
     if not ids:
         return 0
-    rows = list(Attachment.objects.filter(task_id__in=ids).only('id', 'user_id'))
+    rows = list(
+        Attachment.objects.filter(task_id__in=ids).only(
+            'id', 'user_id', 'file_key', 'kept_file_key'
+        )
+    )
     if not rows:
         return 0
-    get_storage().delete_objects([attachment_key(row.user_id, row.pk) for row in rows])
+    first_keys = {key for row in rows for key in row.object_keys}
+    get_storage().delete_objects(sorted(first_keys))
     with transaction.atomic():
         # Re-read under a lock for what to subtract: an upload completed since the read above is
         # counted (and its object, deleted just now, is gone with it).
@@ -527,7 +561,7 @@ def delete_for_tasks(task_ids: Iterable[UUID]) -> int:
         freed: dict[UUID, int] = {}
         for row in locked:
             if row.uploaded:
-                freed[row.user_id] = freed.get(row.user_id, 0) + row.size_bytes
+                freed[row.user_id] = freed.get(row.user_id, 0) + row.stored_size
         Attachment.objects.filter(pk__in=[row.pk for row in locked]).delete()
         for user_id, size in freed.items():
             add_stored_bytes(user_id, -size)
@@ -536,33 +570,45 @@ def delete_for_tasks(task_ids: Iterable[UUID]) -> int:
     # rows are gone (best effort: the rows are already deleted, and failing here would only undo
     # the task's deletion). What still gets through is cleaned up by `complete_upload` when the
     # browser reports the finished PUT (`discard_orphan_object`); see the module docstring.
-    pending_keys = [attachment_key(row.user_id, row.pk) for row in locked if not row.uploaded]
-    if pending_keys:
+    # The same goes for the new object of a shrink that landed after the read above.
+    pending_keys = [row.object_key for row in locked if not row.uploaded]
+    late_keys = {key for row in locked for key in row.object_keys} - first_keys
+    again = sorted({*pending_keys, *late_keys})
+    if again:
         try:
-            get_storage().delete_objects(pending_keys)
+            get_storage().delete_objects(again)
         except STORAGE_ERRORS:
-            logger.exception(
-                'Could not re-delete the objects of %d pending uploads', len(pending_keys)
-            )
+            logger.exception('Could not re-delete the objects of %d late files', len(again))
     return len(locked)
 
 
-def download_url(attachment: Attachment, *, inline: bool = False) -> str:
+def download_url(attachment: Attachment, *, inline: bool = False, original: bool = False) -> str:
     """A short-lived URL for the file. `inline=True` shows it in the browser, but only when its
     bytes were sniffed as an inline-safe type (an image or a PDF) at upload; anything else is
-    always a download. Never decided by the type the browser declared.
+    always a download. Never decided by the type the browser declared. `original=True` is the kept
+    original of a shrunk image (always a download, under the name it would be restored to).
 
     Raises:
         AccountFrozenError: the account's storage is unpaid.
-        ValidationError: the upload never completed.
+        ValidationError: the upload never completed, or no original is kept.
     """
     if is_frozen(attachment.user_id):
         raise AccountFrozenError()
     if not attachment.uploaded:
         raise ValidationError('There is no file for this attachment.')
+    if original:
+        if not attachment.kept_file_key:
+            raise ValidationError(shrinking.NO_ORIGINAL_MESSAGE)
+        return get_storage().presigned_get_url(
+            attachment.kept_file_key,
+            shrinking.restored_name(attachment.filename, attachment.kept_filename) or 'file',
+            GET_URL_EXPIRES_SECONDS,
+            disposition='attachment',
+            content_type=attachment.kept_inline_type or None,
+        )
     show_inline = inline and bool(attachment.inline_type)
     return get_storage().presigned_get_url(
-        attachment_key(attachment.user_id, attachment.pk),
+        attachment.object_key,
         attachment.filename or 'file',
         GET_URL_EXPIRES_SECONDS,
         disposition='inline' if show_inline else 'attachment',
@@ -581,7 +627,7 @@ def thumbnail_url(attachment: Attachment) -> str:
     if not attachment.has_thumbnail or is_frozen(attachment.user_id):
         raise ValidationError('There is no thumbnail for this file.')
     return get_storage().presigned_get_url(
-        attachment_key(attachment.user_id, attachment.pk),
+        attachment.object_key,
         attachment.filename or 'file',
         GET_URL_EXPIRES_SECONDS,
         disposition='inline',

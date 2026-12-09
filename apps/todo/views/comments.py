@@ -71,11 +71,13 @@ def comments_context(request: AuthenticatedHttpRequest, task: Task) -> dict:
         comment.html = '' if comment.is_deleted else render_markdown(comment.body, resolver)
         comment.files = files.get(comment.pk, [])
     config = TodoSettings.load()
+    account = get_account(request.user)
     return {
         'task': task,
         'comments': comments,
         'comment_total': sum(1 for comment in comments if not comment.is_deleted),
-        'comment_files_frozen': get_account(request.user).is_frozen,
+        'comment_files_frozen': account.is_frozen,
+        'comment_files_shrink_default': account.shrink_new_images,
         'comment_files_max_bytes': config.max_attachment_bytes,
         'comment_files_max_files': config.max_attachments_per_task,
     }

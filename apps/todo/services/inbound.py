@@ -43,6 +43,9 @@ polls that prefix, and the rest runs on the `default` queue.
    created already `uploaded`, with their bytes added to the account's `stored_bytes`. At most
    `max_attachments_per_task` and `max_attachment_bytes` each; the ones left out are counted in the
    email's `note`. A **frozen** storage account still gets the task, but no attachments are stored.
+   An image attachment follows the account's `shrink_new_images` (issue #403): the row is made
+   `shrink_requested` and, for a JPEG, PNG, WebP or HEIC, `pending`, and the shrink is queued when the
+   transaction commits (`services.shrinking`).
 
 **Retries.** A claim bumps `attempts` and sets `next_attempt_at` to a lease. A failure puts the row
 back to `pending` with a backoff (1 min, then 5 min) and the poller re-queues it when due; after
@@ -99,7 +102,12 @@ from apps.core.services.mail.addresses import matches_allowlist
 from apps.core.services.mail.images import IMAGE_TYPES, image_dimensions
 from apps.core.services.mail.text import html_to_text
 from apps.core.services.queue import enqueue_after_commit
-from apps.core.services.sniff import SNIFF_BYTES, sniff_inline_type
+from apps.core.services.sniff import (
+    IMAGE_SNIFF_BYTES,
+    SNIFF_BYTES,
+    sniff_image_type,
+    sniff_inline_type,
+)
 from apps.core.services.storage import ObjectTooLargeError
 
 from ..limits import INLINE_IMAGE_MIN_PX
@@ -117,7 +125,7 @@ from ..models import (
     TodoSettings,
 )
 from . import attachments as attachments_service
-from . import billing, dates, events, parsing, tasks, title_tags
+from . import billing, dates, events, parsing, shrinking, tasks, title_tags
 from .accounts import add_stored_bytes
 from .limits import DESCRIPTION_MAX, TITLE_MAX
 from .storage import INBOUND_PREFIX, attachment_key, failed_key_for, get_storage
@@ -646,7 +654,9 @@ def _ingest_for_recipient(context: _Context, recipient: mime.InboxRecipient) -> 
     request = _parse_request(user, account, tags.title)
     reading = _read_date(user, request)
     email.note = note
-    _create(context, user, email, tags, description, reading, files, config)
+    _create(
+        context, user, email, tags, description, reading, files, config, account.shrink_new_images
+    )
 
 
 def _at_task_cap(user: User, config: TodoSettings) -> bool:
@@ -740,6 +750,7 @@ def _create(
     reading: parsing.TitleParse | None,
     files: list[_File],
     config: TodoSettings,
+    shrink_images: bool = False,
 ) -> None:
     """Store the files, then create the task, the attachment rows and the email row in one
     transaction (the objects are deleted again if it fails). A task that can't be paid for is
@@ -757,6 +768,12 @@ def _create(
             email.status = InboundEmailStatus.ACCEPTED
             email.task = created
             email.save(force_insert=True)
+            shrinking_files = [
+                item
+                for item in files
+                if shrinking.wanted(shrink_images, sniff_image_type(item.data[:IMAGE_SNIFF_BYTES]))
+            ]
+            shrink_ids = {item.attachment_id for item in shrinking_files}
             Attachment.objects.bulk_create(
                 Attachment(
                     id=item.attachment_id,
@@ -767,9 +784,15 @@ def _create(
                     inline_type=sniff_inline_type(item.data[:SNIFF_BYTES]) or '',
                     sha256=base64.b64encode(hashlib.sha256(item.data).digest()).decode(),
                     uploaded=True,
+                    shrink_requested=shrink_images,
+                    shrink=shrinking.pending_state() if item.attachment_id in shrink_ids else {},
                 )
                 for item in files
             )
+            for item in shrinking_files:
+                shrinking.queue_pending(
+                    item.attachment_id, attachment_key(user.pk, item.attachment_id)
+                )
             add_stored_bytes(user.pk, sum(len(item.data) for item in files))
             events.record_many(
                 events.entry(

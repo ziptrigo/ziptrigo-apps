@@ -1,0 +1,37 @@
+{# Shrinking images (issue #403): "Shrink new images", saved on change, and how long originals are kept (the site's setting, in the admin). Replaced as a whole after a save. #}
+<form method="post" action="{% url 'todo:settings-shrink' %}"
+      hx-post="{% url 'todo:settings-shrink' %}" hx-target="#shrink-settings" hx-swap="innerHTML"
+      hx-trigger="change, submit" hx-sync="this:queue last">
+    {% csrf_token %}
+    <input type="hidden" name="shrink_posted" value="1">
+    <section class="mb-8" aria-labelledby="images-title">
+        <h2 id="images-title" class="pb-2 mb-4 text-xl font-semibold border-b border-sage-200 dark:border-sage-700">Images</h2>
+        <div id="shrink-settings-msg" class="mb-4 text-sm empty:hidden" aria-live="polite"></div>
+        <label class="flex items-start gap-3">
+            <input type="checkbox" name="shrink_new_images" id="id_shrink_new_images" value="1"
+                   {% if shrink_new_images %}checked{% endif %}
+                   aria-describedby="shrink-help"
+                   class="mt-1 h-4 w-4 rounded border-gray-300 accent-sage-500">
+            <span class="text-sm">
+                <span class="font-medium text-gray-900 dark:text-gray-100">Shrink new images (free)</span>
+                <span id="shrink-help" class="mt-1 block text-xs text-gray-500 dark:text-gray-400">
+                    A new photo or screenshot, attached to a task or a comment or sent by email, is saved as a smaller WebP picture, at most 2000 pixels on its long side. Its camera and location data are not copied. Each upload also has a &ldquo;Shrink images&rdquo; box that starts as this setting.
+                    {% if original_retention_days %}The original is kept for {{ original_retention_days }} day{{ original_retention_days|pluralize }} so you can download it or undo, and is billed as storage until then.{% else %}The original is deleted as soon as the image is shrunk: there is no undo.{% endif %} Images you already have are not changed.
+                </span>
+            </span>
+        </label>
+        <p id="retention-note" class="mt-4 text-sm {% if original_retention_days %}text-gray-600 dark:text-gray-400{% else %}text-red-700 dark:text-red-300{% endif %}" data-retention="{{ original_retention_days }}">
+            {% if original_retention_days %}
+            <i class="fas fa-clock-rotate-left mr-1" aria-hidden="true"></i>Originals of shrunk images are kept for {{ original_retention_days }} day{{ original_retention_days|pluralize }}, then deleted.
+            {% else %}
+            <i class="fas fa-triangle-exclamation mr-1" aria-hidden="true"></i>Originals of shrunk images are not kept: shrinking an image deletes its original at once, with no undo.
+            {% endif %}
+        </p>
+        <div class="mt-3 flex items-center gap-3">
+            <noscript>
+                <button type="submit" class="btn inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg text-gray-900 bg-brand-primary hover:bg-sage-400">Save</button>
+            </noscript>
+            {% if shrink_saved %}<span class="text-sm text-green-700 dark:text-green-400" role="status"><i class="fas fa-check mr-1" aria-hidden="true"></i>Saved</span>{% endif %}
+        </div>
+    </section>
+</form>

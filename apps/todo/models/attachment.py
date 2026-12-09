@@ -21,7 +21,10 @@ THUMBNAIL_MAX_BYTES = 10 * 1024 * 1024
 class Attachment(models.Model):
     """A file attached to a task (issue #184), uploaded straight to S3 with a presigned PUT.
 
-    The object's key is derived from the ids (`services.storage.attachment_key`), never the name.
+    The object's key is derived from the ids (`services.storage.attachment_key`), never the name:
+    `file_key` is empty while the file is at that default key and holds the key of the shrunk
+    file after a shrink (issue #403, `services.shrinking`), which is a new object next to the
+    original (`object_key` is the one to read).
     `uploaded` is false from `services.attachments.start_upload` until `complete_upload` has
     verified the object; only uploaded attachments are counted in `TodoAccount.stored_bytes`.
     `inline_type` is the type *sniffed from the bytes* when it is one a browser may show inline
@@ -34,6 +37,14 @@ class Attachment(models.Model):
     the rows with `for_comment` false. A draft that is never linked is removed after a day
     (`services.attachments.abandon_comment_files`). Everything else (billing, the per-task file cap,
     downloads, deleting with the task) is shared.
+
+    **Shrinking** (issue #403): a sniffed image can be replaced by a smaller WebP
+    (`services.shrinking`). The row then describes the new file (`file_key`, `filename` with its
+    extension changed, `size_bytes`, `declared_type` and `inline_type`) and the `kept_*` columns
+    describe the original, kept until `kept_until` so it can be downloaded or the shrink undone;
+    both files are counted in `TodoAccount.stored_bytes` while the original is kept. `shrink` is
+    the report (`{state, from_bytes, to_bytes, at, ...}`, `{}` = never tried) and
+    `shrink_requested` the choice made when the file was uploaded. `sha256` stays the upload's.
     """
 
     objects: ClassVar['models.Manager']
@@ -88,6 +99,62 @@ class Attachment(models.Model):
         ),
     )
     uploaded = cast(bool, models.BooleanField(default=False))
+    file_key = cast(
+        str,
+        models.CharField(
+            max_length=255,
+            blank=True,
+            default='',
+            db_default='',
+            help_text='The key of the stored file when it is not the default one made from the '
+            'ids (a shrunk file has a new key). Empty: the default.',
+        ),
+    )
+    shrink_requested = cast(
+        bool,
+        models.BooleanField(
+            default=False,
+            db_default=False,
+            help_text='The upload asked for the image to be shrunk (the "Shrink images" box).',
+        ),
+    )
+    shrink = cast(
+        dict,
+        models.JSONField(
+            default=dict,
+            db_default={},
+            blank=True,
+            help_text='What shrinking the image came to: state (pending, shrunk, kept, failed, '
+            'undone, refused), sizes and when. Empty: never tried.',
+        ),
+    )
+    kept_file_key = cast(
+        str,
+        models.CharField(
+            max_length=255, blank=True, default='', db_default='', help_text='The kept original.'
+        ),
+    )
+    kept_filename = cast(
+        str, models.CharField(max_length=255, blank=True, default='', db_default='')
+    )
+    kept_declared_type = cast(
+        str, models.CharField(max_length=100, blank=True, default='', db_default='')
+    )
+    kept_inline_type = cast(
+        str, models.CharField(max_length=32, blank=True, default='', db_default='')
+    )
+    kept_size_bytes = cast(
+        int, models.PositiveBigIntegerField(default=0, db_default=0, help_text='0: none kept.')
+    )
+    kept_until = cast(
+        datetime | None,
+        models.DateTimeField(
+            null=True,
+            blank=True,
+            db_index=True,
+            help_text='When the kept original is deleted (the site\'s "Keep originals for").',
+        ),
+    )
     created_at = cast(datetime, models.DateTimeField(auto_now_add=True))
 
     class Meta:
@@ -96,6 +163,24 @@ class Attachment(models.Model):
 
     def __str__(self) -> str:
         return self.filename
+
+    @property
+    def object_key(self) -> str:
+        """The key of the stored file: `file_key`, else the default one made from the ids."""
+        from ..services.storage import attachment_key
+
+        return self.file_key or attachment_key(self.user_id, self.pk)
+
+    @property
+    def object_keys(self) -> list[str]:
+        """Every object this row owns: the file, and the kept original while there is one."""
+        return [self.object_key, *([self.kept_file_key] if self.kept_file_key else [])]
+
+    @property
+    def stored_size(self) -> int:
+        """What this row adds to the account's `stored_bytes` once uploaded: the file and, while
+        it is kept, the original."""
+        return self.size_bytes + self.kept_size_bytes
 
     @property
     def is_inline(self) -> bool:

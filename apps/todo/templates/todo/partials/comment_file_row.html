@@ -1,0 +1,20 @@
+{% load attachment_ui %}
+{% comment %} One file of a comment (`comment_files.html`): name, size, Download and (for an image or a PDF) Open, what it says about
+   shrinking (`attachment_shrink.html`: the Undo, Download original and Shrink buttons are plain forms that redirect back to the
+   comment) and its thumbnail. Needs `task`, `file` and `comment_files_frozen`. While its image is being shrunk the row fetches
+   itself again every 3 s (`todo:attachment-row`), like the task's own files. {% endcomment %}
+{% attachment_shrink_info file task comment_files_frozen polls|default:0 as shrink %}
+<li class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"
+    {% if shrink.poll_url %}hx-get="{{ shrink.poll_url }}" hx-trigger="load delay:3s" hx-swap="outerHTML"{% endif %}>
+    <i class="fas {% if file.inline_type == 'application/pdf' %}fa-file-pdf{% elif file.inline_type %}fa-file-image{% else %}fa-file{% endif %} w-4 text-center text-sage-400" aria-hidden="true"></i>
+    <span class="min-w-0 break-words font-medium text-gray-900 dark:text-gray-100">{{ file.filename }}</span>
+    <span class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">{{ file.size_bytes|filesizeformat }}</span>
+    <a href="{% url 'todo:attachment-download' file.pk %}"
+       class="text-sage-600 dark:text-sage-300 hover:underline">Download</a>
+    {% if file.inline_type %}
+    <a href="{% url 'todo:attachment-download' file.pk %}?inline=1" target="_blank" rel="noopener noreferrer"
+       class="text-sage-600 dark:text-sage-300 hover:underline">Open</a>
+    {% endif %}
+    {% include 'todo/partials/attachment_shrink.html' with file=file shrink=shrink ctx='comment' %}
+    {% include 'todo/partials/attachment_thumbnail.html' with file=file frozen=comment_files_frozen %}
+</li>

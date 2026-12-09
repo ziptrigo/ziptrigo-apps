@@ -83,6 +83,11 @@
             cancelUrl: function (id) { return cancelUrl.replace(NIL_UUID, id); },
             listEl: uploads,
             maxBytes: parseInt(box.dataset.maxBytes, 10),
+            // This form's "Shrink images" box (a pasted image follows it too).
+            getShrink: function () {
+                const shrink = box.querySelector('[data-files-shrink]');
+                return shrink ? shrink.checked : undefined;
+            },
             onUploaded: function (item, data) {
                 item.row.li.remove();
                 attached.appendChild(chip(data, data.attachment_id, function () {

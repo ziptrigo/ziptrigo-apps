@@ -51,6 +51,7 @@ urlpatterns = [
     path('reminders/history/', views.reminder_history, name='reminder-history'),
     path('settings/', views.settings_page, name='settings'),
     path('settings/inbox/', views.inbox_update, name='settings-inbox'),
+    path('settings/shrink/', views.settings_shrink, name='settings-shrink'),
     path('settings/regenerate/', views.inbox_regenerate, name='regenerate'),
     path(
         'attachments/<uuid:attachment_id>/download/',
@@ -71,6 +72,21 @@ urlpatterns = [
         'attachments/<uuid:attachment_id>/rename/',
         views.attachment_rename,
         name='attachment-rename',
+    ),
+    path(
+        'attachments/<uuid:attachment_id>/shrink/',
+        views.attachment_shrink,
+        name='attachment-shrink',
+    ),
+    path(
+        'attachments/<uuid:attachment_id>/shrink/undo/',
+        views.attachment_shrink_undo,
+        name='attachment-shrink-undo',
+    ),
+    path(
+        'attachments/<uuid:attachment_id>/row/',
+        views.attachment_row,
+        name='attachment-row',
     ),
     # Exports (issue #326): the quick XLSX, the "Download files" dialog (GET) and its confirmation
     # (POST), the list, one export, its status panel, and the actions on it.

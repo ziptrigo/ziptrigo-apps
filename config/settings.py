@@ -532,6 +532,9 @@ RATELIMIT_RULES: dict[str, tuple[int, int]] = {
     'TODO_UPLOAD_USER': (120, 60),
     'TODO_UPLOAD_COMPLETE_USER': (240, 60),
     'TODO_DOWNLOAD_USER': (120, 60),
+    # The Shrink button of an image attachment (issue #403): it queues one shrink on the `receipts`
+    # worker, so an hourly budget. Charged after every refusal that needs no write; Undo has none.
+    'TODO_SHRINK_USER': (120, 3600),
     # The thumbnails of image attachments (issue #344): one `<img>` request per image each time the
     # attachments or comments are drawn, so much looser than the downloads. Over it the image just
     # doesn't load (a JSON 429 with Retry-After), never an error message.

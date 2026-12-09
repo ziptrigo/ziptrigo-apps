@@ -10,6 +10,11 @@
     {% include 'todo/partials/settings_form.html' %}
 </div>
 
+{% comment %} Shrinking images (issue #403): its own form, outside the one htmx form `#settings-form` re-renders. {% endcomment %}
+<div id="shrink-settings">
+    {% include 'todo/partials/settings_shrink_form.html' %}
+</div>
+
 {% comment %} Add tasks by email (issue #186): not inside `#settings-form`, which one htmx form re-renders. {% endcomment %}
 <section class="mb-8" aria-labelledby="email-title">
     <h2 id="email-title" class="pb-2 mb-4 text-xl font-semibold border-b border-sage-200 dark:border-sage-700">Add tasks by email</h2>

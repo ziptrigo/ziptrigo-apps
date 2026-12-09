@@ -123,3 +123,12 @@ class InboxSettingsForm(forms.Form):
                         'Enter at least one address, or choose Anyone to accept all senders.',
                     )
         return cleaned
+
+
+class ShrinkSettingsForm(forms.Form):
+    """ "Shrink new images" (issue #403). The hidden `shrink_posted` tells an unticked checkbox
+    (which posts nothing) from nothing sent. How long originals are kept is the site's
+    (`CoreSettings.original_retention_days`, in the admin), not the user's."""
+
+    shrink_posted = forms.CharField(error_messages={'required': 'Nothing to save.'})
+    shrink_new_images = forms.BooleanField(required=False)

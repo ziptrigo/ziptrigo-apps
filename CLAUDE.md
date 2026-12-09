@@ -43,7 +43,9 @@ apps/core/            Site shell: base.html, landing page, the Privacy Policy an
                       (`apps.core.services.filenames`, `{% load filenames %}`; see "Renaming files"),
                       and how long the original of a shrunk file is kept, one site-wide setting
                       (`CoreSettings.original_retention_days`, the `apps.core.kept_originals` registry and
-                      `apps.core.services.retention`, issue #403; see "Receipts" > "Shrinking stored files").
+                      `apps.core.services.retention`, issue #403; see "Receipts" > "Shrinking stored files"),
+                      and the colour image shrink engine To-do's attachments use
+                      (`apps.core.services.image_shrink`, issue #403; see "To-do" > "Shrinking images").
 apps/accounts/        User model, auth pages + API, JWT auth classes, the memory of confirmed
                       addresses (`KnownEmail`, issue #160), sign-in by emailed code or link (#295).
 apps/billing/         CreditAccount (balance) + CreditTransaction (ledger), credit services, the
@@ -83,7 +85,8 @@ apps/todo/            To-do (issue #161, foundation #178): tasks and subtasks wi
                       from 1000, labels, due dates in the user's time zone, task states and
                       resolutions (#272), Today / Upcoming / All / Closed / Trash pages, task billing (a monthly free allowance, then a price),
                       projects (#314: a task is in at most one, sections, a manual order, archive and delete),
-                      tasks added by email, the JWT API (`/api/todo/`) and the `admin/todo.py` CLI
+                      tasks added by email, image attachments shrunk to smaller WebP files (#403, see "To-do" >
+                      "Shrinking images"), the JWT API (`/api/todo/`) and the `admin/todo.py` CLI
                       (see "To-do").
 apps/notes/           Notes (issue #260, PRs 2 to 6 of 6): Markdown notes with tags, versions
                       and conflict handling, a live-preview editor, free slots, a creation price
@@ -5211,7 +5214,8 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     **The registry**: `apps.core.kept_originals` (like `products`, `app_actions`, `document_targets`: `core` imports no
     product, a test reads its source) holds one frozen `KeptOriginals(label, count_kept(), count_expiring(cutoff),
     shift(timedelta))` per app, registered from `AppConfig.ready()` (Receipts: `shrinking.KEPT_ORIGINALS`, its `Receipt`
-    and `ReceiptPage` rows with a `kept_until` and a kept file; `kept_originals.replaced(*uses)` is the tests' swap).
+    and `ReceiptPage` rows with a `kept_until` and a kept file; To-do's `shrinking.KEPT_ORIGINALS`, its `Attachment` rows;
+    `kept_originals.replaced(*uses)` is the tests' swap).
     `apps.core.services.retention`: `retention_days()`, `kept_original_count()` and `originals_expiring(days)` (sums over
     the providers) and `set_retention(days)` (the admin's `save_model` calls it; validates 0 to `MAX_RETENTION_DAYS`,
     locks the `CoreSettings` row with `select_for_update`, computes the shift from the locked row) moves every kept
@@ -5219,7 +5223,7 @@ Layout like `file_transfer`: `models/`, `services/`, `jobs.py`, `admin.py`, `che
     update per table), and returns how many it moved (`None` unchanged). **An app that computes a `kept_until` reads the
     days with `retention.locked_retention_days()` inside its own transaction, never `retention_days()`**: on PostgreSQL it
     is `SELECT ... FOR SHARE` of the core row, so a shrink racing `set_retention` waits for it (and the other way round)
-    and can't write a date from the old number (Receipts' `_store`; To-do must do the same). **0 deletes the original right after
+    and can't write a date from the old number (Receipts' `_store` and To-do's `shrinking._store` do). **0 deletes the original right after
     the shrink, no undo**: changing it to 0, or to fewer days that expire some kept originals, needs the admin form's
     **Confirm deleting originals** box ticked (`apps.core.admin.CoreSettingsForm`, the error says how many, across the
     apps, are deleted at the next daily run), and the Core settings page shows a warning message while it is 0
@@ -6152,8 +6156,9 @@ saved filters" below), attachments (#184, "Attachments and storage billing" belo
 added by email (#186, "Email intake" below), the JWT API with the `inv todo` CLI (#187, "API and
 CLI" below), task states and resolutions (#272, part 1 of 4 of #271, "States and resolutions"
 below) blockers (#273, part 2 of 4, "Blockers" below) and the activity log (#274, part 3 of 4,
-"Activity log" below) and the API/CLI change for all of that (#275, version 2 of the JWT API, "API and
-CLI" below; the Android app follows in its own repository).
+"Activity log" below), the API/CLI change for all of that (#275, version 2 of the JWT API, "API and
+CLI" below; the Android app follows in its own repository) and shrinking image attachments (#403, PR 2 of 3:
+the engine, the web and the email intake, "Shrinking images" below; the API and CLI are PR 3).
 Layout like `receipts`/`short_url`: `models/`, `services/`, `forms/`, `views/`, `templatetags/`,
 `templates/todo/`, `static/todo/`, `jobs.py`, `admin.py`, `checks.py`, `urls.py` (mounted at
 `/todo/`, `app_name = 'todo'`).
@@ -7440,7 +7445,8 @@ long reasoning.
   threshold only.
 - **Rate limits**: `TODO_UPLOAD_USER` (120/min, `start`), `TODO_UPLOAD_COMPLETE_USER` (240/min,
   `complete`, charged **first** like Receipts' because each call is an S3 HEAD even for an object
-  that never arrived), `TODO_DOWNLOAD_USER` (120/min) and `TODO_EDIT_USER` for removing and for cancelling an upload.
+  that never arrived), `TODO_DOWNLOAD_USER` (120/min) and `TODO_EDIT_USER` for removing and for cancelling an upload,
+  and `TODO_SHRINK_USER` (120/hour) for the Shrink button (see "Shrinking images").
 - **Files on comments.** A comment's add and edit forms have an "Attach files" control
   (`partials/comment_files_field.html`, `static/todo/js/comment_files.js`). A comment file is the same
   `Attachment` row with `for_comment` true, plus a nullable `Attachment.comment` FK (migration
@@ -7480,6 +7486,105 @@ long reasoning.
   `credits_added` wiring), `tests/test_attachment_views.py` (the JSON views, 422/429/404, `whole_number`, the
   banner, the settings line), `tests/test_storage_and_config.py` (keys, the SigV4 client, `todo.W002`,
   prod refusing to start) and `apps/core/tests/test_sniff.py`.
+
+#### Shrinking images
+
+Issue #403 (PR 2 of 3: the engine, the model and service, the web and the email intake, migration
+`0022_shrink_images`; the JWT API and the CLI are PR 3). An image attachment (a task's own or a
+comment's) is made smaller **after it is uploaded**, in colour, as a **WebP**, and the original is kept for a
+while so it can be downloaded and the shrink undone. It is Receipts' shrinking (#391, see "Receipts" > "Shrinking
+stored files") with a different engine: Receipts' binarizes a paper receipt, which would ruin a photo or a
+screenshot.
+
+- **The engine** (`apps/core/services/image_shrink.py`, pure Pillow and `pillow-heif`, no Django and no app import;
+  `apps/core/tests/test_image_shrink.py`). `shrink_image(data) -> Outcome` (`state` `shrunk` / `kept` / `refused`,
+  `data`, `content_type`, `width`, `height`, `from_bytes`, `to_bytes`, `reason`). **The type is read from the bytes**
+  (`apps.core.services.sniff.sniff_image_type`: JPEG, PNG, WebP, GIF and HEIC by its brands, AVIF is not one), never from a
+  claimed type. It takes JPEG, PNG, WebP and HEIC (`SUPPORTED_TYPES`). Steps: open lazily (the header only); **refuse** over
+  `MAX_PIXELS` (50 megapixels, read from the header before anything is decoded; Pillow's process-wide `MAX_IMAGE_PIXELS` is left
+  alone, its own bomb warning silenced and its error mapped to the same refusal), **an animated image** (a GIF, an animated
+  WebP, APNG or a HEIC sequence: `is_animated` / `n_frames`, checked first) and an unsupported type; **keep** an image at
+  or under `MAX_LONG_EDGE_PX` (2000) on its long side **and** `MIN_BYTES_TO_TRY` (1 MiB) without decoding it; otherwise decode
+  (a JPEG at a reduced size with `Image.draft`), apply the EXIF orientation (`exif_transpose`), convert to RGB (RGBA only when it
+  has alpha or a palette transparency; 16-bit and float images are refused as unreadable), scale to at most 2000 px with LANCZOS
+  (never enlarged) and save a WebP of quality `WEBP_QUALITY` 80, method 4, **an RGB colour profile kept** (a gray or CMYK profile
+  is not), **EXIF and XMP not copied**, so the camera's location and device data are dropped (the Privacy Policy says so). A
+  result is used only when it is at least `MIN_GAIN` (10%) smaller. A file Pillow can't read is `refused` as `unreadable`, never
+  an error. Every threshold is a module constant.
+- **Model** (`Attachment`, every new column with a `db_default`: the #102 lesson). `file_key` (empty = the default key made from
+  the ids, `storage.attachment_key`; a shrunk file is a **new object** next to the original at `<id>.s<hex>`,
+  `storage.shrunk_key`), `shrink` (JSON `{state, from_bytes, to_bytes, at, reason, error}`, `{}` = never tried; states
+  `pending`, `shrunk`, `kept`, `refused`, `failed`, `undone`), `shrink_requested` (the upload's choice) and the kept original:
+  `kept_file_key`, `kept_filename`, `kept_declared_type`, `kept_inline_type`, `kept_size_bytes`, `kept_until` (indexed).
+  **`Attachment.object_key` / `object_keys` / `stored_size` are what everything that reads, deletes or counts the stored file
+  uses**, never `attachment_key(...)` and `size_bytes` alone (the file; the kept original too while it is kept; both sizes). The row
+  describes the *current* file: after a swap `filename` has the extension `.webp`, `size_bytes`, `declared_type` and
+  `inline_type` (`image/webp`, so it gets a thumbnail) are the WebP's; `sha256` stays the upload's. `TodoAccount.shrink_new_images`
+  (default and `db_default` True, **existing accounts included**).
+- **The service** (`services/shrinking.py`, whose docstring is the long version; follows Receipts' `shrinking.py`).
+  `wanted(requested, image_type)` is the one decision of the automatic shrink (the upload asked for it and the *sniffed* type is one
+  the engine takes), which the tests patch off. `shrinkable` (uploaded, task not in the Trash, looks like an image, no kept
+  original), `can_shrink` (also never tried, `failed` or `undone`), `check_shrink` (the refusals with their messages, no write),
+  `request_shrink` (under the row lock: `pending`, queued on commit). `shrink_attachment(id, file_key)` is
+  `@task(queue_name='receipts')` (`shrink_attachment_task` -> `run_and_settle`, which takes a file that was not shrunk out of
+  `pending`): it names the file **by its key**, reads the object, runs the engine **outside any transaction**, writes the new
+  object, then in one transaction locks the row (`of=('self',)`: the task is read, not locked, like `rename_attachment`),
+  finds the file again by the key it read and swaps the columns: the old ones go to `kept_*`, `kept_until = now +
+  locked_retention_days()` (core's setting, read the way `apps.core.services.retention` says), `add_stored_bytes(+ the new
+  file)` so **both files are billed** while the original is kept. A row deleted, replaced, undone, shrunk or whose task was
+  trashed meanwhile is not touched and the object just written is deleted again. Retention 0 deletes the original right after
+  the swap (`delete_kept(force=True)`: no undo). `undo` puts the original back (the name the user gave the shrunk file is kept,
+  with the original's extension: `restored_name`), subtracts the shrunk file's bytes and deletes it after commit, the state
+  becomes `undone` (never shrunk by itself again, but offered by hand). `delete_kept` clears the kept columns and stops billing
+  them in one transaction and deletes the object after commit; the daily **`todo.purge_kept_originals`** job
+  (`purge_expired_originals`, keyset batches, a time budget, one failure logged and skipped) calls it. **A shrink is not logged
+  in the task's activity log** (it is housekeeping of a file, not a change to the task). **Frozen storage**: a shrink and an undo
+  still run (they only lower what is stored); Download original is refused like any download. `resume_stale_pending` (the
+  `todo.resume_shrinks` job, every 5 minutes) queues again the files left `pending` for over 15 minutes (a lost task).
+  `KEPT_ORIGINALS` registers To-do's kept originals with `apps.core.kept_originals` from `TodoConfig.ready()`, so core's
+  "Keep originals for" moves and counts them with Receipts'.
+- **Every delete path deletes the kept original too and subtracts both sizes**: `delete_attachment` (it re-reads the row, deletes
+  the keys it saw, then under the lock any key a shrink landing meanwhile added), `delete_for_tasks` (delete forever and the Trash
+  purge; also deletes late keys), `discard_draft`, `remove_from_comment` and `abandon_comment_files` (all through
+  `delete_attachment`). A pending upload has no kept object; deleting a user is one `delete_prefix`, which holds the `<id>.s<hex>`
+  keys too. The export plan reads `file_key` (`exports.select_rows`); thumbnails and downloads use `object_key`
+  (the thumbnail's `src` carries `?v=<size>` so a browser's cached redirect to the original is not reused after a shrink).
+- **When it runs.** `start_upload(..., shrink: bool | None)` stores `shrink_requested` (`None` = the account's
+  `shrink_new_images`); `complete_upload` marks the row `pending` and queues the shrink on commit when `wanted(...)`, for a
+  task's own file and a comment draft alike (`_read_back` keeps `IMAGE_SNIFF_BYTES`, 64, of the head: a HEIC's brands are not in
+  the first 12). **Email intake** (`services/inbound._create`) follows `account.shrink_new_images`: the rows are created
+  `pending` and queued in the same transaction. Files uploaded before this feature are never shrunk by themselves. The API and CLI
+  upload follow the account setting until PR 3 adds the `shrink` flag.
+- **Web.** The task's drop zone and every comment form's "Attach files" have a **"Shrink images"** checkbox, ticked from the
+  account's setting (`#attachment-shrink`, `[data-files-shrink]`); `uploader.js` takes `options.getShrink()` **when the file is added**
+  (picked, dropped or **pasted**: a pasted image follows the box of the area it is pasted into, no popup) and sends it as `shrink` in
+  `POST .../attachments/start/` (a non-boolean is ignored, so the account's setting applies). A file's row (`partials/
+  attachment_row.html`, `comment_file_row.html`, the line `attachment_shrink.html`, the info from `{% attachment_shrink_info %}`
+  / `shrinking.describe`) says `Shrunk from 4.2 MB to 380 KB. The original is kept until <date>.` with **Download original** (not while
+  frozen) and **Undo shrink**, `Shrinking this image...` (pending), `Already as small as it gets` (kept), `Not shrunk: it is
+  animated` (refused, no button), `Couldn't shrink this image` (failed) and the **Shrink** button for a file never tried, failed
+  or undone. A pending row fetches itself every 3 s (`GET /todo/attachments/<id>/row/?polls=N`, htmx only, `outerHTML`, capped at
+  `MAX_POLLS` 20, then "Reload the page in a moment"; the row, not the list, so a Rename box open on another row is not lost; the
+  `<li>` is `attachment_row.html` for a task file and `comment_file_row.html` for a comment's). Endpoints: `POST
+  /todo/attachments/<id>/shrink/` (**`TODO_SHRINK_USER`**, 120 an hour, charged after `check_shrink`, so a refusal spends none)
+  and `.../shrink/undo/` (no rate limit), both `ctx=list` + htmx answer the list again (`#attachment-list`), anything else
+  flashes and redirects back to the task (to `#comment-<id>` for a comment's file); a refusal is a 422 into `#attachment-msg`;
+  `GET /todo/attachments/<id>/download/?original=1` redirects to the kept original (an attachment, under the name it would be
+  restored to; no original or a frozen account: a flash back to the task). Another user's file and a pending upload are a 404.
+  The settings page has an **Images** section (its own form, `POST /todo/settings/shrink/`, `todo:settings-shrink`,
+  `ShrinkSettingsForm` with a hidden `shrink_posted`, `TODO_EDIT_USER` charged after validation, a 422 into
+  `#shrink-settings-msg`) saying how long the site keeps originals (and, at 0, that there is no undo). The Costs page has the
+  line "Shrink images to save storage" (free). Admin: `AttachmentAdmin` lists the shrink state and `kept_until`, filters by
+  state (`ShrinkFilter`) and **hides the object keys**; `TodoAccountAdmin` lists `shrink_new_images`.
+- **Tests.** `apps/todo/tests/test_shrinking.py` (the swap, retention 0, kept, refused, failed, every race, undo, download
+  original, the purge, every delete path, lost shrinks, the setting across apps), `test_views_shrink.py` (the boxes, the rows,
+  the endpoints, rate limit, 404s, settings, costs, admin), `test_inbound_shrink.py` (email), `shrink_images.py` / `shrink_support.py`
+  (real images made with Pillow). **The To-do suite turns the automatic shrink off** (`_no_auto_shrink` in `conftest.py` patches
+  `shrinking.wanted`; `@pytest.mark.auto_shrink` keeps it on) and **the e2e server starts every To-do account with it off**
+  (`tests_e2e/receipts_e2e.py`); the Playwright `tests_e2e/test_todo_shrink.py` (a big image shrunk, the original downloaded
+  byte for byte, Undo, Shrink by hand, a pasted image following the box, a comment file, the settings page); AI cases
+  TODO-83 to TODO-88 and ADM-80.
+- **Not done:** the JWT API and CLI (PR 3), a bulk "shrink all my existing images", images for Notes.
 
 #### Exports
 
@@ -10480,7 +10585,8 @@ future app:
   not delay file transfer's emails and zip builds, so it has its own queue and its own worker
   process. **It is the queue for slow document work**: W-9 Tracker's reading of a W-9
   (`apps.w9.services.processing.process_w9`, issue #360 phase 3b) runs there too, so it needed no
-  worker of its own. In the deployed image `supervise.py` runs `./manage.py db_worker` (the `default` queue)
+  worker of its own, and so does To-do's image shrink (`apps.todo.services.shrinking.shrink_attachment_task`, issue #403:
+  the work is `apps.core.services.image_shrink`, run in the worker process, not a child). In the deployed image `supervise.py` runs `./manage.py db_worker` (the `default` queue)
   *and* `./manage.py db_worker --queue-name receipts` as extra processes next to gunicorn (they
   install signal handlers, so they can't be threads); locally the `worker` and `worker-receipts`
   compose services run them. A task whose queue has no worker is never executed, so a new queue

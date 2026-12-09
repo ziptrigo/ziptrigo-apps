@@ -5,7 +5,8 @@
    task's attachments, with `for_comment`), and a finished one becomes a chip with a hidden `attachment_ids` input that the form submits.
    When editing, `files` are the comment's current ones, each with its name in a box (`file_name_<id>`, the name without
    the extension, which is kept: saving renames it) and a "Remove" checkbox (`remove_attachment_ids`). Needs `task`,
-   `comment_files_frozen`, `comment_files_max_bytes`, `comment_files_max_files`; `files` is optional. {% endcomment %}
+   `comment_files_frozen`, `comment_files_max_bytes`, `comment_files_max_files`, `comment_files_shrink_default`; `files` is optional.
+   The "Shrink images" box (issue #403) starts as the account's setting and applies to the files picked or pasted here. {% endcomment %}
 <div data-comment-files class="mt-3"
      data-start-url="{% url 'todo:attachment-start' task.number %}"
      data-complete-url="{% url 'todo:attachment-complete' task.number '00000000-0000-0000-0000-000000000000' %}"
@@ -40,6 +41,11 @@
         <i class="fas fa-paperclip mr-2" aria-hidden="true"></i>Attach files
     </button>
     <span class="ml-2 text-xs text-gray-500 dark:text-gray-400">Up to {{ comment_files_max_bytes|filesizeformat }} each; they count toward the task's {{ comment_files_max_files }} files and are billed by size, daily.</span>
+    <label class="mt-2 flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+        <input type="checkbox" data-files-shrink {% if comment_files_shrink_default %}checked{% endif %}
+               class="h-4 w-4 rounded border-gray-300 dark:border-gray-600 accent-sage-500">
+        Shrink images <span class="text-xs text-gray-500 dark:text-gray-400">(free: smaller WebP pictures; the original is kept for a while)</span>
+    </label>
     {% include 'core/partials/paste_hint.html' with text='Paste an image here to attach it:' class='mt-1' %}
     {% if comment_files_frozen %}
     <p class="mt-1 text-sm text-amber-700 dark:text-amber-400">Uploads are paused until you add credits. <a href="{% credits_url 'history' %}" class="underline">Top up</a></p>

@@ -32,6 +32,9 @@ attachments and storage billing (#184), the "Add tasks by email" settings (#186)
 - comments (add, edit with a visible history, delete and restore, Markdown, files) and "Referenced by";
 - attachments on a task and on a comment (uploaded straight to the local S3, Floci; Open in the browser only for a
   sniffed image or PDF; the size and per-task limits; trashed, completed and paused-storage states);
+- shrinking image attachments (issue #403): the "Shrink images" box of each upload area and the setting that presets
+  it, a big image saved as a smaller WebP with its original kept, Download original, Undo, the Shrink button, a pasted
+  image following the box, comment files and the retention (TODO-83 to TODO-88);
 - reminders (presets, custom, edit, remove, the defaults from Settings, delivery in-app and by email, the history
   page `/todo/reminders/history/`);
 - the AI date chip (with the fake parser, see Preconditions), and the `@label` / `#project` pills under the quick-add and
@@ -160,6 +163,33 @@ window.todoFeed = (input, specs) => {
 window.todoPick = (specs) => todoFeed(document.getElementById('attachment-file-input'), specs);
 window.todoPickComment = (textareaId, specs) =>
   todoFeed(document.getElementById(textareaId).form.querySelector('[data-files-input]'), specs);
+```
+
+For the shrink cases (TODO-83 to TODO-88) a **big image** is needed, one whose pixels are noise so it is over 2000 px
+wide and well over 1 MiB (the server shrinks those); this builds it in the page and feeds it to the same inputs:
+
+```js
+window.todoBigPng = async (name) => {          // 2400 x 300 noise: about 2 MB as a PNG
+  const canvas = document.createElement('canvas'); canvas.width = 2400; canvas.height = 300;
+  const ctx = canvas.getContext('2d'); const image = ctx.createImageData(2400, 300);
+  for (let i = 0; i < image.data.length; i += 65536) crypto.getRandomValues(image.data.subarray(i, i + 65536));
+  for (let i = 3; i < image.data.length; i += 4) image.data[i] = 255;
+  ctx.putImageData(image, 0, 0);
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+  return new File([blob], name, { type: 'image/png' });
+};
+window.todoFeedFile = (input, file) => {
+  const dt = new DataTransfer(); dt.items.add(file); input.files = dt.files;
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+};
+window.todoPickBig = async (name) => todoFeedFile(document.getElementById('attachment-file-input'), await todoBigPng(name));
+window.todoPickCommentBig = async (textareaId, name) =>
+  todoFeedFile(document.getElementById(textareaId).form.querySelector('[data-files-input]'), await todoBigPng(name));
+window.todoPasteBig = async (name) => {       // a pasted image file (Ctrl+V), on the page body
+  const dt = new DataTransfer(); dt.items.add(await todoBigPng(name));
+  const event = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+  document.body.dispatchEvent(event); return event.defaultPrevented;
+};
 ```
 
 Examples: `todoPick([{ name: 'photo.png', type: 'image/png', base64: PNG_A }])`,
@@ -363,7 +393,7 @@ Examples: `todoPick([{ name: 'photo.png', type: 'image/png', base64: PNG_A }])`,
 
 | # | Action | Expected result |
 |---|---|---|
-| 1 | Open **Settings**. | Heading "Settings" and, in order: a "Start page" section with an "Open To-do on" select showing "Today" (TODO-78); a "Default due time" section with a time field showing `9:00 AM` and the note that it is the time a date-only task is treated as due and such a task is still shown date-only; "Default reminder" (TODO-21); "Reminders on your phone" with a "Snooze for" select (TODO-40); one **Save** button for them all; "What tasks cost"; "Files" ("No files stored." for this user); "Add tasks by email" (TODO-33). |
+| 1 | Open **Settings**. | Heading "Settings" and, in order: a "Start page" section with an "Open To-do on" select showing "Today" (TODO-78); a "Default due time" section with a time field showing `9:00 AM` and the note that it is the time a date-only task is treated as due and such a task is still shown date-only; "Default reminder" (TODO-21); "Reminders on your phone" with a "Snooze for" select (TODO-40); one **Save** button for them all; "What tasks cost"; "Files" ("No files stored." for this user); "Images" with a ticked "Shrink new images (free)" box (TODO-83); "Add tasks by email" (TODO-33). |
 | 2 | Change it to `7:45am` (Tab) and **Save**. | "Saved." in green; reload shows `7:45 AM`. A nonsense value (`banana`) shows "Enter a time like 9:00 PM." under the box and saves nothing. |
 | 3 | Clear the field and Save. | The browser's required prompt (or "Default due time: Enter a time."). |
 | 4 | Click the "account page" link. | Goes to the account page where the time zone can be changed. |
@@ -1570,9 +1600,95 @@ keeps the source.
 | 11 | Switch to dark mode, then turn **High contrast** on in the account's Appearance. | The code chips stay readable on the cards in every combination. At a phone width a long title is still cut with "…" on one line. |
 | 12 | Complete the subtask that blocks the first task (step 8), then open the bell. | The notice reads `#<n> Set up gotify on the server with care is no longer blocked`: no backticks or asterisks. (Reminder notices and emails: NOTIF-15, MAIL-22.) |
 
+### TODO-83 Shrink images: the setting and the box of each upload area
+
+**Purpose:** "Shrink new images" (on by default) presets the "Shrink images" box of the task's drop zone and of every comment form; the
+settings page says how long originals are kept (the site's setting, issue #403). **Note:** this server starts every account with the
+setting **off** (so the other cases check what they uploaded); the case turns it on.
+**Preconditions:** TODO-27 done, signed in as `T2` on `/todo/<T2_TASK>/`; paste the file helpers (Test data > Files).
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Look at the Attachments drop zone and at the comment form's file control. | Under **Add files** a box **Shrink images (free)** (unticked on this server) with "Photos and screenshots are saved as smaller WebP pictures, 2000 pixels at most. The original is kept for a while: you can download it or undo."; the comment form has **Shrink images** (unticked) with "(free: smaller WebP pictures; the original is kept for a while)". Both are reachable with Tab and have a visible focus ring. |
+| 2 | Open **Settings**, section **Images**. | A checkbox **Shrink new images (free)** (unticked) with the help "A new photo or screenshot, attached to a task or a comment or sent by email, is saved as a smaller WebP picture, at most 2000 pixels on its long side. Its camera and location data are not copied. ... The original is kept for 30 days so you can download it or undo, and is billed as storage until then. Images you already have are not changed." and a line "Originals of shrunk images are kept for 30 days, then deleted." |
+| 3 | Tick the box. | The section is replaced in place and a green "Saved" shows; no page reload. In the network log one `POST /todo/settings/shrink/` (200). Reload: still ticked. |
+| 4 | Go back to `/todo/<T2_TASK>/`. | Both boxes (the drop zone's and the comment form's) are now ticked. |
+| 5 | Settings again; untick the box and, in the network log, watch the request. | Saved; the task page's boxes are unticked again. (With JavaScript off a **Save** button appears and the same happens through a redirect.) |
+| 6 | In the page's console post the form without its marker: `fetch('/todo/settings/shrink/', { method: 'POST', headers: { 'X-CSRFToken': document.cookie.match(/csrftoken=([^;]+)/)[1], 'HX-Request': 'true' }, body: new URLSearchParams({ shrink_new_images: '1' }) }).then((r) => r.status)`. | `422`, and the setting is unchanged (a request that does not say it is the form is refused with "Nothing to save."). |
+| 7 | Open the Costs page (`/billing/costs/`). | The To-do section has the line **Shrink images to save storage**, Free, noting the original is billed as storage while it is kept. |
+
+### TODO-84 A big image is shrunk, its original downloaded, the shrink undone and redone
+
+**Purpose:** an image uploaded with the box ticked comes back as a smaller WebP with a line saying so; the original is kept and can be
+downloaded; Undo restores it; Shrink shrinks it again by hand.
+**Preconditions:** TODO-83 step 4 (the setting is on, the boxes ticked), on `/todo/<T2_TASK>/` as `T2`; the helpers pasted.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | `todoPickBig('whiteboard.png')`. | A progress row, then the list shows **`whiteboard.webp`** (not `.png`), a size well under the original's, and under the row the line "**Shrunk from 2.x MB to ... KB. The original is kept until <date 30 days ahead>.**" with **Download original** and **Undo shrink**. It may show "Shrinking this image..." for a moment first: the row then replaces itself by itself (a `GET /todo/attachments/<id>/row/?polls=1` about every 3 s, then stops). The page did not reload. |
+| 2 | Look at the preview under the row. | A thumbnail of the noise image loads (a WebP now: no broken-image icon); a plain click opens the popup as in TODO-80. **Open** shows the WebP in a new tab. |
+| 3 | **Download** the file, then **Download original**. | The first is `whiteboard.webp` (a WebP file, `RIFF....WEBP`); the second is `whiteboard.png`, the full PNG, 2400 x 300, several times larger. |
+| 4 | Settings: the Files line. | The stored size is the **sum of both files** (the shrunk copy and the original are billed while the original is kept). |
+| 5 | Press **Rename** on the row, type `Board`, save. | The row reads `Board.webp` (the extension stays); the line still says shrunk; **Download original** is now named `Board.png`. |
+| 6 | Press **Undo shrink**. | The list is replaced: the row reads **`Board.png`** with the original size, the line "Shrunk from" is gone and only a **Shrink** button remains ("Free. A smaller WebP picture; the original is kept for a while so you can undo it."); the thumbnail is the PNG. The Files size drops back to the original's alone. |
+| 7 | Press **Shrink**. | The row is shrunk again like step 1 (a new `.webp` object each time, the old shrunk file gone). Open the History: **no** entry for the shrink or the undo (only "Attached Board.png"/the rename, as in TODO-79). |
+| 8 | Press **Remove** on the row and confirm; then (shell step) list the bucket: `tests_e2e/ai/manage.py shell -c "from apps.todo.services.storage import get_storage; print(get_storage().list_keys('todo/users/'))"`. | The row goes and **no** object of that file remains (neither the WebP nor the original); the stored size returns to what it was before step 1. |
+
+### TODO-85 Images that are left as they are
+
+**Purpose:** an unticked box, a small image, a file that is not an image, and one the engine can't shrink are left alone, and say why.
+**Preconditions:** TODO-84 done; on `/todo/<T2_TASK>/`.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Untick **Shrink images**, then `todoPickBig('plain.png')`. | The row stays **`plain.png`**, with no "Shrunk from" line but a **Shrink** button (an upload that opted out can still be shrunk by hand). |
+| 2 | Tick the box again, then `todoPick([{ name: 'photo.png', type: 'image/png', base64: PNG_A }])`. | `photo.png` is small (280 bytes, 120 x 160): after a moment the line "**Already as small as it gets: the image was kept as it is.**" shows and there is **no** Shrink button; the name and size are unchanged. |
+| 3 | `todoPick([{ name: 'scan.pdf', type: 'application/pdf', base64: PDF_A }, { name: 'fake.png', type: 'image/png', text: 'this is no png\n' }])`. | `scan.pdf` has no shrink line or button at all. `fake.png` (text pretending to be a PNG) is **not** queued: no line, no **Shrink** button (its bytes are not an image). |
+| 4 | Press **Shrink** on `plain.png`, then, in the network log, press it again quickly on a second tab of the same page. | The first request answers the list with the row shrunk or "Shrinking this image..."; the second (a stale page) shows a red message in the attachments' message slot: "This file is already shrunk." or "This file is already being shrunk." and nothing else changes. |
+| 5 | (Shell step, once) make the engine refuse a file: `tests_e2e/ai/manage.py shell -c "from apps.todo.models import Attachment; a=Attachment.objects.get(filename='photo.png'); a.shrink={'state':'refused','reason':'animated'}; a.save()"`, reload. | The row reads "**Not shrunk: it is animated. The image was kept as it is.**" and has no **Shrink** button. |
+| 6 | (Shell step) set `shrink={'state':'failed'}` on `photo.png`, reload. | "**Couldn't shrink this image: it was kept as it is.**" and a **Shrink** button (it can be tried again). |
+
+### TODO-86 A pasted image follows the box of the area it is pasted into
+
+**Purpose:** pasting uses the same box as picking, with no extra question.
+**Preconditions:** TODO-84; on a task page with the drop zone and the comment form visible; the setting on.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Untick the drop zone's **Shrink images**; `todoPasteBig('shot.png')` (anywhere outside a text box). | The pasted file is uploaded as it is: a row named like `2026-12-09-14-05-33.png` (the paste's timestamp, the original's extension) with no shrink line and a **Shrink** button. No question is asked. |
+| 2 | Tick the box and paste the same image again. | The new row ends as `<timestamp>.webp` with the "Shrunk from ..." line. |
+| 3 | Click in the comment form's text box and paste the image there (the form's own **Shrink images** is ticked). | The file is added to the **comment** as a chip (not to the task's list) and, once the comment is saved, shows as `<timestamp>.webp` shrunk under the comment. Untick the comment form's box first and paste again: it is saved as `.png`. |
+
+### TODO-87 Comment files: shrunk, undone and removed with their original
+
+**Purpose:** a comment's file is shrunk like a task's; its row has plain forms that come back to the comment.
+**Preconditions:** TODO-84; on `/todo/<T2_TASK>/`, the comment form's box ticked.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | `todoPickCommentBig('comment-new', 'diagram.png')`, write `With a big picture` and **Add comment**. | The comment shows `diagram.webp` and, under the file's name, "Shrunk from ... to ...", **Download original**, **Undo shrink** and a thumbnail. (The chip before saving shows the name `diagram.png`: the shrink happens as the file finishes uploading.) |
+| 2 | Press **Undo shrink**. | The page reloads at the comment (the URL ends `#comment-<id>`) with the flash "The original file is back." and the file reads `diagram.png`. |
+| 3 | Press **Shrink** under it. | A flash "Shrinking the file. This takes a moment." and, after a reload, `diagram.webp` shrunk again. |
+| 4 | Edit the comment, tick **Remove** on the file, save. Then run the bucket listing of TODO-84 step 8. | The file is gone from the comment and **no** object of it (shrunk or original) remains. |
+
+### TODO-88 The kept original: how long, paused storage and what the daily job deletes
+
+**Purpose:** originals follow the site's "Keep originals for" setting; while storage is paused Undo still works and Download original does not;
+an original past its date is deleted by the daily job, and the file stays.
+**Preconditions:** TODO-84 step 7 done (a shrunk file `Board.webp` with its original kept); `qa.admin@example.com` in another context.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | (Shell step) freeze storage: `tests_e2e/ai/manage.py shell -c "from django.utils import timezone; from apps.todo.models import TodoAccount; TodoAccount.objects.update(frozen_at=timezone.now())"`, reload the task. | The "Storage is paused" banner; the row has **Undo shrink** but **no** Download original (and no thumbnail). Open `/todo/attachments/<id>/download/?original=1` directly: you land back on the task with the red "Storage is paused: top up your credits to upload or download files." Press **Undo shrink**: it works. Clear `frozen_at`; press **Shrink** to get the shrunk state back. |
+| 2 | As admin open `/admin/core/coresettings/` and set **Keep originals for (days)** to `10`, **Save**. | Saved, with a message saying the kept originals moved (the originals of **both** To-do and Receipts: at least 1 here). The row's line now reads "The original is kept until <date 10 days after it was shrunk>". |
+| 3 | Set it to `0` without ticking **Confirm deleting originals**. | Refused with a message that counts the originals that would be deleted (including this task's). Tick the box and save: saved. The row's line still says "Shrunk from ..." but **Download original** and **Undo shrink** are gone, and `/todo/attachments/<id>/download/?original=1` goes back to the task with "The original of this file is no longer kept." (The kept original is deleted at the next daily run, step 5.) |
+| 4 | Put the setting back to `30`. Shrink another image (TODO-84 step 1). On **Settings > Images** the line reads "Originals of shrunk images are kept for 30 days, then deleted." Set the setting to `0` as admin and look at the page. | The line reads, in red, "Originals of shrunk images are not kept: shrinking an image deletes its original at once, with no undo." and the help text says "The original is deleted as soon as the image is shrunk: there is no undo." Shrinking a new image with the setting at 0 leaves **no** Download original or Undo on its row at once. Put it back to `30`. |
+| 5 | (Shell step) make an original due and run the daily job: `tests_e2e/ai/manage.py shell -c "from datetime import timedelta; from django.utils import timezone; from apps.todo.models import Attachment; from apps.todo import jobs; Attachment.objects.exclude(kept_file_key='').update(kept_until=timezone.now()-timedelta(minutes=1)); jobs.purge_kept_originals()"`, reload. | The shrunk file remains; its line says only "Shrunk from ..."; no Download original or Undo. The stored size on Settings fell by the original's size. `/admin/core/scheduledjob/` lists `todo.purge_kept_originals` (daily) and `todo.resume_shrinks` (every 5 minutes), each with its description. |
+| 6 | (Shell step) mark a file lost: `shrink={'state':'pending','at':'2020-01-01T00:00:00+00:00'}` on an image, then `from apps.todo import jobs; jobs.resume_shrinks()` and reload. | The image is shrunk (or says "kept as it is" if small): a shrink whose task was lost is queued again. |
+
 ## Out of scope
 
-- **Tasks added by email.** Mail to the `todo+<code>@` address reaches the site only through SES, which drops it
+- **Tasks added by email** (and the images in them: an emailed image follows the account's "Shrink new images" setting, `test_inbound_shrink.py`). Mail to the `todo+<code>@` address reaches the site only through SES, which drops it
   in S3 for the poller; nothing in this environment delivers it, so the "Recent emails" list stays "No emails yet."
   and the parser, sender authentication, attachments from mail and the `rejected_*` outcomes are unit-tested
   (`apps/todo/tests/test_inbound.py`). `./manage.py todo_ingest_eml` can feed a local `.eml` by hand, but it is a

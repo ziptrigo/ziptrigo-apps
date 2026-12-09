@@ -7,6 +7,9 @@ stores is under `todo/` (the infra IAM user is scoped to that prefix, issue #185
 - `todo/users/<user_id>/attachments/<attachment_id>`: an attachment. Keyed by id only -- never the
   filename, which the user controls -- for the same reasons as file transfer's and Receipts' keys;
   the display name lives on `Attachment.filename` and goes into `Content-Disposition`.
+  A shrunk image (issue #403) is a second object next to it, `<attachment_id>.s<hex>`
+  (`shrunk_key`, a new key each time), recorded in `Attachment.file_key`; the original stays at
+  its own key while it is kept (`Attachment.kept_file_key`).
 
 - `todo/users/<user_id>/exports/<export_id>/part-NN.zip`: the zip files of an export (issue #326),
   kept for the retention days and then deleted. Not part of the account's `stored_bytes` (the
@@ -29,6 +32,8 @@ client that does not sign it.
 Tests replace the process-wide instance with an in-memory fake (see `apps/todo/tests/conftest.py`),
 so nothing here needs the network.
 """
+
+import uuid
 
 from django.conf import settings
 
@@ -54,6 +59,7 @@ __all__ = [
     'failed_key_for',
     'get_storage',
     'reset_storage_cache',
+    'shrunk_key',
     'user_prefix',
 ]
 
@@ -81,6 +87,12 @@ def user_prefix(user_id: object) -> str:
 
 def attachment_key(user_id: object, attachment_id: object) -> str:
     return f'{user_prefix(user_id)}attachments/{attachment_id}'
+
+
+def shrunk_key(user_id: object, attachment_id: object) -> str:
+    """A new key for the shrunk copy of an attachment's image: its default key plus `.s<hex>`, so
+    every shrink writes to a key nothing else uses and a lost race can't touch a live object."""
+    return f'{attachment_key(user_id, attachment_id)}.s{uuid.uuid4().hex[:12]}'
 
 
 def export_prefix(user_id: object, export_id: object) -> str:

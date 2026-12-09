@@ -7,6 +7,9 @@ from .attachments import (
     attachment_download,
     attachment_list,
     attachment_rename,
+    attachment_row,
+    attachment_shrink,
+    attachment_shrink_undo,
     attachment_start,
     attachment_thumbnail,
 )
@@ -67,7 +70,7 @@ from .projects import (
 )
 from .reminders import reminder_add, reminder_delete, reminder_edit, reminder_history
 from .search import search_list, search_page
-from .settings import settings_page
+from .settings import settings_page, settings_shrink
 from .tasks import (
     recurrence_stop,
     reorder_view,
@@ -96,6 +99,9 @@ __all__ = [
     'attachment_download',
     'attachment_list',
     'attachment_rename',
+    'attachment_row',
+    'attachment_shrink',
+    'attachment_shrink_undo',
     'attachment_start',
     'attachment_thumbnail',
     'all_page',
@@ -155,6 +161,7 @@ __all__ = [
     'search_list',
     'search_page',
     'settings_page',
+    'settings_shrink',
     'subtask_add',
     'task_checklist',
     'task_complete',

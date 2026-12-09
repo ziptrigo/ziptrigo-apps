@@ -23,6 +23,13 @@
                 {% if attachments_frozen %}disabled{% endif %}>
             <i class="fas fa-paperclip mr-2" aria-hidden="true"></i>Add files
         </button>
+        <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+            <input type="checkbox" id="attachment-shrink" {% if attachments_shrink_default %}checked{% endif %}
+                   aria-describedby="attachment-shrink-help"
+                   class="h-4 w-4 rounded border-gray-300 dark:border-gray-600 accent-sage-500">
+            Shrink images (free)
+        </label>
+        <p id="attachment-shrink-help" class="-mt-2 text-xs text-gray-500 dark:text-gray-400">Photos and screenshots are saved as smaller WebP pictures, 2000 pixels at most. The original is kept for a while: you can download it or undo.</p>
         {% include 'core/partials/paste_hint.html' with id='attachment-paste-hint' %}
         <p class="text-xs text-gray-500 dark:text-gray-400">Up to {{ attachments_max_bytes|filesizeformat }} each, {{ attachments_max_files }} per task. Stored files are billed by size, daily.</p>
         {% if attachments_frozen %}

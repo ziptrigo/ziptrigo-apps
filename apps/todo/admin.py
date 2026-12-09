@@ -35,6 +35,7 @@ from .models import (
     TodoExportPart,
     TodoSettings,
 )
+from .services import shrinking
 from .services.billing import month_key
 from .services.event_text import describe
 from .services.inbound import reset_message_for_retry
@@ -239,6 +240,7 @@ class TodoAccountAdmin(ReadOnlyModelAdmin):
         'blocked',
         'stored_bytes',
         'frozen',
+        'shrink_new_images',
         'default_due_time',
         'created_at',
     ]
@@ -385,9 +387,38 @@ class CommentAdmin(ReadOnlyModelAdmin):
         return obj.body if len(obj.body) <= 80 else f'{obj.body[:79]}…'
 
 
+SHRINK_STATE_LABELS = {
+    shrinking.PENDING: 'Being shrunk',
+    shrinking.SHRUNK: 'Shrunk',
+    shrinking.KEPT: 'Kept as it was (not smaller)',
+    shrinking.REFUSED: 'Not shrinkable (animated, too big, ...)',
+    shrinking.FAILED: 'Failed',
+    shrinking.UNDONE: 'Shrink undone',
+}
+
+
+class ShrinkFilter(admin.SimpleListFilter):
+    """Attachments by what shrinking their image came to (issue #403)."""
+
+    title = 'shrink'
+    parameter_name = 'shrink'
+
+    def lookups(self, request: HttpRequest, model_admin):
+        return [*SHRINK_STATE_LABELS.items(), ('none', 'Never tried')]
+
+    def queryset(self, request: HttpRequest, queryset):
+        value = self.value()
+        if value == 'none':
+            return queryset.filter(shrink={})
+        if value in SHRINK_STATE_LABELS:
+            return queryset.filter(shrink__state=value)
+        return queryset
+
+
 class AttachmentAdmin(ReadOnlyModelAdmin):
     """Read-only: a row is created and removed together with its S3 object and the account's
-    `stored_bytes`, which only `apps.todo.services.attachments` keeps in step."""
+    `stored_bytes`, which only `apps.todo.services.attachments` keeps in step. The keys of the
+    stored objects (the file and the kept original) are not shown."""
 
     list_display = [
         'filename',
@@ -395,13 +426,21 @@ class AttachmentAdmin(ReadOnlyModelAdmin):
         'size_bytes',
         'uploaded',
         'inline_type',
+        'shrink_state',
+        'kept_until',
         'user',
         'created_at',
     ]
-    list_filter = ['uploaded', 'inline_type', 'created_at']
+    list_filter = ['uploaded', 'inline_type', ShrinkFilter, 'created_at']
     search_fields = ['filename', 'user__email', 'task__title']
     list_select_related = ['user', 'task']
     date_hierarchy = 'created_at'
+    exclude = ['file_key', 'kept_file_key']
+
+    @admin.display(description='Shrink')
+    def shrink_state(self, obj: Attachment) -> str:
+        state = shrinking.state_of(obj)
+        return SHRINK_STATE_LABELS.get(state, state) or '-'
 
 
 class ReminderAdmin(ReadOnlyModelAdmin):
