@@ -209,7 +209,7 @@ def list_tasks(
     sort: str | None = None,
     # `dir` is a Python builtin, so the parameter is `direction`, read from `?dir=`. `ty` cannot see
     # that ninja's `Query` is callable.
-    direction: Annotated[str | None, Query(alias='dir')] = None,  # ty: ignore[call-non-callable]
+    direction: Annotated[str | None, Query(alias='dir')] = None,  # ty: ignore[not-callable]
     parent: int | None = None,
     limit: int = DEFAULT_LIMIT,
     offset: int = 0,

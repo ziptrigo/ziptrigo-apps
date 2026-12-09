@@ -19,7 +19,7 @@ NOT_FOUND = 'Shared note not found'
 def duplicate_shared_note(
     request,
     code: str,
-    expected_cost: Annotated[int | None, Query(ge=0)] = None,  # ty: ignore[call-non-callable]
+    expected_cost: Annotated[int | None, Query(ge=0)] = None,  # ty: ignore[not-callable]
 ):
     """Copy the note a share link (`<site>/n/<code>`) points to into your own notes: its title and
     content, no tags, links or history. A normal new note: free while a free slot is open, else the

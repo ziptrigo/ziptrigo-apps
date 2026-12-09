@@ -55,7 +55,7 @@ IN_PROGRESS = 'in_progress'
 DISPOSITIONS = ('attachment', 'inline')
 
 #: The `expected_cost` query parameter of the endpoints that can charge: credits, so never negative.
-ExpectedCost = Annotated[int | None, Query(ge=0)]  # ty: ignore[call-non-callable]
+ExpectedCost = Annotated[int | None, Query(ge=0)]  # ty: ignore[not-callable]
 
 
 def _statuses(value: str | None) -> list[str] | None:

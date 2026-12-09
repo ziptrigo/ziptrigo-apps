@@ -50,7 +50,7 @@ from .common import (
 from .router import router
 
 #: The `expected_cost` query parameter of the endpoints that can charge: credits, so never negative.
-ExpectedCost = Annotated[int | None, Query(ge=0)]  # ty: ignore[call-non-callable]
+ExpectedCost = Annotated[int | None, Query(ge=0)]  # ty: ignore[not-callable]
 
 VIEWS = ('active', 'archived', 'trash', 'all')
 #: The sort a view uses when none is asked for (the Trash has its own order, newest deleted first).
@@ -85,7 +85,7 @@ def list_notes(
     sort: str | None = None,
     # `dir` is a Python builtin, so the parameter is `direction`, read from `?dir=`. `ty` cannot see
     # that ninja's `Query` is callable.
-    direction: Annotated[str | None, Query(alias='dir')] = None,  # ty: ignore[call-non-callable]
+    direction: Annotated[str | None, Query(alias='dir')] = None,  # ty: ignore[not-callable]
     limit: int = DEFAULT_LIMIT,
     offset: int = 0,
 ):

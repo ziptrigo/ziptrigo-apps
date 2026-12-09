@@ -482,10 +482,11 @@ class TestUnavailable:
             parse_reply('{"has_date": "maybe-ish"}', ask())
 
     def test_a_failed_call(self, openai_mock, caplog):
+        import httpx2
         import openai
 
         openai_mock.return_value.chat.completions.create.side_effect = openai.APIConnectionError(
-            request=mock.Mock()
+            request=httpx2.Request('POST', 'https://x.test')
         )
         with caplog.at_level(logging.WARNING), pytest.raises(ParseUnavailable):
             OpenAITitleParser().parse(ask())

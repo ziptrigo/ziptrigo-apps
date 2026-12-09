@@ -63,7 +63,7 @@ def unavailable(request: HttpRequest) -> HttpResponse:
 
 
 def _unavailable_json() -> JsonResponse:
-    return private(JsonResponse({'error': NOT_AVAILABLE_ERROR}, status=404))  # ty: ignore[invalid-return-type]
+    return private(JsonResponse({'error': NOT_AVAILABLE_ERROR}, status=404))  # ty: ignore[invalid-explicit-return]
 
 
 def _page_limited(request: HttpRequest) -> HttpResponse | None:
