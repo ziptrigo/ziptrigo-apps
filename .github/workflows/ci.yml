@@ -59,7 +59,6 @@ jobs:
         uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
-          python-version-file: '.python-version'
 
       # `admin/pip.py`'s own sync command (`inv pip sync`); done as its own step so a lockfile
       # mismatch fails here rather than inside the first `inv` invocation below.
