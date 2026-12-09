@@ -1637,7 +1637,7 @@ class TestOtherSurfaces:
         answer = SimpleNamespace(push_id=push_id, user_id=funded_user.pk, action='complete')
         message = reminder_service.answer_push(answer)  # ty: ignore[invalid-argument-type]
 
-        assert message == 'Completed, with 1 open subtask.' and delivery.pk
+        assert message is None and delivery.pk
         assert reload(task).resolution == 'done' and reload(sub).resolution == 'done'
 
     def test_the_admin_lists_and_filters_by_state_and_resolution(self, user):

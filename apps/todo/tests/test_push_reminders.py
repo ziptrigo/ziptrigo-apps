@@ -171,27 +171,33 @@ class TestAnswers:
         deliver(django_capture_on_commit_callbacks)
         return sent_payload(webpush)
 
-    def test_complete_completes_the_task(self, client, payload):
+    def test_complete_completes_the_task_and_dismisses_the_notification(self, client, payload):
         response = tap(client, payload, 'complete')
 
-        assert response.status_code == 200 and response.json() == {'message': 'Completed.'}
+        # No message: the service worker shows nothing, so the notification just goes away.
+        assert response.status_code == 204 and response.content == b''
         self.task.refresh_from_db()
         assert self.task.completed_at is not None
         answer = PushAction.objects.get()
         assert (answer.kind, answer.action) == ('todo.reminder', 'complete')
 
-    def test_complete_says_how_many_open_subtasks_went_with_it(self, client, payload, funded_user):
+    def test_complete_closes_the_open_subtasks_too(self, client, payload, funded_user):
         create_task(funded_user, title='Find the account number', parent=self.task)
 
         response = tap(client, payload, 'complete')
 
-        assert response.json() == {'message': 'Completed, with 1 open subtask.'}
+        assert response.status_code == 204
         assert not Task.objects.filter(parent=self.task, completed_at__isnull=True).exists()
 
-    def test_an_already_completed_task_says_so(self, client, payload):
+    def test_complete_on_an_already_completed_task_just_dismisses(self, client, payload):
         Task.objects.filter(pk=self.task.pk).update(completed_at=utc(2026, 10, 28, 14, 0))
 
-        assert tap(client, payload, 'complete').json() == {'message': 'Already completed.'}
+        assert tap(client, payload, 'complete').status_code == 204
+
+    def test_snooze_on_an_already_completed_task_says_so(self, client, payload):
+        Task.objects.filter(pk=self.task.pk).update(completed_at=utc(2026, 10, 28, 14, 0))
+
+        assert tap(client, payload, 'snooze').json() == {'message': 'Already completed.'}
 
     def test_a_trashed_task_is_left_alone(self, client, payload):
         trash_task(self.task)

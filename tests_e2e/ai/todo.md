@@ -858,7 +858,7 @@ push configured on this server (NOTIF-20's preconditions: without it the endpoin
 | 4 | **(shell step)** `curl -s -X POST http://localhost:8765/push/action/ -H 'Content-Type: application/json' -d '{"token": "<TOKEN_1>", "action": "snooze"}'` | `{"message": "Snoozed until H:MM AM/PM."}` with the time an hour from now on your clock (another day: "Snoozed until Thu Oct 29, 9:15 AM." style; always the public wording, whatever the account's format). |
 | 5 | Open `/todo/<T_PLANT>/`. | The reminder reads "Snoozed until" and that date and time. **History** lists a "Push" row. |
 | 6 | Step 4 again with `"action": "complete"`. | An empty answer (`204`): the first answer to a push is kept, and the task is still open. |
-| 7 | Step 3 again (a new token, `TOKEN_2`), then step 4 with `TOKEN_2` and `"action": "complete"`. | `{"message": "Completed."}`; the task page shows the task done. |
+| 7 | Step 3 again (a new token, `TOKEN_2`), then step 4 with `TOKEN_2` and `"action": "complete"`. | An empty answer (`204`: on a phone the notification just disappears); the task page shows the task done. |
 | 8 | Step 3 again (`TOKEN_3`; the task is completed), then step 4 with `TOKEN_3` and `"action": "snooze"`. | `{"message": "Already completed."}`; nothing changes. |
 | 9 | Move the task to the Trash, step 3 again (`TOKEN_4`) and step 4 with `"action": "complete"`. | `{"message": "This task is in the Trash."}`. |
 | 10 | Set **Snooze for** back to "15 minutes" and Save. | Saved. |
@@ -985,7 +985,7 @@ reopen them) and no comments; a task `Plain` (no subtasks).
 | 8 | Reopen the parent. Click **Close as won't do**. | The dialog has the note box **and** "It has 3 open subtasks:" with the radios. Choose **Close them as Won't do**, type a note and confirm: the parent and all three subtasks are "Won't do" (crossed circles in the Subtasks list); the note is a comment on the parent only. |
 | 9 | Reopen all four. On **All**, click the circle of the parent (it has open subtasks). | The same close dialog opens (not the old confirmation) with "Close them as Done" selected; confirm: parent and subtasks leave All and are in **Closed** as Done. |
 | 10 | Reopen them. On a **repeating** task (`Pay rent`, TODO-19) use **Close as won't do**. | The next occurrence is created exactly as on Complete (due on schedule) and starts **To do**; the closed one is Won't do. Use **Mark as done** on the closed one: **no** second occurrence appears. |
-| 11 | Push: (TODO-40 step 4 with `"action": "complete"`) on a parent with open subtasks. | `{"message": "Completed, with 2 open subtasks."}`: the subtasks are Done, not Won't do; there is no won't do button on a push. |
+| 11 | Push: (TODO-40 step 4 with `"action": "complete"`) on a parent with open subtasks. | An empty answer (`204`); the subtasks are Done, not Won't do; there is no won't do button on a push. |
 | 12 | Console: `POST /todo/<Plain>/resolution/` with `resolution=maybe&ctx=page` on a closed task, then with `resolution=done` on an **open** task. | 422 "Resolution: Choose Done or Won't do." and 422 "Only a closed task has a resolution to change." Another user's task number: 404 for `/wont-do/`, `/resolution/`, `/complete/` and `/state/`. |
 
 ### TODO-47 The Closed page

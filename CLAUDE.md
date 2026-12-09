@@ -7704,10 +7704,11 @@ Issue #182 (`models/reminder.py`, `services/reminders.py`, `views/reminders.py`,
   - **The answers** (`reminders.answer_push`, registered for `todo.reminder` in `apps.py`; runs in
     `core`'s answer transaction and returns the text the phone shows): the delivery is looked up by
     `push_id` **and** the answering user; a task that is gone ("This task no longer exists."),
-    trashed ("This task is in the Trash.") or already completed ("Already completed.") changes
-    nothing. **Complete** is `complete_task` (open subtasks too, as the website's confirmed
-    Complete does; a repeating task creates its next occurrence and is billed as usual): "Completed."
-    or "Completed, with N open subtask(s).". **Snooze** is `reminders.snooze`: the reminder is
+    trashed ("This task is in the Trash.") or, for Snooze, already completed ("Already completed.")
+    changes nothing. **Complete** is `complete_task` (open subtasks too, as the website's confirmed
+    Complete does; a repeating task creates its next occurrence and is billed as usual) and
+    **returns no message**, so the endpoint answers 204 and the notification, closed by the tap,
+    simply disappears (Complete on a task already completed does the same). **Snooze** is `reminders.snooze`: the reminder is
     armed again `TodoAccount.snooze_minutes` from now (`fire_at` = `snoozed_until`, `sent_at` null,
     not skipped, failures 0; the task must be open), "Snoozed until 2:30 PM." or, on another day of
     the user's clock, "Snoozed until Thu Oct 29, 12:00 PM." (`snoozed_label`, the public wording). A removed reminder is
