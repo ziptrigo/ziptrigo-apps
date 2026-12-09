@@ -602,7 +602,7 @@ def download_url(attachment: Attachment, *, inline: bool = False, original: bool
             raise ValidationError(shrinking.NO_ORIGINAL_MESSAGE)
         return get_storage().presigned_get_url(
             attachment.kept_file_key,
-            shrinking.restored_name(attachment.filename, attachment.kept_filename) or 'file',
+            shrinking.original_name(attachment),
             GET_URL_EXPIRES_SECONDS,
             disposition='attachment',
             content_type=attachment.kept_inline_type or None,

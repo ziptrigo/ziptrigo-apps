@@ -31,6 +31,8 @@ class AttachmentShrinkSchema(Schema):
     /attachments/{id}/shrink/undo`. Both are `null` once it is gone (the site keeps originals for
     `original_retention_days` of `GET /settings`)."""
 
+    # Adding a state later is a breaking change for clients with strict enums (see the W-9
+    # `source` note in CLAUDE.md); `reason` is a plain string on purpose.
     state: Literal['pending', 'shrunk', 'kept', 'refused', 'failed', 'undone']
     reason: str | None
     from_bytes: int | None
@@ -115,7 +117,9 @@ class UploadStartSchema(Schema):
         description='Shrink the image once it is uploaded (see `AttachmentShrinkSchema`): `true` '
         'asks for it, `false` leaves the file as it is, `null` or left out follows the account '
         'setting `shrink_new_images` (as the website\'s "Shrink images" box). Only a JPEG, PNG, '
-        'WebP or HEIC image is shrunk, whatever this says.',
+        'WebP or HEIC image is shrunk, whatever this says. Clients that never send it now get '
+        'their images shrunk: the attachment becomes a `.webp` shortly after `complete` '
+        '(`shrink.state` `pending`), so re-read it or send `false`.',
     )
 
 

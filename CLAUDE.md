@@ -8747,6 +8747,11 @@ budgets are listed under "API" above; this is how they are built and what the CL
     `too_complex`, else `null`), `failed` (try again) or `undone`. `original_kept_until` and `original_size_bytes` are `null`
     once no original is kept (the site keeps originals for `original_retention_days`, below). A report with an unknown state
     reads as `null`; a bad `at` as `null`. An error's text is never shown.
+  - **Behaviour change for existing clients** (decided: the default follows the account setting, on for every account). A
+    client that sends no `shrink` (the Android app, older CLI builds) now has its images shrunk: an image uploaded without it
+    becomes a `.webp` with a different `size_bytes`, `declared_type` and `inline_type` shortly after `complete`, whose answer has
+    `shrink.state: pending`. A client re-reads the attachment when it leaves `pending`, or sends `shrink` explicitly (`false`
+    keeps the file as uploaded). The `shrink` field's and the endpoint's descriptions in the OpenAPI document say so.
   - **`POST /attachments/{id}/shrink`**: `check_shrink` (no write) first, then **`TODO_SHRINK_USER`** (120 an hour), then
     `request_shrink`; answers the attachment with `shrink.state` `pending` (the task runs on the `receipts` queue). 400 with the
     service's message (not an image, already shrunk or being shrunk, it would come out no smaller, refused, a task in the Trash),
@@ -8755,10 +8760,11 @@ budgets are listed under "API" above; this is how they are built and what the CL
     original's name and size back, a name given to the smaller file kept with the original's extension); 400 when no original is
     kept or the task is in the Trash; **never rate limited**, allowed while storage is paused.
   - **`GET /attachments/{id}/url?original=true`** presigns the kept original as an attachment (`filename` is the name an undo
-    would give it; **`TODO_DOWNLOAD_USER`**, like any download): 400 once it is gone or never kept, and with `disposition=inline`;
+    would give it, `shrinking.original_name`; **`TODO_DOWNLOAD_USER`**, charged after the 400 for `disposition=inline`, which needs no
+    database): 400 once it is gone or never kept, and with `disposition=inline`;
     402 while storage is paused; 404 for another user's file. Without it the URL is the (shrunk) file as before.
   - **`GET /settings` adds `shrink_new_images` and `original_retention_days`**; `PATCH /settings` takes `shrink_new_images`
-    (`null` is a 400 before `TODO_EDIT_USER` is spent; the value the account already has is a no-op that spends nothing; saved
+    (`null` is a 400 before `TODO_EDIT_USER` is spent; the value the account already has, sent alone, is a no-op that spends nothing (only that field has this rule; `services.accounts.set_shrink_new_images` is the one write, shared with the Settings page); saved
     together with the other fields or not at all). `original_retention_days` (0 to 365, `CoreSettings`, the site's, 0 = deleted
     at once, no undo) is **read-only**: sending it is a 422.
   - **CLI**: `upload --no-shrink` (sends `shrink: false`; otherwise nothing, so the account setting decides; the line after the

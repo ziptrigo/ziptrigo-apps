@@ -200,6 +200,16 @@ def clean_default_view(value: object) -> str:
     return str(value)
 
 
+def set_shrink_new_images(account: TodoAccount, value: bool) -> bool:
+    """Choose whether new images are shrunk after upload (issue #403). Returns whether it changed;
+    the same value writes nothing."""
+    if account.shrink_new_images == value:
+        return False
+    account.shrink_new_images = value
+    account.save(update_fields=['shrink_new_images'])
+    return True
+
+
 def set_default_view(account: TodoAccount, value: str) -> TodoAccount:
     """Choose the list that opens when the user goes to To-do (`DefaultView`)."""
     value = clean_default_view(value)

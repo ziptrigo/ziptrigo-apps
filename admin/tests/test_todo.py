@@ -721,6 +721,7 @@ SHRUNK = {
             {**SHRUNK, 'original_kept_until': None, 'original_size_bytes': None},
             'the original is no longer kept',
         ),
+        ({**SHRUNK, 'from_bytes': None, 'original_kept_until': None}, 'shrunk; the original'),
         (SHRINK_PENDING, 'waiting to be shrunk'),
         ({**SHRINK_PENDING, 'state': 'kept'}, 'left as it was'),
         ({**SHRINK_PENDING, 'state': 'failed'}, 'could not be shrunk'),

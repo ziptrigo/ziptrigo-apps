@@ -199,10 +199,10 @@ def _shrink_text(shrink: dict | None) -> str:
         return ''
     state = shrink['state']
     if state == 'shrunk':
-        text = (
-            f'shrunk from {_size_text(shrink["from_bytes"] or 0)} '
-            f'to {_size_text(shrink["to_bytes"] or 0)}'
-        )
+        if shrink.get('from_bytes') is None or shrink.get('to_bytes') is None:
+            text = 'shrunk'
+        else:
+            text = f'shrunk from {_size_text(shrink["from_bytes"])} to {_size_text(shrink["to_bytes"])}'
         if shrink.get('original_kept_until'):
             text += f'; original kept until {shrink["original_kept_until"][:10]}'
         else:

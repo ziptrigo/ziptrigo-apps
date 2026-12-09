@@ -61,7 +61,13 @@ def start_upload(request, number: int, payload: UploadStartSchema):
     `shrink` (default: the account's `shrink_new_images`) says whether an image is made smaller on
     the server once `complete` has verified it. The attachment then turns into the smaller
     WebP a moment later (its name, size and type change; `shrink` on the attachment says how it
-    went), and the original is kept for a while, see `AttachmentShrinkSchema`."""
+    went), and the original is kept for a while, see `AttachmentShrinkSchema`.
+
+    **Behaviour change for existing clients:** a client that sends no `shrink` now gets its images
+    shrunk by default (the account setting is on for every account). A JPEG or PNG just uploaded
+    becomes a `.webp` with another `size_bytes`, `declared_type` and `inline_type` shortly after
+    `complete`, whose answer has `shrink.state` `pending`: read the attachment again when it
+    leaves `pending`, or send `shrink` explicitly (`false` to keep the file as uploaded)."""
     charge(request, 'TODO_UPLOAD_USER')
     task = owned_task(request, number)
     with mapped_errors():
@@ -110,10 +116,10 @@ def attachment_url(
     **original of an image that was shrunk**, while it is still kept (always a download, under the
     name it gets back if the shrink is undone; `filename` says it): 400 once it is gone or with
     `disposition=inline`. 402 while storage is paused. Never cache the URL; ask again."""
-    charge(request, 'TODO_DOWNLOAD_USER')
     choice('disposition', disposition, ('attachment', 'inline'))
     if original and disposition == 'inline':
         raise HttpError(400, 'The original is always a download: drop disposition=inline.')
+    charge(request, 'TODO_DOWNLOAD_USER')
     attachment = _owned_attachment(request, attachment_id)
     wants_inline = disposition == 'inline'
     if original:
@@ -122,8 +128,7 @@ def attachment_url(
         return {
             'url': url,
             'disposition': 'attachment',
-            'filename': shrinking.restored_name(attachment.filename, attachment.kept_filename)
-            or 'file',
+            'filename': shrinking.original_name(attachment),
             'expires_in': GET_URL_EXPIRES_SECONDS,
         }
     try:

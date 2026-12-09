@@ -20,6 +20,7 @@ from ..services.accounts import (
     clean_muted_overdue,
     set_default_view,
     set_muted_overdue,
+    set_shrink_new_images,
 )
 from ..services.recent_emails import recent_emails
 from .common import charge, mapped_errors
@@ -80,12 +81,8 @@ def _save(account: TodoAccount, user: User, changes: dict) -> None:
             set_default_view(account, changes['default_view'])
         if 'sender_allowlist' in changes:
             services.update_inbox_settings(user, sender_allowlist=changes['sender_allowlist'] or [])
-        if (
-            'shrink_new_images' in changes
-            and account.shrink_new_images != (changes['shrink_new_images'])
-        ):
-            account.shrink_new_images = changes['shrink_new_images']
-            account.save(update_fields=['shrink_new_images'])
+        if 'shrink_new_images' in changes:
+            set_shrink_new_images(account, changes['shrink_new_images'])
 
 
 def _check(changes: dict) -> None:
@@ -129,8 +126,9 @@ def update_settings(request, payload: SettingsUpdateSchema):
     three (`null` included) and a `null` `shrink_new_images` are refused before
     `TODO_EDIT_USER` is spent; a sender allowlist the service then refuses still spends one.
     `shrink_new_images` (whether new images are shrunk after upload; see `GET /settings`) set to the
-    value it already has is a no-op and spends nothing; `original_retention_days` is read-only (a
-    422)."""
+    value it already has, alone, is a no-op and spends nothing (this holds only for that field:
+    sending any other field's stored value still spends one hit); `original_retention_days` is
+    read-only (a 422)."""
     changes = payload.model_dump(exclude_unset=True)
     account = services.get_account(request.auth)
     if 'shrink_new_images' in changes and changes['shrink_new_images'] == account.shrink_new_images:

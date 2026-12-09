@@ -471,6 +471,21 @@ class TestDownloadOriginal:
 
         assert response.status_code == 400
 
+    def test_the_inline_refusal_spends_no_budget(self, client, auth, task, fake_storage, settings):
+        attachment = shrunk(task, fake_storage)
+        limit_rule(settings, 'TODO_DOWNLOAD_USER', limit=1)
+
+        for _ in range(3):
+            response = get(
+                client,
+                f'/attachments/{attachment.pk}/url',
+                auth,
+                original='true',
+                disposition='inline',
+            )
+            assert response.status_code == 400
+        assert get(client, f'/attachments/{attachment.pk}/url', auth).status_code == 200
+
     def test_it_is_a_400_once_the_original_is_gone_or_never_kept(
         self, client, auth, task, fake_storage
     ):

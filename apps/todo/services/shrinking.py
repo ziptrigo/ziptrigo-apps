@@ -532,6 +532,11 @@ def restored_name(current: str, kept: str) -> str:
     return f'{stem[: 255 - len(extension)]}{extension}'
 
 
+def original_name(attachment: Attachment) -> str:
+    """The name the kept original is downloaded under (the name an undo would give it)."""
+    return restored_name(attachment.filename, attachment.kept_filename) or 'file'
+
+
 def check_undo(attachment: Attachment, task_: Task | None = None) -> None:
     """The refusals of Undo, with no write.
 

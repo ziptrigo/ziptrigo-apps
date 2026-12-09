@@ -3531,7 +3531,18 @@ paths:
 
         WebP a moment later (its name, size and type change; `shrink` on the attachment says how it
 
-        went), and the original is kept for a while, see `AttachmentShrinkSchema`.'
+        went), and the original is kept for a while, see `AttachmentShrinkSchema`.
+
+
+        **Behaviour change for existing clients:** a client that sends no `shrink` now gets its images
+
+        shrunk by default (the account setting is on for every account). A JPEG or PNG just uploaded
+
+        becomes a `.webp` with another `size_bytes`, `declared_type` and `inline_type` shortly after
+
+        `complete`, whose answer has `shrink.state` `pending`: read the attachment again when it
+
+        leaves `pending`, or send `shrink` explicitly (`false` to keep the file as uploaded).'
       tags:
       - To-do
       requestBody:
@@ -5306,9 +5317,11 @@ paths:
 
         `shrink_new_images` (whether new images are shrunk after upload; see `GET /settings`) set to the
 
-        value it already has is a no-op and spends nothing; `original_retention_days` is read-only (a
+        value it already has, alone, is a no-op and spends nothing (this holds only for that field:
 
-        422).'
+        sending any other field''s stored value still spends one hit); `original_retention_days` is
+
+        read-only (a 422).'
       tags:
       - To-do
       requestBody:
@@ -13447,7 +13460,7 @@ components:
           anyOf:
           - type: boolean
           - type: 'null'
-          description: 'Shrink the image once it is uploaded (see `AttachmentShrinkSchema`): `true` asks for it, `false` leaves the file as it is, `null` or left out follows the account setting `shrink_new_images` (as the website''s "Shrink images" box). Only a JPEG, PNG, WebP or HEIC image is shrunk, whatever this says.'
+          description: 'Shrink the image once it is uploaded (see `AttachmentShrinkSchema`): `true` asks for it, `false` leaves the file as it is, `null` or left out follows the account setting `shrink_new_images` (as the website''s "Shrink images" box). Only a JPEG, PNG, WebP or HEIC image is shrunk, whatever this says. Clients that never send it now get their images shrunk: the attachment becomes a `.webp` shortly after `complete` (`shrink.state` `pending`), so re-read it or send `false`.'
           title: Shrink
       required:
       - filename
