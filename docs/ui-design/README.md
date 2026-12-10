@@ -513,6 +513,13 @@ wording.
   `10pm`, `22:00`, `2200`, `9` and shows the user's clock, with half-hour suggestions. Both fire
   `input` / `change` on the hidden input and wear `data-field-wrap`. **Never use a native
   `<input type="date|time|datetime-local">`**: its look and order come from the browser, not the account.
+- **Calendar** (the date field's popover; the only calendar on the site, so use it rather than drawing
+  another). Weeks start on **Sunday** (`Su Mo Tu We Th Fr Sa`), whatever the date format. Saturday and
+  Sunday, headings included, are muted: `text-gray-500 dark:text-gray-400` against `text-sage-800
+  dark:text-sage-100` for a weekday; on hover a weekend day goes to full strength (the muted gray is too
+  pale on the hover fill). A chosen or unavailable weekend day looks like any chosen or unavailable day,
+  and today keeps its ring. A list of weekdays to pick from (To-do's Repeat) starts on Sunday too, and
+  the sentence naming the chosen days follows the same order.
 - **Themed select** (`core/components/select.html`, `static/core/js/select.js`): the site's own dropdown, for
   a short list the user picks one of where the operating system's popup would break the look (the account
   page's date and time format). A `rounded-lg` button in the control classes with a chevron, and a

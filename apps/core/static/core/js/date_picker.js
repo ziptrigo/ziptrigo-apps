@@ -8,6 +8,9 @@
 // at its previous date: a typo never clears a saved one. Other scripts set the value with a
 // `field-set` event on the hidden input ({ detail: { value } }); a parent Alpine scope can bind it
 // with `x-model` (the component is `x-modelable` on its value).
+//
+// The calendar's weeks start on Sunday, whatever the date order, so the weekend is its first and
+// last column; those days (and their headings) are drawn muted.
 document.addEventListener('alpine:init', () => {
   const Z = window.ZTDateTime;
   const todayIso = () => {
@@ -15,6 +18,8 @@ document.addEventListener('alpine:init', () => {
     return Z.isoDate(t.getFullYear(), t.getMonth() + 1, t.getDate());
   };
   let uid = 0;
+  // A column of the calendar, 0 (Sunday) to 6 (Saturday).
+  const isWeekend = (column) => column === 0 || column === 6;
 
   Alpine.data('datePicker', () => ({
     open: false,
@@ -27,7 +32,7 @@ document.addEventListener('alpine:init', () => {
     max: '',
     year: 0,
     month: 0, // 0-based
-    weekdays: ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'],
+    weekdays: ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((name, column) => ({ name, weekend: isWeekend(column) })),
     fmt: { order: 'mdy', clock: '12h' },
     messageId: '',
     baseDescribedBy: '',
@@ -187,9 +192,9 @@ document.addEventListener('alpine:init', () => {
       return `${Z.MONTH_NAMES[this.month]} ${this.year}`;
     },
 
-    // Calendar cells, Monday first; null pads the first week.
+    // Calendar cells, Sunday first; null pads the first week.
     get cells() {
-      const lead = (new Date(this.year, this.month, 1).getDay() + 6) % 7;
+      const lead = new Date(this.year, this.month, 1).getDay(); // 0 = Sunday, the first column
       const days = new Date(this.year, this.month + 1, 0).getDate();
       const today = todayIso();
       const cells = Array(lead).fill(null);
@@ -198,6 +203,7 @@ document.addEventListener('alpine:init', () => {
         cells.push({
           day,
           value,
+          weekend: isWeekend((lead + day - 1) % 7),
           selected: value === this.value,
           today: value === today,
           disabled: Boolean((this.min && value < this.min) || (this.max && value > this.max)),

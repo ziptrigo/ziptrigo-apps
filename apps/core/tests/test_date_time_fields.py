@@ -3,9 +3,11 @@
 import re
 from datetime import date, datetime, time
 from html import unescape
+from pathlib import Path
 
 import pytest
 from django import forms
+from django.contrib.staticfiles import finders
 from django.template.loader import render_to_string
 
 from apps.core import datetime_format as df
@@ -120,6 +122,15 @@ def test_date_widget_in_a_form():
     html = str(F()['when'])
 
     assert 'name="when"' in html
+
+
+def test_the_calendar_lists_sunday_first():
+    path = finders.find('core/js/date_picker.js')
+    assert path is not None
+
+    # Loose on purpose: only the order of the headings, however the script is formatted. The
+    # columns and the muted weekends are tested in a browser (tests_e2e/test_date_time_formats.py).
+    assert re.search(r"""['"]Su['"]\s*,\s*['"]Mo['"]""", Path(path).read_text())
 
 
 # --- the time field ---

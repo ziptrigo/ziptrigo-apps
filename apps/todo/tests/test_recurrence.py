@@ -1,6 +1,7 @@
 """Repeating tasks (issue #179): the rule subset, its description, the next date, what completing an
 occurrence creates and bills, stopping, the form and the pages."""
 
+import re
 from datetime import date, time
 
 import pytest
@@ -163,6 +164,12 @@ class TestDescribe:
             ('FREQ=WEEKLY', 'Every week'),
             ('FREQ=WEEKLY;BYDAY=MO', 'Every week on Monday'),
             ('FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE', 'Every 2 weeks on Monday, Wednesday'),
+            # Named Sunday first, although the rule writes Sunday last (issue #414).
+            ('FREQ=WEEKLY;BYDAY=MO,SU', 'Every week on Sunday, Monday'),
+            (
+                'FREQ=WEEKLY;BYDAY=MO,WE,SA,SU;COUNT=3',
+                'Every week on Sunday, Monday, Wednesday, Saturday, 3 times',
+            ),
             ('FREQ=MONTHLY;BYMONTHDAY=1', 'Every month on the 1st'),
             ('FREQ=MONTHLY;BYMONTHDAY=2', 'Every month on the 2nd'),
             ('FREQ=MONTHLY;BYMONTHDAY=3', 'Every month on the 3rd'),
@@ -933,6 +940,17 @@ class TestSettingTheRule:
 
 
 class TestPages:
+    def test_the_repeat_control_lists_the_weekdays_sunday_first(self, web):
+        page = web.get(reverse('todo:all')).content.decode()
+
+        sunday_first = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA']
+        assert re.findall(r"toggleDay\('([A-Z]{2})'\)", page) == sunday_first
+        # The "a weekday of the month" list too.
+        nth = page.split('x-model="nthDay"')[1].split('</select>')[0]
+        assert re.findall(r'<option value="([A-Z]{2})">', nth) == sunday_first
+        # Only the list shown: a rule is still written Monday first.
+        assert parse_rule('FREQ=WEEKLY;BYDAY=SU,MO', TODAY) == 'FREQ=WEEKLY;BYDAY=MO,SU'
+
     def test_the_form_round_trips_a_rule_and_mode(self, web, funded_user, wednesday):
         response = web.post(
             reverse('todo:create'),

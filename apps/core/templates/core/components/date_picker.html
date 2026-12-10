@@ -13,6 +13,9 @@ The text box's own `change` event is stopped (`@change.stop`): a form that refre
 input, after the typed text has been read, never a half-typed date.
 The calendar is built only while it is open (a page can hold dozens of closed pickers, one per list row), and it is
 kept inside the viewport (date_picker.js `place()`), whatever side of the page the field is on.
+Its weeks start on Sunday. Saturdays and Sundays, headings included, are muted (the muted-text grays); a weekend day
+goes to full strength on hover (the muted gray is too pale on the hover fill), and a chosen or unavailable one looks
+like any other chosen or unavailable day.
 A form that is submitted asks each visible field to read its text box first (`data-commit-field`, core/js/datetime_format.js):
 a typed date that is refused stops the request and its message stays under the box.
 Behaviour: static/core/js/date_picker.js (Alpine). Also used by core.forms.DatePickerWidget.
@@ -56,8 +59,10 @@ Behaviour: static/core/js/date_picker.js (Alpine). Also used by core.forms.DateP
         <i class="fas fa-chevron-right"></i>
       </button>
     </div>
-    <div class="grid grid-cols-7 text-center text-xs text-sage-600 dark:text-sage-300 mb-1">
-      <template x-for="d in weekdays" :key="d"><span x-text="d" class="py-1"></span></template>
+    <div class="grid grid-cols-7 text-center text-xs mb-1">
+      <template x-for="d in weekdays" :key="d.name">
+        <span x-text="d.name" :class="d.weekend ? 'text-gray-500 dark:text-gray-400' : 'text-sage-600 dark:text-sage-300'" class="py-1"></span>
+      </template>
     </div>
     <div class="grid grid-cols-7 gap-0.5 text-sm">
       <template x-for="(cell, i) in cells" :key="i">
@@ -68,7 +73,9 @@ Behaviour: static/core/js/date_picker.js (Alpine). Also used by core.forms.DateP
                   :class="{
                     'bg-primary text-primary-on font-semibold': cell && cell.selected,
                     'ring-1 ring-sage-400': cell && cell.today && !cell.selected,
-                    'text-sage-800 dark:text-sage-100 hover:bg-sage-100 dark:hover:bg-gray-700': cell && !cell.selected && !cell.disabled,
+                    'hover:bg-sage-100 dark:hover:bg-gray-700': cell && !cell.selected && !cell.disabled,
+                    'text-sage-800 dark:text-sage-100': cell && !cell.weekend && !cell.selected && !cell.disabled,
+                    'text-gray-500 dark:text-gray-400 hover:text-sage-800 dark:hover:text-sage-100': cell && cell.weekend && !cell.selected && !cell.disabled,
                     'text-gray-300 dark:text-gray-600 cursor-not-allowed': cell && cell.disabled
                   }"
                   class="w-full aspect-square rounded-md"></button>

@@ -13,6 +13,9 @@
     'use strict';
 
     var WEEKDAYS = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
+    // The order a person reads them in, Sunday first, like the checkboxes. For the sentence only:
+    // a rule's BYDAY is written in WEEKDAYS order.
+    var WEEKDAYS_SHOWN = WEEKDAYS.slice(-1).concat(WEEKDAYS.slice(0, -1));
     var WEEKDAY_NAMES = {
         MO: 'Monday', TU: 'Tuesday', WE: 'Wednesday', TH: 'Thursday', FR: 'Friday',
         SA: 'Saturday', SU: 'Sunday',
@@ -153,7 +156,7 @@
         var interval = whole(state.interval, 1, 365, 1);
         var text = 'Every ' + (interval > 1 ? interval + ' ' + UNITS[FREQS[state.freq]] + 's' : UNITS[FREQS[state.freq]]);
         if (state.freq === 'week' && state.days.length) {
-            text += ' on ' + WEEKDAYS.filter(function (code) { return state.days.indexOf(code) !== -1; })
+            text += ' on ' + WEEKDAYS_SHOWN.filter(function (code) { return state.days.indexOf(code) !== -1; })
                 .map(function (code) { return WEEKDAY_NAMES[code]; }).join(', ');
         }
         if (state.freq === 'month') {

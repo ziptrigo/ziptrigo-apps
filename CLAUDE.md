@@ -6527,7 +6527,11 @@ Layout like `receipts`/`short_url`: `models/`, `services/`, `forms/`, `views/`, 
     also parses an existing rule back into the controls and keeps one the controls cannot express
     until they are used) that builds `rrule` and `recurrence_mode` into two hidden inputs; the form
     only reads them when the request has the keys (a request without them leaves the rule alone,
-    since an empty `rrule` means "does not repeat"). Month offers the same day of the month, a day,
+    since an empty `rrule` means "does not repeat"). The weekdays are listed Sunday first
+    (`todo_ui.repeat_choices`), like the date field's calendar, and a weekly rule's sentence names
+    them in that order (`Every week on Sunday, Monday`: `recurrence.WEEKDAYS_SHOWN`, in `describe`
+    and the script's `summary` alike); the rule itself still writes `BYDAY` Monday first. Month
+    offers the same day of the month, a day,
     the last day, or the nth weekday; year a month and day or the same date. Rows and the task
     page show `{% repeat_chip task %}` (`fas fa-repeat`, the sentence, the mode: always on the page,
     in a row only for "from completion", the mode name as the tooltip); Closed lists each
@@ -11150,7 +11154,13 @@ The browser-side pieces:
   a click inside `data-field-wrap`, but not in its text box, counts as editing). Other scripts write a
   value with a `field-set` event on the hidden input (`detail.value`; To-do's AI chip does) and a parent
   Alpine scope binds one with `x_model='until'` (`x-modelable`; the repeat control's last date). A
-  disabled field is `disabled` or an Alpine `disabled_expr` (To-do search's custom range). Arguments:
+  disabled field is `disabled` or an Alpine `disabled_expr` (To-do search's custom range). **The calendar's
+  weeks start on Sunday** (issue #414), whatever the date format, and Saturday and Sunday, headings
+  included, are muted (`text-gray-500 dark:text-gray-400`; full strength on hover; a chosen or
+  unavailable weekend day looks like any other). It is the only calendar the site draws (the admin's
+  date popup is Django's own, already Sunday first through `en-us`). Weeks that are *computed* are not
+  affected: the Credits usage report and Short URL statistics group Monday to Sunday, and To-do's
+  "Next week" is the next Monday. Arguments:
   `name` (empty for a field that only feeds a script), `id` (on the text box), `value`, `min`, `max`,
   `aria_label`, `describedby`, `root_class`, `compact`, `amber`, `required`, `disabled`.
   **A typed value that was refused is never silently dropped on save**: every field's root carries

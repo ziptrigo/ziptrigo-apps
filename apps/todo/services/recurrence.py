@@ -61,6 +61,9 @@ NO_UPCOMING = 'This repeat rule has no upcoming date.'
 
 FREQUENCIES = ('DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY')
 WEEKDAYS = ('MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU')
+#: The order a person reads them in, Sunday first like the date field's calendar (issue #414). For
+#: what is shown only: a rule's `BYDAY` is written in `WEEKDAYS` order.
+WEEKDAYS_SHOWN = WEEKDAYS[-1:] + WEEKDAYS[:-1]
 WEEKDAY_NAMES = dict(
     zip(WEEKDAYS, ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'))
 )
@@ -296,6 +299,7 @@ def _every(interval: int, unit: str) -> str:
 def describe(rrule: str, formats: DisplayFormats | None = None) -> str:
     """A sentence for the UI: `Every 2 weeks on Monday, Wednesday`, `Every month on the last day`,
     `Every year on March 3, 5 times`. A combination without a sentence is `Custom repeat (<rule>)`.
+    The weekdays of a weekly rule are named Sunday first (`Every week on Sunday, Monday`).
 
     The rule keeps words, ordered by the date format (`March 3`, or `3 March` for day first); an
     end date is a real date in that format (`until 12/31/2026`). `formats` defaults to the active
@@ -325,7 +329,8 @@ def describe(rrule: str, formats: DisplayFormats | None = None) -> str:
         if byday:
             if not all(token in WEEKDAY_NAMES for token in byday):
                 return custom
-            text += ' on ' + ', '.join(WEEKDAY_NAMES[token] for token in byday)
+            named = sorted(byday, key=WEEKDAYS_SHOWN.index)
+            text += ' on ' + ', '.join(WEEKDAY_NAMES[token] for token in named)
     elif freq == 'MONTHLY' and not bymonth and not (byday and bymonthday):
         if bymonthday:
             if len(bymonthday) != 1:
