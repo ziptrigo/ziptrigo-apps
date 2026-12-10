@@ -61,30 +61,34 @@ IMAGE_CACHE_SECONDS = storage.GET_URL_EXPIRES_SECONDS * 2 // 3
 # -- Context ----------------------------------------------------------------------------------------
 
 
-def image_rows(note: Note, *, polls: int = 0) -> dict:
-    """What the Images section (and one of its rows) needs."""
-    account = get_account(note.user)
-    configured = storage.is_configured()
-    used = images.used_ids(note)
-    rows = []
-    for image in images.list_images(note):
-        rows.append(
-            {
-                'image': image,
-                'used': image.pk in used,
-                'reference': images.reference_for(image),
-                'shrink': shrinking.describe(image, note, frozen=account.is_frozen, polls=polls),
-                'thumbnail': images.owner_url(image)
-                if configured and not account.is_frozen and image.is_displayable
-                else '',
-            }
-        )
+def _section_context(note: Note) -> dict:
+    """What every row of the Images section needs, whichever image it shows."""
     return {
         'note': note,
-        'image_rows': rows,
-        'images_frozen': account.is_frozen,
-        'images_available': configured,
+        'images_frozen': get_account(note.user).is_frozen,
+        'images_available': storage.is_configured(),
     }
+
+
+def _row(image: NoteImage, section: dict, used: set[UUID], *, polls: int) -> dict:
+    frozen = section['images_frozen']
+    return {
+        'image': image,
+        'used': image.pk in used,
+        'reference': images.reference_for(image),
+        'shrink': shrinking.describe(image, section['note'], frozen=frozen, polls=polls),
+        'thumbnail': images.owner_url(image)
+        if section['images_available'] and not frozen and image.is_displayable
+        else '',
+    }
+
+
+def image_rows(note: Note) -> dict:
+    """What the Images section needs."""
+    section = _section_context(note)
+    used = images.used_ids(note)
+    rows = [_row(image, section, used, polls=0) for image in images.list_images(note)]
+    return section | {'image_rows': rows}
 
 
 def upload_context(note: Note | None) -> dict:
@@ -291,13 +295,17 @@ def note_image_delete(
     request: AuthenticatedHttpRequest, note_id: UUID, image_id: UUID
 ) -> HttpResponse:
     """Delete an image (from the confirmation modal): the objects and the row, and its bytes stop
-    being billed. The text is left as it is."""
+    being billed. The text is left as it is. A site without image storage refuses it before
+    `NOTES_EDIT_USER` is spent."""
     note, image = _owned_image(request, note_id, image_id)
+    if not storage.is_configured():
+        messages.error(request, StorageNotConfiguredError().messages[0])
+        return hx_redirect(request, _section_url(note))
     if (response := limited(request, 'NOTES_EDIT_USER')) is not None:
         return response
     try:
         images.delete_image(image)
-    except (ImageStorageError, StorageNotConfiguredError) as exc:
+    except ImageStorageError as exc:
         messages.error(request, exc.messages[0])
     else:
         messages.success(request, f'Removed {image.filename}.')
@@ -369,8 +377,7 @@ def note_image_row(
         polls = max(int(request.GET.get('polls', '0')), 0)
     except ValueError:
         polls = 0
-    context = image_rows(note, polls=polls)
-    row = next((row for row in context['image_rows'] if row['image'].pk == image.pk), None)
-    if row is None:
-        return HttpResponse('')
-    return render(request, 'notes/partials/image_row.html', context | {'row': row})
+    # This image only: a note can have 50, and every pending one asks every 3 seconds.
+    section = _section_context(note)
+    row = _row(image, section, images.used_ids(note), polls=polls)
+    return render(request, 'notes/partials/image_row.html', section | {'row': row})

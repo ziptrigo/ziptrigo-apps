@@ -135,6 +135,15 @@ class TestUpload:
         assert response.status_code == 400
         assert response.json()['detail'].startswith('Only JPEG')
 
+    def test_storage_paused_while_uploading(self, client, auth, note, funded_user, fake_storage):
+        ticket = start(note, small_png())
+        freeze(funded_user)
+
+        response = post(client, f'{base(note)}/{ticket.image.pk}/complete', auth)
+
+        assert response.status_code == 402, response.content
+        assert not NoteImage.objects.exists() and fake_storage.objects == {}
+
     def test_completing_what_is_gone(self, client, auth, note, fake_storage):
         image_id = uuid.uuid4()
         fake_storage.seed(storage.image_key(note.user_id, image_id), b'x')
@@ -249,6 +258,21 @@ class TestDelete:
 
         assert delete(client, f'{base(note)}/{image.pk}', auth).status_code == 503
         assert NoteImage.objects.exists()
+
+    def test_without_storage_a_delete_spends_nothing(
+        self, client, auth, note, settings, ratelimit_clock, fake_storage, monkeypatch
+    ):
+        limit_rule(settings, 'NOTES_EDIT_USER')
+        image = add_image(note)
+        settings.NOTES_S3_BUCKET = ''
+        monkeypatch.setattr(storage, '_storage', None)
+
+        refused = delete(client, f'{base(note)}/{image.pk}', auth)
+
+        assert refused.status_code == 503
+        assert refused.json()['detail'] == "Images aren't available on this site yet."
+        monkeypatch.setattr(storage, '_storage', fake_storage)
+        assert delete(client, f'{base(note)}/{image.pk}', auth).status_code == 204
 
     def test_delete_forever_reports_it_too(self, client, auth, note, fake_storage):
         image = add_image(note)

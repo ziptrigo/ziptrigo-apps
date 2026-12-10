@@ -11,6 +11,7 @@ Only the `extended` profile shows images, and only through a resolver, so `rende
 To-do description, a file transfer message, the `markdown` filter) never writes an `<img>`.
 """
 
+import ipaddress
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -32,8 +33,10 @@ class ImageInfo:
     """Where one image is shown from, and its size in pixels when known.
 
     `url` must be a path on this site (one leading `/`), unless the caller marks it `presigned`: a
-    short-lived absolute `http(s)` URL it signed itself (a client with no session can't follow a
-    site path). Anything else is not shown.
+    short-lived absolute URL it signed itself (a client with no session can't follow a site path).
+    That one must be `https`; plain `http` is taken only from this machine (`localhost`,
+    `*.localhost`, a loopback address: the S3 emulator of local development). Anything else is not
+    shown.
     """
 
     url: str
@@ -77,4 +80,21 @@ def is_showable(info: ImageInfo) -> bool:
         return kind is LinkKind.RELATIVE
     if kind not in (LinkKind.EXTERNAL, LinkKind.SAME_SITE):
         return False
-    return bool(urlsplit(info.url).netloc)
+    try:
+        parts = urlsplit(info.url)
+        host = parts.hostname
+    except ValueError:
+        return False
+    if not host:
+        return False
+    return parts.scheme.lower() == 'https' or _is_loopback(host)
+
+
+def _is_loopback(host: str) -> bool:
+    """Whether `host` (lower-cased, without port or brackets) names this machine."""
+    if host == 'localhost' or host.endswith('.localhost'):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False

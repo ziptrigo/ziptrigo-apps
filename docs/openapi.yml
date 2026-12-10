@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: ZipTrigo API
-  version: 3.2.0
+  version: 3.2.1
   description: API for every ZipTrigo app. Authenticate with a JWT from `/api/auth/login`.
 paths:
   /api/account:
@@ -6388,7 +6388,11 @@ paths:
 
         WebP, GIF or HEIC image: the upload is discarded); 404 if the upload no longer exists. The
 
-        note''s text is not changed: add `reference` to it.'
+        upload is also discarded when, since it started, the note was moved to the Trash (400) or
+
+        locked (402), taken down (409), or your image storage was paused (402). The note''s text is not
+
+        changed: add `reference` to it.'
       tags:
       - Notes
       security:
@@ -6463,7 +6467,9 @@ paths:
 
         the note''s state and while storage is paused. On an upload that was not completed it cancels
 
-        it. 503 when the file could not be removed (try again).'
+        it. 503 when images aren''t set up on the site (nothing of the rate limit is spent) or the file
+
+        could not be removed (try again).'
       tags:
       - Notes
       security:

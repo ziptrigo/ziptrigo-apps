@@ -17,8 +17,10 @@ An upload the user cancels is removed at once; one never completed is removed af
 
 **Refused** on a note in the Trash, a locked one (unpaid renewal) and a taken-down one, while the
 owner's image storage is paused (`StorageFrozenError`), and while images aren't set up on the site
-(`StorageNotConfiguredError`). Deleting an image is allowed in every one of those states but the
-last: it only removes. Editing the text never deletes an image.
+(`StorageNotConfiguredError`). The start and the completion both decide under the account lock, so
+an upload that was in flight when the note or the storage changed is discarded. Deleting an image
+is allowed in every one of those states but the last: it only removes. Editing the text never
+deletes an image.
 
 **Showing.** `owner_resolver`, `shared_resolver` and `presigned_resolver` are what
 `apps.core.markdown.render` asks for the images of a note: the owner's pages and the shared pages
@@ -276,8 +278,9 @@ def complete_upload(image: NoteImage) -> NoteImage:
     Raises:
         ValidationError: the object isn't there (yet) or can't be read back (the row is kept, try
             again); it is not the size or SHA-256 declared, or not an image (the object and the row
-            are deleted); or the note became read-only (`NoteLockedError`, `NoteTakenDownError`
-            for those two: the object and the row are deleted).
+            are deleted); or, since the upload started, the note became read-only
+            (`NoteLockedError`, `NoteTakenDownError` for those two) or the owner's image storage
+            was paused (`StorageFrozenError`): the object and the row are deleted.
         StorageNotConfiguredError
         NoteImage.DoesNotExist: the row is gone (the note was deleted, or the upload cancelled or
             abandoned, meanwhile); any object found is deleted.
@@ -331,6 +334,10 @@ def complete_upload(image: NoteImage) -> NoteImage:
         if note is not None:
             try:
                 require_writable(note)
+                # Storage may have been paused since the upload started (metering freezes under
+                # this same lock), and a paused account takes no new bytes.
+                if is_frozen(image.user_id):
+                    raise StorageFrozenError()
             except ValidationError as exc:
                 refusal = exc
             else:

@@ -3,6 +3,7 @@
 from datetime import timedelta
 
 import pytest
+from django.db import OperationalError
 from django.urls import reverse
 from django.utils import timezone
 
@@ -129,6 +130,24 @@ class TestDeleteOne:
         assert 'The image could not be removed right now.' in response.content.decode()
         assert NoteImage.objects.exists()
 
+    def test_without_storage_the_web_button_spends_nothing(
+        self, web, note, settings, ratelimit_clock, fake_storage, monkeypatch
+    ):
+        settings.RATELIMIT_ENABLE = True
+        settings.RATELIMIT_RULES = {**settings.RATELIMIT_RULES, 'NOTES_EDIT_USER': (1, 60)}
+        image = add_image(note)
+        url = reverse('notes:image-delete', args=[note.pk, image.pk])
+        settings.NOTES_S3_BUCKET = ''
+        monkeypatch.setattr(storage, '_storage', None)
+
+        response = web.post(url, follow=True)
+
+        assert 'available on this site yet' in response.content.decode()
+        assert NoteImage.objects.exists()
+        monkeypatch.setattr(storage, '_storage', fake_storage)
+        web.post(url)
+        assert not NoteImage.objects.exists()
+
     @pytest.mark.parametrize('state', ['trash', 'lock', 'takedown', 'freeze'])
     def test_deleting_works_whatever_the_state(self, web, note, state):
         image = add_image(note)
@@ -204,6 +223,45 @@ class TestDeleteTheNote:
 
         assert 'could not be deleted right now' in response.content.decode()
         assert Note.objects.filter(pk=note.pk).exists()
+
+    def test_a_lock_that_cannot_be_had_leaves_the_files(self, note, fake_storage, monkeypatch):
+        image = add_image(note)
+        trash(note)
+        note.refresh_from_db()
+
+        def locked_out(*args, **kwargs):
+            raise OperationalError('lock timeout')
+
+        monkeypatch.setattr(NoteImage.objects, 'select_for_update', locked_out)
+
+        with pytest.raises(OperationalError):
+            delete_forever(note)
+
+        # A bucket delete can't be rolled back, so nothing was deleted yet.
+        assert image.object_key in fake_storage.objects
+        assert Note.objects.filter(pk=note.pk).exists()
+
+    def test_an_upload_landing_during_the_delete_goes_once_it_commits(
+        self, note, fake_storage, monkeypatch, django_capture_on_commit_callbacks
+    ):
+        pending = start(note, small_png()).image
+        trash(note)
+        note.refresh_from_db()
+        real = fake_storage.delete_objects
+
+        def delete_then_the_put_lands(keys):
+            real(keys)
+            fake_storage.seed(pending.object_key, b'late')
+
+        monkeypatch.setattr(fake_storage, 'delete_objects', delete_then_the_put_lands)
+
+        with django_capture_on_commit_callbacks() as callbacks:
+            delete_forever(note)
+
+        assert pending.object_key in fake_storage.objects  # not before the commit
+        for callback in callbacks:
+            callback()
+        assert fake_storage.objects == {}
 
     def test_the_purge_deletes_the_images(self, note, fake_storage):
         with_original(add_image(note), fake_storage)

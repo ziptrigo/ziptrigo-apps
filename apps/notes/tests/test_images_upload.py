@@ -211,6 +211,16 @@ class TestUpload:
         assert caught.value.messages == ['This note is in the Trash.']
         assert not NoteImage.objects.exists() and fake_storage.objects == {}
 
+    def test_storage_paused_while_uploading(self, note, fake_storage):
+        ticket = start(note, small_png())
+        freeze(note.user)
+
+        with pytest.raises(StorageFrozenError):
+            images.complete_upload(ticket.image)
+
+        assert not NoteImage.objects.exists() and fake_storage.objects == {}
+        assert stored_bytes(note.user) == 0
+
     def test_the_shrink_box_is_stored_and_defaults_to_the_account(self, note):
         account = account_of(note.user)
         account.shrink_new_images = False
@@ -332,6 +342,17 @@ class TestEndpoints:
         assert response.status_code == 422
         assert response.json()['frozen'] is True
         assert response.json()['top_up_url'] == '/billing/credits/?tab=history'
+
+    def test_completing_after_storage_was_paused_offers_a_top_up(self, web, note):
+        image = start(note, small_png()).image
+        freeze(note.user)
+
+        response = post_json(web, reverse('notes:image-complete', args=[note.pk, image.pk]))
+
+        assert response.status_code == 422
+        assert response.json()['frozen'] is True
+        assert response.json()['top_up_url'] == '/billing/credits/?tab=history'
+        assert not NoteImage.objects.exists()
 
     def test_a_locked_note_offers_a_top_up(self, web, note):
         note.locked_at = timezone.now()

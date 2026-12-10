@@ -22,12 +22,14 @@
         <div data-shrink="{{ shrink.state }}" class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-600 dark:text-gray-400">
             {% if shrink.state == 'pending' %}
             <span role="status"><i class="fas fa-spinner fa-spin mr-1" aria-hidden="true"></i>{% if row.image.content_type == 'image/heic' %}Converting this HEIC image&hellip;{% else %}Shrinking this image&hellip;{% endif %}{% if shrink.poll_gave_up %} Reload the page in a moment.{% endif %}</span>
+            {% elif shrink.unconverted_heic %}
+            <span>{% if shrink.state == 'failed' %}Couldn't convert this image.{% else %}Not converted{% if shrink.reason %}: {{ shrink.reason }}{% endif %}.{% endif %} A browser can't show HEIC, so the note shows its description. The file still counts toward your storage; delete it if you don't need it.</span>
             {% elif shrink.state == 'shrunk' %}
             <span>{% if shrink.converted %}Converted from HEIC to WebP ({{ shrink.from_bytes|filesizeformat }} to {{ shrink.to_bytes|filesizeformat }}).{% else %}Shrunk from {{ shrink.from_bytes|filesizeformat }} to {{ shrink.to_bytes|filesizeformat }}.{% endif %}{% if shrink.kept_until %} The original is kept until {{ shrink.kept_until|fdate }}.{% endif %}</span>
             {% elif shrink.state == 'kept' %}
             <span>Already as small as it gets.</span>
             {% elif shrink.state == 'refused' %}
-            <span>{% if row.image.content_type == 'image/heic' %}Not converted{% if shrink.reason %}: {{ shrink.reason }}{% endif %}. A browser can't show HEIC, so the note shows its description.{% else %}Not shrunk{% if shrink.reason %}: {{ shrink.reason }}{% endif %}.{% endif %}</span>
+            <span>Not shrunk{% if shrink.reason %}: {{ shrink.reason }}{% endif %}.</span>
             {% elif shrink.state == 'failed' %}
             <span>Couldn't shrink this image.</span>
             {% endif %}
@@ -45,7 +47,7 @@
             <form method="post" action="{% url 'notes:image-shrink' note.pk row.image.pk %}"
                   hx-post="{% url 'notes:image-shrink' note.pk row.image.pk %}" hx-target="#note-images" hx-swap="outerHTML" hx-disabled-elt="find button">
                 {% csrf_token %}
-                <button type="submit" aria-label="Shrink {{ row.image.filename }}" class="text-sage-600 dark:text-sage-300 underline rounded-md">Shrink</button>
+                <button type="submit" aria-label="{% if shrink.unconverted_heic %}Convert{% else %}Shrink{% endif %} {{ row.image.filename }}" class="text-sage-600 dark:text-sage-300 underline rounded-md">{% if shrink.unconverted_heic %}Convert{% else %}Shrink{% endif %}</button>
             </form>
             {% endif %}
         </div>

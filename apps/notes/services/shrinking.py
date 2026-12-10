@@ -11,7 +11,8 @@ the row, and the row is switched to the new file.
 or not the "Shrink images" box was ticked, however small it is and even when the WebP is bigger
 (the engine's `force`). Its original is kept like any other, and can be downloaded, but not put
 back (`HEIC_UNDO_MESSAGE`): the note would show nothing. A HEIC the engine refuses (animated, too
-many pixels, damaged) stays as it is and shows its alt text.
+many pixels, damaged) or whose conversion failed stays as it is: the note shows its alt text, it
+still counts as storage, and its row says both (`describe`'s `unconverted_heic`).
 
 **States** of `NoteImage.shrink`: none (never tried), `pending`, `shrunk`, `kept` (it would have
 come out no smaller), `refused` (the engine won't), `failed` (try again) and `undone`.
@@ -584,11 +585,14 @@ def describe(image: NoteImage, note: Note, *, frozen: bool = False, polls: int =
     state = state_of(image)
     writable = not note.is_read_only
     offered = writable and can_shrink(image)
-    if not state and not offered:
+    # A HEIC that is still one, with no conversion on its way: stored and billed, never shown.
+    unconverted = image.content_type == HEIC_TYPE and state != PENDING
+    if not state and not offered and not unconverted:
         return None
     kept = bool(image.kept_file_key)
     return {
         'state': state,
+        'unconverted_heic': unconverted,
         'converted': bool(shrink.get('converted')),
         'from_bytes': shrink.get('from_bytes'),
         'to_bytes': shrink.get('to_bytes'),

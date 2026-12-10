@@ -131,8 +131,37 @@ def test_a_presigned_url_is_shown():
     assert '<img src="https://bucket.example.com/k?' in html and 'b="c' not in html
 
 
-@pytest.mark.parametrize('url', ['/path', 'javascript:alert(1)', 'data:text/html,x', '//host/x'])
-def test_a_presigned_url_must_be_absolute_http(url):
+@pytest.mark.parametrize(
+    'url',
+    [
+        'http://localhost:4566/bucket/k?X-Amz-Signature=a',  # Floci
+        'http://127.0.0.1:8000/__e2e__/notes-s3/k',
+        'http://[::1]:4566/bucket/k',
+        'http://bucket.localhost:4566/k',
+    ],
+)
+def test_a_presigned_url_may_be_plain_http_from_this_machine(url):
+    html = show(f'![a](image:{ONE})', image_resolver=resolver(ONE, url=url, presigned=True))
+
+    assert '<img src="http://' in html
+
+
+@pytest.mark.parametrize(
+    'url',
+    [
+        '/path',
+        'javascript:alert(1)',
+        'data:text/html,x',
+        '//host/x',
+        'https://',
+        'http://[broken/x',
+        'http://bucket.example.com/k',
+        'http://localhost.evil.test/k',
+        'http://localhost@evil.test/k',
+        'http://192.168.1.10:4566/k',
+    ],
+)
+def test_a_presigned_url_must_be_https_or_from_this_machine(url):
     html = show(f'![a](image:{ONE})', image_resolver=resolver(ONE, url=url, presigned=True))
 
     assert '<img' not in html

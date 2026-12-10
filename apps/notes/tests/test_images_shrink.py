@@ -367,6 +367,64 @@ class TestPage:
         assert 'Shrinking this image' in html and '?polls=1' in html
         assert 'Reload the page in a moment.' in row and 'hx-get' not in row
 
+    def test_a_polled_row_is_built_for_its_image_only(self, web, note, monkeypatch):
+        image = add_image(note, big_png(), filename='mine.png')
+        other = add_image(note, filename='other.png')
+
+        def whole_section(*args, **kwargs):
+            raise AssertionError('the poll must not read every image of the note')
+
+        monkeypatch.setattr(images, 'list_images', whole_section)
+
+        row = web.get(
+            reverse('notes:image-row', args=[note.pk, image.pk]),
+            headers={'HX-Request': 'true'},
+        ).content.decode()
+
+        assert f'id="image-{image.pk}"' in row and 'mine.png' in row
+        assert str(other.pk) not in row
+
+    @pytest.mark.parametrize(
+        'shrink, says',
+        [
+            ({}, 'Not converted.'),
+            ({'state': 'failed', 'error': 'child_failed'}, 'Couldn&#x27;t convert this image.'),
+            ({'state': 'refused', 'reason': 'unreadable'}, 'Not converted: it could not be read.'),
+        ],
+    )
+    def test_a_heic_that_was_not_converted_says_it_is_hidden_and_billed(
+        self, web, note, shrink, says
+    ):
+        image = add_image(note, heic_bytes(), filename='a.heic')
+        NoteImage.objects.filter(pk=image.pk).update(shrink=shrink)
+
+        html = self.rows(web, note).replace("Couldn't convert", 'Couldn&#x27;t convert')
+
+        assert says in html
+        assert "A browser can't show HEIC, so the note shows its description." in html
+        assert 'The file still counts toward your storage' in html
+        assert 'Couldn&#x27;t shrink' not in html and "Couldn't shrink" not in html
+        # Trying again is offered unless the engine refused the file.
+        assert ('Convert a.heic' in html) is (shrink.get('state') != 'refused')
+
+    def test_it_still_says_so_when_nothing_can_be_done(self, web, note):
+        add_image(note, heic_bytes(), filename='a.heic')
+        trash(note)
+
+        html = self.rows(web, note)
+
+        assert 'The file still counts toward your storage' in html
+        assert 'Convert a.heic' not in html
+
+    def test_a_heic_being_converted_does_not_say_it_failed(self, web, note):
+        image = add_image(note, heic_bytes(), filename='a.heic')
+        NoteImage.objects.filter(pk=image.pk).update(**shrinking.pending_fields())
+
+        html = self.rows(web, note)
+
+        assert 'Converting this HEIC image' in html
+        assert 'The file still counts toward your storage' not in html
+
     def test_the_button(self, web, note, django_capture_on_commit_callbacks):
         image = add_image(note, big_png())
 

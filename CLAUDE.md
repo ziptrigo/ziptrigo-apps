@@ -1864,8 +1864,10 @@ such as a title), `plain.py`, `checklist.py`, all re-exported from `__init__.py`
   order) shows the ones it answers as `<img src alt loading="lazy" decoding="async" width height>`,
   **only in the `extended` profile**; the sanitiser allows `img` (those attributes only) only for
   a render that resolved at least one. `ImageInfo(url, width, height, presigned)`: the URL must be
-  a site path, or, with `presigned=True`, an absolute `http(s)` URL. Without a resolver, or for an
-  id it doesn't know, the image is its alt text, and a remote image is still a link.
+  a site path, or, with `presigned=True`, an absolute `https` URL (plain `http` only from a
+  loopback host: `localhost`, `*.localhost`, `127.0.0.0/8`, `::1`, which is what Floci and the e2e
+  server presign). Without a resolver, or for an id it doesn't know, the image is its alt text, and
+  a remote image is still a link.
   `to_plain_text` / `search_text` keep the alt text; `extract_image_ids(markdown, profile=)` lists
   the ids a document shows. Tests: `apps/core/tests/test_markdown_images.py`.
 - **Sanitiser.** The renderer's output goes through `nh3.clean` with an explicit allow-list, and
@@ -9519,9 +9521,10 @@ have the long reasoning) applied to pictures shown inside the text.
   `Content-Length` and `x-amz-checksum-sha256` signed in) and `complete_upload` (size, read back
   and compare the SHA-256 **always**, sniff the bytes: anything but an allowed image is deleted
   and refused, "Only JPEG, PNG, WebP, GIF and HEIC images can be added."). Refused on a note in
-  the Trash, locked or taken down (decided again at `complete`, under the locks), while image
-  storage is paused (`StorageFrozenError`) and while not set up. `notes.cleanup_uploads` (hourly)
-  removes uploads not completed within 24 h.
+  the Trash, locked or taken down, while image storage is paused (`StorageFrozenError`) and while
+  not set up. The note's state and the pause are **decided again at `complete`**, under the locks
+  (metering freezes under the same account lock), and a refusal there discards the upload.
+  `notes.cleanup_uploads` (hourly) removes uploads not completed within 24 h.
 - **Lock order**, as everywhere in Notes: the `NotesAccount` row, then the note, then the image.
   Every write that moves `stored_bytes` takes the account first.
 - **Shrinking** (`receipts` queue, `image_shrink_child.shrink_in_child`): an upload with the
@@ -9529,7 +9532,10 @@ have the long reasoning) applied to pictures shown inside the text.
   `/notes/settings/`) becomes a WebP of at most 2000 px, kept only when at least 10% smaller.
   **A HEIC is always converted**, box or not, because a browser can't show it: the engine's
   `force` option skips the "already small" and "not worth it" answers (a refusal, such as too
-  many pixels, stands). The original is kept for `CoreSettings.original_retention_days`
+  many pixels, stands; a HEIC that was refused or whose conversion failed stays a HEIC, still
+  billed, and its row says "A browser can't show HEIC, so the note shows its description. The file
+  still counts toward your storage; delete it if you don't need it.", with **Convert** to try
+  again unless it was refused). The original is kept for `CoreSettings.original_retention_days`
   (`locked_retention_days()` inside the swap; 0 deletes it at once) with **Download original**,
   **Undo shrink** and **Shrink** by hand. **Undo is refused for a HEIC original** (the note could
   not show it); it can be downloaded. Notes registers a `KeptOriginals` provider (`notes`). Jobs:
@@ -9545,9 +9551,13 @@ have the long reasoning) applied to pictures shown inside the text.
   frozen days are never billed. The Costs page has "Store images" and "Shrink images".
 - **Deleting.** One image (`delete_image`: objects first, then the row and bytes; allowed
   whatever the note's state and while frozen; the web asks, adding "It is used in the note; it
-  will show as its description instead." when it is). The Trash keeps them. Delete forever and
-  the Trash purge call `image_files.delete_for_notes` (objects first; a storage error keeps the
-  note for the next try, `ImageStorageError`). Deleting a user queues one `delete_prefix`
+  will show as its description instead." when it is; a site without image storage refuses before
+  `NOTES_EDIT_USER` is spent, a bucket that fails has spent it, since the bucket was called). The
+  Trash keeps them. Delete forever and the Trash purge call `image_files.delete_for_notes`
+  (objects first; a storage error keeps the note for the next try, `ImageStorageError`). A bucket
+  delete can't be rolled back, so **the image rows are locked before it** (a lock that can't be had
+  fails while the files are still there), and the second delete of uploads still in flight (their
+  PUT may land late) runs **after commit**. Deleting a user queues one `delete_prefix`
   (`lifecycle.delete_user_storage`, retried).
 - **Duplicating** copies the images **the text references** (`copy_object` outside any
   transaction, new ids, references rewritten, copies deleted if anything fails). The copy's
@@ -9566,11 +9576,11 @@ have the long reasoning) applied to pictures shown inside the text.
   the cursor (at the end if the text was never focused); Save waits while one is uploading. **A new
   note must be saved before images can be added.** The note page's **Images** section lists them
   (thumbnail, size, shrink line, Copy reference, Download, Delete, "Not used in the note"); a
-  pending shrink polls its row.
+  pending shrink polls its row (the poll builds that one row, not the section).
 - **Rate limits** (validated first, charged after): `NOTES_UPLOAD_USER` (120/min),
   `NOTES_UPLOAD_COMPLETE_USER` (240/min, charged first), `NOTES_IMAGE_USER` and `NOTES_IMAGE_IP`
   (600/min each), `NOTES_SHRINK_USER` (120/hour).
-- **API** (OpenAPI 3.2.0): `GET|POST /notes/{id}/images`, `POST .../images/{image}/complete`,
+- **API** (OpenAPI 3.2.0; 3.2.1 is wording): `GET|POST /notes/{id}/images`, `POST .../images/{image}/complete`,
   `GET .../url?original=`, `DELETE .../images/{image}` (also cancels a pending upload), `POST
   .../shrink` and `.../shrink/undo`; notes carry `image_count`; `GET /settings` has the limits,
   `images_available`, `storage_paused`, `shrink_new_images` and `original_retention_days`; `PATCH

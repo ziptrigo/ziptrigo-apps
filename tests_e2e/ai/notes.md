@@ -763,6 +763,7 @@ photo (over 2000 px on a side, JPEG or PNG), a small PNG, a `.heic` photo if you
 | 6 | **Undo shrink**. | The row is back to the original name and size, with **Shrink** offered again; the note still shows the picture. |
 | 7 | Tick the setting again; add a small screenshot. | Its row says "Already as small as it gets." |
 | 8 | Add a HEIC with **Shrink images** unticked (skip if you have none). | It is converted anyway: "Converted from HEIC to WebP (X to Y)." with **Download original** and no **Undo shrink**. |
+| 9 | Make a damaged HEIC (`head -c 200 photo.heic > broken.heic`, skip if you have none) and add it. | The note shows its description, not a picture. Its row says "Not converted: it could not be read." (or "Couldn't convert this image.", then with a **Convert** button), followed by "A browser can't show HEIC, so the note shows its description. The file still counts toward your storage; delete it if you don't need it." The trash button deletes it. |
 
 ### NOTES-38 Images on a shared note
 
@@ -837,6 +838,7 @@ jobs.meter_storage()
 | 7 | `PATCH /api/notes/settings` `{"shrink_new_images": false}`, then `{"max_image_bytes": 1}`. | 200 with the new value; 422. |
 | 8 | Start an upload with `size` 0; on a note in the Trash; on another user's note. | 400 `The image is empty.`; 400 `This note is in the Trash.`; 404. |
 | 9 | `DELETE .../images/<id>`. | 204; the list is empty; the note's text still has the reference, shown as its description. |
+| 10 | Start an upload and `PUT` the file (steps 2 and 3, without `complete`). Pause the storage: `python tests_e2e/ai/manage.py shell -c "from django.utils import timezone; from apps.notes.models import NotesAccount; NotesAccount.objects.filter(user__email='qa.user@example.com').update(frozen_at=timezone.now())"`. Then `complete` it, and `GET .../images`. | 402 "Image storage is paused: ..."; the upload is gone from the list and nothing was added to the stored size. Undo the pause with the same command and `update(frozen_at=None)`. |
 
 ### NOTES-42 Images with the `inv notes` CLI
 

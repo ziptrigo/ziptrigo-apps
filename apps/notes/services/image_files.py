@@ -5,7 +5,8 @@ other.
 **Deleting** (`delete_for_notes`, for "Delete forever" and the Trash purge): the objects first
 (the file and any kept original), then the rows and their bytes, like
 `apps.todo.services.attachments.delete_for_tasks`. A storage error raises before any row goes, so
-the note stays and the next try (or purge run) finishes the job.
+the note stays and the next try (or purge run) finishes the job. A bucket delete can't be rolled
+back, so the rows are locked before it: what can fail afterwards is only the writing itself.
 
 **Copying** (duplicating a note, or a visitor's copy of a shared one): only the images the text
 references are copied (the copy has no history that could need another). The objects are copied
@@ -65,46 +66,37 @@ def delete_for_notes(note_ids: Iterable[uuid.UUID]) -> int:
     per-key S3 error raises after deleting the rest, leaving the rows and the bytes for the next
     try), then the rows, subtracting the uploaded ones' bytes from each account.
 
-    Called inside the transaction that deletes the notes, which holds their owner's account lock.
-    Returns how many images were deleted.
+    Called inside the transaction that deletes the notes, which holds their owner's account lock
+    (so no image can be added, swapped or restored meanwhile). Returns how many images were
+    deleted.
 
     Raises:
         ImageStorageError: the bucket failed (or images aren't set up any more).
     """
     ids = list(note_ids)
-    rows = list(
-        NoteImage.objects.filter(note_id__in=ids).only('id', 'user_id', 'file_key', 'kept_file_key')
-    )
-    if not rows:
-        return 0
-    first_keys = {key for row in rows for key in row.object_keys}
-    try:
-        get_storage().delete_objects(sorted(first_keys))
-    except (StorageNotConfiguredError, *STORAGE_ERRORS) as exc:
-        logger.exception('Could not delete the images of %d note(s)', len(ids))
-        raise ImageStorageError(DELETE_FAILED_MESSAGE) from exc
     with transaction.atomic():
-        # Re-read under a lock for what to subtract.
-        locked = list(NoteImage.objects.select_for_update().filter(note_id__in=ids))
+        # Locked before the objects go: a lock that can't be had fails while they are still there.
+        rows = list(NoteImage.objects.select_for_update().filter(note_id__in=ids))
+        if not rows:
+            return 0
+        try:
+            get_storage().delete_objects(sorted({key for row in rows for key in row.object_keys}))
+        except (StorageNotConfiguredError, *STORAGE_ERRORS) as exc:
+            logger.exception('Could not delete the images of %d note(s)', len(ids))
+            raise ImageStorageError(DELETE_FAILED_MESSAGE) from exc
         freed: dict[uuid.UUID, int] = {}
-        for row in locked:
+        for row in rows:
             if row.uploaded:
                 freed[row.user_id] = freed.get(row.user_id, 0) + row.stored_size
-        NoteImage.objects.filter(pk__in=[row.pk for row in locked]).delete()
+        NoteImage.objects.filter(pk__in=[row.pk for row in rows]).delete()
         for user_id, size in freed.items():
             add_stored_bytes(user_id, -size)
-    # A pending upload's browser PUT may have landed between the delete above and the row going,
-    # and a shrink may have written a new object: delete those keys now that the rows are gone
-    # (best effort: the rows are already deleted).
-    pending_keys = [row.object_key for row in locked if not row.uploaded]
-    late_keys = {key for row in locked for key in row.object_keys} - first_keys
-    again = sorted({*pending_keys, *late_keys})
-    if again:
-        try:
-            get_storage().delete_objects(again)
-        except STORAGE_ERRORS:
-            logger.exception('Could not re-delete the objects of %d late images', len(again))
-    return len(locked)
+        # A pending upload's browser PUT may land between the delete above and the row going:
+        # delete those keys again once the rows are really gone (best effort).
+        pending = [row.object_key for row in rows if not row.uploaded]
+        if pending:
+            transaction.on_commit(lambda: delete_quietly(*pending))
+    return len(rows)
 
 
 # -- Copying --------------------------------------------------------------------------------------

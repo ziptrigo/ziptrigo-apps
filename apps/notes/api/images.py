@@ -85,7 +85,9 @@ def complete_image_upload(request, note_id: UUID, image_id: UUID):
     """Finish an upload after the `PUT`. Idempotent. 400 if the object isn't there yet or can't be
     read back (try again), or if it was rejected (wrong size or checksum, or not a JPEG, PNG,
     WebP, GIF or HEIC image: the upload is discarded); 404 if the upload no longer exists. The
-    note's text is not changed: add `reference` to it."""
+    upload is also discarded when, since it started, the note was moved to the Trash (400) or
+    locked (402), taken down (409), or your image storage was paused (402). The note's text is not
+    changed: add `reference` to it."""
     charge(request, 'NOTES_UPLOAD_COMPLETE_USER')
     try:
         note = owned_note(request, note_id)
@@ -121,9 +123,13 @@ def delete_image(request, note_id: UUID, image_id: UUID):
     """Delete an image: its file (and kept original), and its bytes stop being billed. The note's
     text is left as it is, so a reference to it shows its description instead. Allowed whatever
     the note's state and while storage is paused. On an upload that was not completed it cancels
-    it. 503 when the file could not be removed (try again)."""
+    it. 503 when images aren't set up on the site (nothing of the rate limit is spent) or the file
+    could not be removed (try again)."""
     note = owned_note(request, note_id)
     image = _owned_image(note, image_id, uploaded=None)
+    with mapped_errors():
+        if image.uploaded:
+            _require_storage()
     charge(request, 'NOTES_EDIT_USER')
     with mapped_errors():
         if image.uploaded:
