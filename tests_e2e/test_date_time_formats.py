@@ -446,6 +446,28 @@ def test_the_repeat_last_date_is_typed_or_picked_and_ends_the_rule(
     expect(rrule).to_have_value(re.compile(rf'UNTIL={year}1215$'))
 
 
+def test_the_repeat_sentence_names_sunday_first_and_the_rule_does_not(
+    page: Page, receipts_server: ReceiptsServer
+):
+    number = make_task(receipts_server, 'repeat on sundays', days=2, at=None)
+    receipts_server.login(page)
+    page.goto(f'{receipts_server.url}/todo/{number}/')
+    form = page.locator('#task-details-form')
+
+    form.get_by_role('button', name=re.compile('^Repeat')).click()
+    form.get_by_label('Frequency').select_option('week')
+    for name in ('Monday', 'Saturday', 'Sunday'):
+        form.get_by_role('checkbox', name=name).check()
+
+    # The button's sentence is the script's, the chip's below is the server's: they agree.
+    sentence = 'Every week on Sunday, Monday, Saturday'
+    expect(form.get_by_role('button', name=sentence)).to_be_visible()
+    expect(form.locator('input[name="rrule"]')).to_have_value('FREQ=WEEKLY;BYDAY=MO,SA,SU')
+    with autosaved(page, number):
+        form.get_by_role('button', name='Done', exact=True).click()
+    expect(page.locator('#task-repeat-line')).to_contain_text(sentence)
+
+
 # -- 4. The time field -----------------------------------------------------------------------------
 
 

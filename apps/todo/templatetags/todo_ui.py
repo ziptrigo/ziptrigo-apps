@@ -23,7 +23,13 @@ from apps.core.markdown import inline_plain_text, render
 from apps.core.templatetags.core_ui import pill_html
 
 from ..models import SELECTABLE_STATES, Label, Resolution, Task, TaskState
-from ..services.recurrence import MONTH_NAMES, WEEKDAY_NAMES, describe, mode_label
+from ..services.recurrence import (
+    MONTH_NAMES,
+    WEEKDAY_NAMES,
+    WEEKDAYS_SHOWN,
+    describe,
+    mode_label,
+)
 from ..services.references import TASK_URL_PATH, resolver_for_request
 
 logger = logging.getLogger(__name__)
@@ -249,9 +255,8 @@ def repeat_choices() -> dict[str, list[tuple]]:
     """The weekdays (RRULE code, name) and months (number, name) the Repeat control lists. The
     weekdays start on Sunday, like the date field's calendar (issue #414). Only the list shown: a
     rule still writes its `BYDAY` Monday first."""
-    weekdays = list(WEEKDAY_NAMES.items())  # Monday to Sunday
     return {
-        'weekdays': weekdays[-1:] + weekdays[:-1],
+        'weekdays': [(code, WEEKDAY_NAMES[code]) for code in WEEKDAYS_SHOWN],
         'months': list(enumerate(MONTH_NAMES, start=1)),
     }
 

@@ -164,6 +164,12 @@ class TestDescribe:
             ('FREQ=WEEKLY', 'Every week'),
             ('FREQ=WEEKLY;BYDAY=MO', 'Every week on Monday'),
             ('FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE', 'Every 2 weeks on Monday, Wednesday'),
+            # Named Sunday first, although the rule writes Sunday last (issue #414).
+            ('FREQ=WEEKLY;BYDAY=MO,SU', 'Every week on Sunday, Monday'),
+            (
+                'FREQ=WEEKLY;BYDAY=MO,WE,SA,SU;COUNT=3',
+                'Every week on Sunday, Monday, Wednesday, Saturday, 3 times',
+            ),
             ('FREQ=MONTHLY;BYMONTHDAY=1', 'Every month on the 1st'),
             ('FREQ=MONTHLY;BYMONTHDAY=2', 'Every month on the 2nd'),
             ('FREQ=MONTHLY;BYMONTHDAY=3', 'Every month on the 3rd'),

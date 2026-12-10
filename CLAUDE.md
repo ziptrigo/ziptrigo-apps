@@ -6528,8 +6528,10 @@ Layout like `receipts`/`short_url`: `models/`, `services/`, `forms/`, `views/`, 
     until they are used) that builds `rrule` and `recurrence_mode` into two hidden inputs; the form
     only reads them when the request has the keys (a request without them leaves the rule alone,
     since an empty `rrule` means "does not repeat"). The weekdays are listed Sunday first
-    (`todo_ui.repeat_choices`), like the date field's calendar; the rule itself still writes `BYDAY`
-    Monday first. Month offers the same day of the month, a day,
+    (`todo_ui.repeat_choices`), like the date field's calendar, and a weekly rule's sentence names
+    them in that order (`Every week on Sunday, Monday`: `recurrence.WEEKDAYS_SHOWN`, in `describe`
+    and the script's `summary` alike); the rule itself still writes `BYDAY` Monday first. Month
+    offers the same day of the month, a day,
     the last day, or the nth weekday; year a month and day or the same date. Rows and the task
     page show `{% repeat_chip task %}` (`fas fa-repeat`, the sentence, the mode: always on the page,
     in a row only for "from completion", the mode name as the tooltip); Closed lists each

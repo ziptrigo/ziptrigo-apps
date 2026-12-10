@@ -518,7 +518,8 @@ wording.
   Sunday, headings included, are muted: `text-gray-500 dark:text-gray-400` against `text-sage-800
   dark:text-sage-100` for a weekday; on hover a weekend day goes to full strength (the muted gray is too
   pale on the hover fill). A chosen or unavailable weekend day looks like any chosen or unavailable day,
-  and today keeps its ring. A list of weekdays to pick from (To-do's Repeat) starts on Sunday too.
+  and today keeps its ring. A list of weekdays to pick from (To-do's Repeat) starts on Sunday too, and
+  the sentence naming the chosen days follows the same order.
 - **Themed select** (`core/components/select.html`, `static/core/js/select.js`): the site's own dropdown, for
   a short list the user picks one of where the operating system's popup would break the look (the account
   page's date and time format). A `rounded-lg` button in the control classes with a chevron, and a
