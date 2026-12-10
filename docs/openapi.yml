@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: ZipTrigo API
-  version: 3.1.0
+  version: 3.2.2
   description: API for every ZipTrigo app. Authenticate with a JWT from `/api/auth/login`.
 paths:
   /api/account:
@@ -6295,6 +6295,269 @@ paths:
       - Notes
       security:
       - JWTAuth: []
+  /api/notes/notes/{note_id}/images:
+    get:
+      operationId: apps_notes_api_images_list_images
+      summary: List Images
+      parameters:
+      - in: path
+        name: note_id
+        schema:
+          format: uuid
+          title: Note Id
+          type: string
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NoteImageListSchema'
+      description: The note's images, oldest first, used in the text or not.
+      tags:
+      - Notes
+      security:
+      - JWTAuth: []
+    post:
+      operationId: apps_notes_api_images_start_image_upload
+      summary: Start Image Upload
+      parameters:
+      - in: path
+        name: note_id
+        schema:
+          format: uuid
+          title: Note Id
+          type: string
+        required: true
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NoteImageUploadTicketSchema'
+      description: 'Start adding an image to one of your notes. 400 for an empty or too large file
+
+        (`max_image_bytes`), a note that already has `max_images_per_note`, a malformed checksum or a
+
+        note in the Trash; 402 while the note is locked or your image storage is paused; 409 for a note
+
+        taken down; 503 when images aren''t set up on the site. A refused request spends none of the
+
+        budget (`NOTES_UPLOAD_USER`).'
+      tags:
+      - Notes
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NoteImageUploadStartSchema'
+        required: true
+      security:
+      - JWTAuth: []
+  /api/notes/notes/{note_id}/images/{image_id}/complete:
+    post:
+      operationId: apps_notes_api_images_complete_image_upload
+      summary: Complete Image Upload
+      parameters:
+      - in: path
+        name: note_id
+        schema:
+          format: uuid
+          title: Note Id
+          type: string
+        required: true
+      - in: path
+        name: image_id
+        schema:
+          format: uuid
+          title: Image Id
+          type: string
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NoteImageSchema'
+      description: 'Finish an upload after the `PUT`. Idempotent.
+
+
+        **The location, camera and other metadata stored in the file are removed**, without
+
+        re-compressing the picture (its orientation and colour profile stay), so `size_bytes` can be
+
+        smaller than what you uploaded.
+
+
+        400 if the object isn''t there yet or can''t be read back or saved (try again), or if it was
+
+        rejected (wrong size or checksum, not a JPEG, PNG, WebP, GIF or HEIC image, or one whose
+
+        metadata can''t be removed for sure, such as a damaged file: the upload is discarded); 404 if
+
+        the upload no longer exists. The upload is also discarded when, since it started, the note was moved to the Trash (400) or
+
+        locked (402), taken down (409), or your image storage was paused (402). The note''s text is not
+
+        changed: add `reference` to it.'
+      tags:
+      - Notes
+      security:
+      - JWTAuth: []
+  /api/notes/notes/{note_id}/images/{image_id}/url:
+    get:
+      operationId: apps_notes_api_images_image_url
+      summary: Image Url
+      parameters:
+      - in: path
+        name: note_id
+        schema:
+          format: uuid
+          title: Note Id
+          type: string
+        required: true
+      - in: path
+        name: image_id
+        schema:
+          format: uuid
+          title: Image Id
+          type: string
+        required: true
+      - in: query
+        name: original
+        schema:
+          default: false
+          title: Original
+          type: boolean
+        required: false
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NoteImageUrlSchema'
+      description: 'A short-lived URL that downloads the image; `original=true` the **original of an image that
+
+        was shrunk**, while it is still kept (400 once it is gone). 402 while your image storage is
+
+        paused, 503 when images aren''t set up. Never cache the URL; ask again.'
+      tags:
+      - Notes
+      security:
+      - JWTAuth: []
+  /api/notes/notes/{note_id}/images/{image_id}:
+    delete:
+      operationId: apps_notes_api_images_delete_image
+      summary: Delete Image
+      parameters:
+      - in: path
+        name: note_id
+        schema:
+          format: uuid
+          title: Note Id
+          type: string
+        required: true
+      - in: path
+        name: image_id
+        schema:
+          format: uuid
+          title: Image Id
+          type: string
+        required: true
+      responses:
+        '204':
+          description: No Content
+      description: 'Delete an image: its file (and kept original), and its bytes stop being billed. The note''s
+
+        text is left as it is, so a reference to it shows its description instead. Allowed whatever
+
+        the note''s state and while storage is paused. On an upload that was not completed it cancels
+
+        it. 503 when images aren''t set up on the site (nothing of the rate limit is spent) or the file
+
+        could not be removed (try again).'
+      tags:
+      - Notes
+      security:
+      - JWTAuth: []
+  /api/notes/notes/{note_id}/images/{image_id}/shrink:
+    post:
+      operationId: apps_notes_api_images_shrink_image
+      summary: Shrink Image
+      parameters:
+      - in: path
+        name: note_id
+        schema:
+          format: uuid
+          title: Note Id
+          type: string
+        required: true
+      - in: path
+        name: image_id
+        schema:
+          format: uuid
+          title: Image Id
+          type: string
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NoteImageSchema'
+      description: 'Shrink an image that was uploaded without it (or whose shrink failed or was undone): it is
+
+        queued and the answer is the image with `shrink.state` `pending`. 400 when it can''t be shrunk
+
+        (the message says why) or the note is in the Trash, 402 while it is locked, 409 when taken
+
+        down. Spends `NOTES_SHRINK_USER`, after those.'
+      tags:
+      - Notes
+      security:
+      - JWTAuth: []
+  /api/notes/notes/{note_id}/images/{image_id}/shrink/undo:
+    post:
+      operationId: apps_notes_api_images_undo_image_shrink
+      summary: Undo Image Shrink
+      parameters:
+      - in: path
+        name: note_id
+        schema:
+          format: uuid
+          title: Note Id
+          type: string
+        required: true
+      - in: path
+        name: image_id
+        schema:
+          format: uuid
+          title: Image Id
+          type: string
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NoteImageSchema'
+      description: 'Put the original of a shrunk image back while it is kept. 400 when no original is kept,
+
+        when the original is a HEIC (a browser can''t show it: download it instead) or the note is in
+
+        the Trash; 402 while it is locked, 409 when taken down. Not rate limited, and allowed while
+
+        storage is paused.'
+      tags:
+      - Notes
+      security:
+      - JWTAuth: []
   /api/notes/notes/{note_id}/links:
     get:
       operationId: apps_notes_api_links_list_links
@@ -6827,9 +7090,11 @@ paths:
       responses:
         '204':
           description: No Content
-      description: 'Delete a note that is in the Trash for good, with its history and links. A 404 for a note
+      description: 'Delete a note that is in the Trash for good, with its history, links and images. A 404 for
 
-        that isn''t in the Trash (as the website). Nothing is refunded.'
+        a note that isn''t in the Trash (as the website). Nothing is refunded. A 503 if its images could
+
+        not be deleted (nothing was; try again).'
       tags:
       - Notes
       security:
@@ -6866,7 +7131,9 @@ paths:
 
         free while a slot is open, else the creation price (`expected_cost` guards it: a 409 if it
 
-        differs). A note taken down cannot be copied (409).'
+        differs). The images the content shows are copied too (and count toward your storage); a 402
+
+        while your image storage is paused. A note taken down cannot be copied (409).'
       tags:
       - Notes
       security:
@@ -6888,6 +7155,30 @@ paths:
         (`next_note_cost`: 0 while a free slot is open) -- the number to send as `expected_cost`.'
       tags:
       - Notes
+      security:
+      - JWTAuth: []
+    patch:
+      operationId: apps_notes_api_settings_update_settings
+      summary: Update Settings
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NoteSettingsSchema'
+      description: 'Change whether new images are shrunk (`shrink_new_images`). The value you already have, or
+
+        an empty body, changes nothing and spends none of `NOTES_EDIT_USER`.'
+      tags:
+      - Notes
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NoteSettingsUpdateSchema'
+        required: true
       security:
       - JWTAuth: []
   /api/notes/shared/{code}/duplicate:
@@ -6917,15 +7208,17 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/NoteSchema'
-      description: 'Copy the note a share link (`<site>/n/<code>`) points to into your own notes: its title and
+      description: 'Copy the note a share link (`<site>/n/<code>`) points to into your own notes: its title,
 
-        content, no tags, links or history. A normal new note: free while a free slot is open, else the
+        content and the images the content shows, no tags, links or history. A normal new note: free
 
-        creation price; `expected_cost` guards it (a 409 if it differs). A 404 for a code that doesn''t
+        while a free slot is open, else the creation price; `expected_cost` guards it (a 409 if it
 
-        work (revoked, expired, unknown, or its note is in the Trash, locked or taken down: the same
+        differs). The images count toward your storage; a 402 while your image storage is paused. A 404
 
-        answer for all, also when that changes while the copy is being made).'
+        for a code that doesn''t work (revoked, expired, unknown, or its note is in the Trash, locked or
+
+        taken down: the same answer for all, also when that changes while the copy is being made).'
       tags:
       - Notes
       security:
@@ -17037,6 +17330,10 @@ components:
           description: It has a share link that is not revoked and not expired.
           title: Has Active Link
           type: boolean
+        image_count:
+          description: How many images the note has (`GET .../images`).
+          title: Image Count
+          type: integer
         charged_credits:
           description: What creating the note cost.
           title: Charged Credits
@@ -17089,6 +17386,7 @@ components:
       - taken_down
       - takedown_reason
       - has_active_link
+      - image_count
       - charged_credits
       - restore_cost
       - created_at
@@ -17136,6 +17434,261 @@ components:
       - name
       - color
       title: NoteTagRefSchema
+      type: object
+    NoteImageListSchema:
+      properties:
+        count:
+          title: Count
+          type: integer
+        results:
+          items:
+            $ref: '#/components/schemas/NoteImageSchema'
+          title: Results
+          type: array
+      required:
+      - count
+      - results
+      title: NoteImageListSchema
+      type: object
+    NoteImageSchema:
+      description: 'An uploaded image of a note. Put `reference` in the note''s content to show it there; `used`
+
+        says whether the content references it now (an unused image is still stored and billed until
+
+        it is deleted).'
+      properties:
+        id:
+          format: uuid
+          title: Id
+          type: string
+        note:
+          format: uuid
+          title: Note
+          type: string
+        filename:
+          title: Filename
+          type: string
+        size_bytes:
+          title: Size Bytes
+          type: integer
+        content_type:
+          description: The type read from the bytes.
+          title: Content Type
+          type: string
+        width:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          description: In pixels; `null` when it could not be read.
+          title: Width
+        height:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Height
+        reference:
+          description: 'The Markdown that shows the image: `![name](image:<id>)`.'
+          title: Reference
+          type: string
+        used:
+          title: Used
+          type: boolean
+        created_at:
+          format: date-time
+          title: Created At
+          type: string
+        shrink:
+          anyOf:
+          - $ref: '#/components/schemas/NoteImageShrinkSchema'
+          - type: 'null'
+      required:
+      - id
+      - note
+      - filename
+      - size_bytes
+      - content_type
+      - width
+      - height
+      - reference
+      - used
+      - created_at
+      - shrink
+      title: NoteImageSchema
+      type: object
+    NoteImageShrinkSchema:
+      description: 'What shrinking an image came to; `null` on an image never tried.
+
+
+        An image is made smaller on the server after it is uploaded, when asked to (a WebP of at most
+
+        2000 px on its long side, kept only when at least 10% smaller, without the camera''s data). A
+
+        HEIC is **always** turned into a WebP, because a browser can''t show it. **The image then
+
+        describes the new file** (`filename` ends in `.webp`; `size_bytes`, `content_type`, `width`
+
+        and `height` change) a moment after `complete` answered (`pending`), so read it again. Its
+
+        `reference` stays the same.
+
+
+        `state`: `pending` (queued: done in a moment), `shrunk` (the stored file is the new one),
+
+        `kept` (it would have come out no smaller, so it was left as it is), `refused` (it can''t be
+
+        shrunk, see `reason`), `failed` (it could not be shrunk right now; it can be tried again) or
+
+        `undone` (the original was put back). `reason` (with `refused` only): `animated`,
+
+        `too_many_pixels`, `unsupported`, `unreadable`, `unsupported_mode` or `too_complex`.
+
+        `converted` is true when a HEIC was turned into a WebP. While the original is kept,
+
+        `original_kept_until` says until when and `original_size_bytes` its size: download it with
+
+        `GET .../url?original=true`, or put it back with `POST .../shrink/undo` (not a HEIC). Both are
+
+        `null` once it is gone.'
+      properties:
+        state:
+          enum:
+          - pending
+          - shrunk
+          - kept
+          - refused
+          - failed
+          - undone
+          title: State
+          type: string
+        reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reason
+        converted:
+          title: Converted
+          type: boolean
+        from_bytes:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: From Bytes
+        to_bytes:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: To Bytes
+        at:
+          anyOf:
+          - format: date-time
+            type: string
+          - type: 'null'
+          title: At
+        original_kept_until:
+          anyOf:
+          - format: date-time
+            type: string
+          - type: 'null'
+          title: Original Kept Until
+        original_size_bytes:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Original Size Bytes
+      required:
+      - state
+      - reason
+      - converted
+      - from_bytes
+      - to_bytes
+      - at
+      - original_kept_until
+      - original_size_bytes
+      title: NoteImageShrinkSchema
+      type: object
+    NoteImageUploadTicketSchema:
+      description: 'What a client needs to upload one image: `PUT` the bytes to `url` with exactly these
+
+        `headers` within `expires_in` seconds, then
+
+        `POST /notes/{id}/images/{image_id}/complete`.'
+      properties:
+        image_id:
+          format: uuid
+          title: Image Id
+          type: string
+        url:
+          title: Url
+          type: string
+        headers:
+          additionalProperties:
+            type: string
+          title: Headers
+          type: object
+        expires_in:
+          title: Expires In
+          type: integer
+      required:
+      - image_id
+      - url
+      - headers
+      - expires_in
+      title: NoteImageUploadTicketSchema
+      type: object
+    NoteImageUploadStartSchema:
+      additionalProperties: false
+      description: 'Body for `POST /notes/{id}/images`. `checksum_sha256` is the base64 of the file''s SHA-256
+
+        digest; it is bound into the presigned URL''s signature, so S3 refuses a body that differs.
+
+        `content_type` is accepted and ignored: the type is read from the bytes.'
+      properties:
+        filename:
+          maxLength: 1000
+          title: Filename
+          type: string
+        size:
+          title: Size
+          type: integer
+        content_type:
+          default: ''
+          title: Content Type
+          type: string
+        checksum_sha256:
+          maxLength: 100
+          title: Checksum Sha256
+          type: string
+        shrink:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          description: 'Shrink the image once it is uploaded: `true`, `false`, or `null` / left out to follow the account setting `shrink_new_images`. A HEIC is converted to WebP whatever this says.'
+          title: Shrink
+      required:
+      - filename
+      - size
+      - checksum_sha256
+      title: NoteImageUploadStartSchema
+      type: object
+    NoteImageUrlSchema:
+      description: 'A short-lived presigned URL that downloads an image (or its kept original). Fetch it without
+
+        the `Authorization` header.'
+      properties:
+        url:
+          title: Url
+          type: string
+        filename:
+          title: Filename
+          type: string
+        expires_in:
+          title: Expires In
+          type: integer
+      required:
+      - url
+      - filename
+      - expires_in
+      title: NoteImageUrlSchema
       type: object
     NoteLinkSchema:
       description: 'One share link of a note. `url` is the address to hand out (`<site>/n/<code>`); `mode` is
@@ -17269,9 +17822,13 @@ components:
 
         `content_html` is the Markdown rendered and sanitised (tables, coloured code blocks and
 
-        checklists included). `updated_at` moves only on a save of the title, content or a checklist
+        checklists included). The note''s own images (`![alt](image:<id>)`) are `<img>`s whose
 
-        box, not on archiving, tagging or ordering.
+        addresses are presigned and stop working after a few minutes; while your image storage is
+
+        paused they show their alt text. `updated_at` moves only on a save of the title, content or a
+
+        checklist box, not on archiving, tagging or ordering.
 
 
         A note is read-only while it is `locked`, `taken_down` or in the Trash (`deleted_at`).'
@@ -17338,6 +17895,10 @@ components:
           description: It has a share link that is not revoked and not expired.
           title: Has Active Link
           type: boolean
+        image_count:
+          description: How many images the note has (`GET .../images`).
+          title: Image Count
+          type: integer
         charged_credits:
           description: What creating the note cost.
           title: Charged Credits
@@ -17371,6 +17932,7 @@ components:
       - taken_down
       - takedown_reason
       - has_active_link
+      - image_count
       - charged_credits
       - restore_cost
       - created_at
@@ -17544,7 +18106,20 @@ components:
 
         every `renewal_days` days for `renewal_price` credits; one that cannot be paid for is locked.
 
-        Notes stay in the Trash for `trash_days` days.'
+        Notes stay in the Trash for `trash_days` days.
+
+
+        Images: `images_available` is whether the site has image storage at all, `storage_paused`
+
+        whether yours is paused because the balance couldn''t pay for it. An image may be at most
+
+        `max_image_bytes` (before shrinking) of one of `allowed_image_types`, and a note holds at most
+
+        `max_images_per_note`. `shrink_new_images` is your choice (change it with `PATCH`); the
+
+        original of a shrunk image is kept for `original_retention_days` days (the site''s setting; 0
+
+        means it is deleted at once).'
       properties:
         free_notes:
           title: Free Notes
@@ -17568,6 +18143,29 @@ components:
         trash_days:
           title: Trash Days
           type: integer
+        images_available:
+          title: Images Available
+          type: boolean
+        storage_paused:
+          title: Storage Paused
+          type: boolean
+        max_image_bytes:
+          title: Max Image Bytes
+          type: integer
+        max_images_per_note:
+          title: Max Images Per Note
+          type: integer
+        allowed_image_types:
+          items:
+            type: string
+          title: Allowed Image Types
+          type: array
+        shrink_new_images:
+          title: Shrink New Images
+          type: boolean
+        original_retention_days:
+          title: Original Retention Days
+          type: integer
       required:
       - free_notes
       - free_notes_used
@@ -17576,7 +18174,27 @@ components:
       - renewal_days
       - next_note_cost
       - trash_days
+      - images_available
+      - storage_paused
+      - max_image_bytes
+      - max_images_per_note
+      - allowed_image_types
+      - shrink_new_images
+      - original_retention_days
       title: NoteSettingsSchema
+      type: object
+    NoteSettingsUpdateSchema:
+      additionalProperties: false
+      description: 'Body for `PATCH /settings`: only `shrink_new_images` can be changed (the rest is the
+
+        site''s). Leaving it out changes nothing.'
+      properties:
+        shrink_new_images:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Shrink New Images
+      title: NoteSettingsUpdateSchema
       type: object
     NoteTagSchema:
       description: 'One of the caller''s tags. `note_count` counts the notes that have it, the Trash not

@@ -1,5 +1,5 @@
 {% extends 'core/base.html' %}
-{% load static %}
+{% load static billing_ui %}
 
 {% comment %} Shared by every Notes page: the sidebar (a top bar on phones: New note, the search box, the menu and the saved
    filters), the page-level message slot and the one
@@ -33,6 +33,17 @@
         </div>
 
         <div class="min-w-0 flex-1">
+            {% if account.is_frozen %}
+            <div role="alert" id="images-paused" class="mb-4 flex flex-col gap-3 rounded-xl border border-amber-600/40 dark:border-amber-400/40 bg-amber-50 dark:bg-gray-800 px-4 py-3 sm:flex-row sm:items-center">
+                <i class="fas fa-image text-amber-600 dark:text-amber-400" aria-hidden="true"></i>
+                <p class="flex-1 text-sm text-gray-700 dark:text-gray-300">
+                    <span class="font-medium text-gray-900 dark:text-gray-100">Storage is paused.</span>
+                    Your balance couldn't cover the storage for your images, so your notes show their descriptions instead. Nothing was deleted; they come back when you add credits.
+                </p>
+                <a href="{% credits_url 'history' %}"
+                   class="btn inline-flex items-center justify-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700">Top up</a>
+            </div>
+            {% endif %}
             <div id="notes-msg" class="mb-4 text-sm" aria-live="polite"></div>
             {% block notes_content %}{% endblock %}
         </div>

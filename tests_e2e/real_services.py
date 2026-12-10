@@ -375,6 +375,7 @@ def check_database(results: list[Check], *, real: bool) -> None:
 
 def _storages():
     from apps.file_transfer.services import storage as ft_storage
+    from apps.notes.services import storage as notes_storage
     from apps.receipts.services import storage as receipts_storage
     from apps.todo.services import storage as todo_storage
     from apps.w9.services import storage as w9_storage
@@ -384,6 +385,7 @@ def _storages():
         ('Receipts', receipts_storage.get_storage(), 'receipts/'),
         ('To-do', todo_storage.get_storage(), 'todo/'),
         ('W-9 Tracker', w9_storage.get_storage(), 'w9/'),
+        ('Notes', notes_storage.get_storage(), 'notes/'),
     ]
 
 

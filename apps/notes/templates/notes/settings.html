@@ -1,0 +1,19 @@
+{% extends 'notes/layout.html' %}
+
+{% block title %}Settings - Notes - ZipTrigo{% endblock %}
+
+{% block notes_content %}
+<h1 class="mb-6 text-3xl font-semibold tracking-tight text-gray-900 dark:text-gray-100">Settings</h1>
+
+<section class="mb-8" aria-labelledby="images-title">
+    <h2 id="images-title" class="pb-2 mb-4 text-xl font-semibold border-b border-sage-200 dark:border-sage-700 text-gray-900 dark:text-gray-100">Images</h2>
+    {% if not images_available %}
+    <p class="mb-4 text-sm text-gray-600 dark:text-gray-400" data-images-unavailable>Images aren't available on this site yet.</p>
+    {% endif %}
+    <div id="shrink-settings">{% include 'notes/partials/settings_images.html' %}</div>
+    <p id="storage-line" class="mt-4 text-sm text-gray-600 dark:text-gray-400">
+        <i class="fas fa-database mr-1" aria-hidden="true"></i>{{ stored_bytes|filesizeformat }} of images stored: {{ storage_daily_text }}.
+        <a href="{% url 'billing:costs' %}" class="text-sage-600 dark:text-sage-300 underline">What things cost</a>
+    </p>
+</section>
+{% endblock %}

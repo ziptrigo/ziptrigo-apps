@@ -38,14 +38,18 @@ from ..services import (
     CostChangedError,
     Editor,
     NoteConflictError,
+    StorageFrozenError,
     archive,
     check_can_create,
+    check_copy_images,
     check_duplicable,
     check_tags,
     check_toggle,
+    count_copy_images,
     create_note,
     delete_forever,
     duplicate,
+    images,
     links,
     quote_create,
     quote_restore,
@@ -73,6 +77,7 @@ from .common import (
     render_page,
     validation_lines,
 )
+from .images import image_rows, upload_context
 
 EDITOR_MSG = '#editor-msg'
 NOTE_MSG = '#note-msg'
@@ -102,6 +107,9 @@ def _note_context(request: AuthenticatedHttpRequest, note: Note) -> dict:
         'renewal_overdue': bool(
             note.paid_through is not None and note.paid_through <= timezone.now()
         ),
+        # The images: how the text shows them, and the Images section.
+        'image_resolver': images.owner_resolver(note),
+        **image_rows(note),
     }
     if note.is_trashed:
         context['restore_cost'] = quote_restore(note)
@@ -111,6 +119,8 @@ def _note_context(request: AuthenticatedHttpRequest, note: Note) -> dict:
         context['days_left'] = max(ceil((purge_at - timezone.now()).total_seconds() / 86400), 0)
     elif not note.is_taken_down:
         context['duplicate_cost'] = quote_create(request.user)
+        if context['duplicate_cost']:
+            context['copy_image_count'] = count_copy_images(note, request.user)
     return context
 
 
@@ -156,6 +166,9 @@ def _editor_context(
         else set(),
         'action': reverse('notes:edit', args=[note.pk]) if note else reverse('notes:new'),
         'cancel_url': note_url(note) if note else reverse('notes:list'),
+        # The preview shows the note's own images, so it says which note it is for.
+        'preview_url': f'{reverse("notes:preview")}?note={note.pk}' if note else '',
+        'image_upload': upload_context(note),
     }
 
 
@@ -342,7 +355,21 @@ def note_preview(request: AuthenticatedHttpRequest) -> HttpResponse:
         return HttpResponse(status=204)
     form = PreviewForm(request.POST)
     content = form.cleaned_data['content'] if form.is_valid() else ''
-    return render(request, 'notes/partials/preview.html', {'content': content})
+    note = _preview_note(request)
+    return render(
+        request,
+        'notes/partials/preview.html',
+        {'content': content, 'image_resolver': images.owner_resolver(note) if note else None},
+    )
+
+
+def _preview_note(request: AuthenticatedHttpRequest) -> Note | None:
+    """The requester's note the editor is for (`?note=<id>`), whose images the preview shows."""
+    try:
+        note_id = UUID(request.GET.get('note', ''))
+    except ValueError:
+        return None
+    return Note.objects.filter(pk=note_id, user=request.user).first()
 
 
 # -- The checklist and the tags --------------------------------------------------------------------
@@ -381,6 +408,7 @@ def note_checklist(request: AuthenticatedHttpRequest, note_id: UUID) -> HttpResp
             'checklist_url': None
             if note.is_read_only
             else reverse('notes:checklist', args=[note.pk]),
+            'image_resolver': images.owner_resolver(note),
         },
     )
 
@@ -541,6 +569,10 @@ def note_duplicate(request: AuthenticatedHttpRequest, note_id: UUID) -> HttpResp
     note = owned_note(request, note_id, trashed=False)
     try:
         check_duplicable(note)
+        check_copy_images(note, request.user)
+    except StorageFrozenError as exc:
+        messages.error(request, out_of_credits_message(exc.messages[0]))
+        return redirect_back(request, note_url(note))
     except ValidationError as exc:
         messages.error(request, ' '.join(exc.messages))
         return redirect_back(request, note_url(note))
@@ -567,6 +599,8 @@ def note_duplicate(request: AuthenticatedHttpRequest, note_id: UUID) -> HttpResp
             request,
             out_of_credits_message("You don't have enough credits to duplicate this note."),
         )
+    except StorageFrozenError as exc:
+        messages.error(request, out_of_credits_message(exc.messages[0]))
     except ValidationError as exc:
         messages.error(request, ' '.join(exc.messages))
     else:

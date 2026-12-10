@@ -13,7 +13,10 @@ claimed is never used) and answers an `Outcome`:
   the long side and never enlarged, with the camera's orientation applied.
 - `KEPT`: leave the file as it is: it is small already (at or under `MAX_LONG_EDGE_PX` on its long
   side *and* under `MIN_BYTES_TO_TRY`, which is decided without decoding it), or the WebP is not
-  at least `MIN_GAIN` smaller.
+  at least `MIN_GAIN` smaller. Never with `force=True` ("convert even when it wouldn't shrink"):
+  the answer is then `SHRUNK` or `REFUSED`, even when the WebP is bigger than the file it replaces.
+  A caller that must have a WebP uses it (Notes converts every HEIC, which a browser can't show,
+  issue #407).
 - `REFUSED`, with a `reason`: not an image the engine takes (`UNSUPPORTED`: a type other than
   JPEG, PNG, WebP or HEIC), `ANIMATED` (a GIF, an animated WebP or PNG: a single frame would lose
   the animation), `TOO_MANY_PIXELS` (over the limit of its type, `MAX_PIXELS`, read from the header
@@ -180,15 +183,16 @@ def _icc_profile(image: Image.Image) -> bytes | None:
     return None
 
 
-def shrink_image(data: bytes) -> Outcome:
+def shrink_image(data: bytes, *, force: bool = False) -> Outcome:
     """Decide what to do with the image `data` (see the module docstring). Never raises for a file
-    that can't be shrunk: that is a `REFUSED` outcome."""
+    that can't be shrunk: that is a `REFUSED` outcome. `force` converts a file the engine takes to
+    a WebP whatever its size and whatever it saves (the refusals still apply)."""
     size = len(data)
     content_type = sniff_image_type(data[:IMAGE_SNIFF_BYTES])
     if content_type is None:
         return _refused(size, UNSUPPORTED)
     try:
-        return _shrink(data, size, content_type)
+        return _shrink(data, size, content_type, force)
     except MemoryError, Image.DecompressionBombError:
         return _refused(size, TOO_MANY_PIXELS)
     except Exception:
@@ -198,7 +202,7 @@ def shrink_image(data: bytes) -> Outcome:
         return _refused(size, UNREADABLE)
 
 
-def _shrink(data: bytes, size: int, content_type: str) -> Outcome:
+def _shrink(data: bytes, size: int, content_type: str, force: bool) -> Outcome:
     if content_type == HEIC:
         _register_heif()
     # Pillow reads only the header here. Its own bomb check warns (and, far above, raises) for a
@@ -215,12 +219,14 @@ def _shrink(data: bytes, size: int, content_type: str) -> Outcome:
             return _refused(size, ANIMATED)
         if content_type not in SUPPORTED_TYPES:
             return _refused(size, UNSUPPORTED)
-        if max(width, height) <= MAX_LONG_EDGE_PX and size <= MIN_BYTES_TO_TRY:
+        if not force and max(width, height) <= MAX_LONG_EDGE_PX and size <= MIN_BYTES_TO_TRY:
             return Outcome(KEPT, size)
-        return _encode(image, size, width, height, content_type)
+        return _encode(image, size, width, height, content_type, force)
 
 
-def _encode(image: Image.Image, size: int, width: int, height: int, content_type: str) -> Outcome:
+def _encode(
+    image: Image.Image, size: int, width: int, height: int, content_type: str, force: bool
+) -> Outcome:
     if image.mode not in _MODES:
         return _refused(size, UNSUPPORTED_MODE)
     target = _target_size(width, height)
@@ -246,7 +252,7 @@ def _encode(image: Image.Image, size: int, width: int, height: int, content_type
         options['icc_profile'] = icc
     work.save(out, 'WEBP', **options)
     result = out.getvalue()
-    if not worth_it(size, len(result)):
+    if not force and not worth_it(size, len(result)):
         return Outcome(KEPT, size)
     return Outcome(
         SHRUNK,

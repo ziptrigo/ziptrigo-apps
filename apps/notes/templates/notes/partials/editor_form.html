@@ -92,6 +92,7 @@
                 (<code>python</code>, <code>ts</code>, <code>sh</code>...), tables, <code># headings</code>, <code>- lists</code>, <code>- [ ] checklists</code>,
                 <code>&gt; quotes</code> and <code>[links](https://...)</code>. Up to 50,000 characters.
             </p>
+            {% if image_upload %}{% include 'notes/partials/image_upload.html' %}{% endif %}
         </div>
         <div id="pane-preview" x-show="view !== 'content'" style="display: none">
             <p class="mb-1 text-sm font-medium" id="preview-label">Preview</p>

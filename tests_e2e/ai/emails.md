@@ -697,10 +697,24 @@ two paid notes; the admin spends the balance down to exactly 7; shell access.
 | 7 | Un-confirm `qa.user` (shell, as MAIL-28 step 8), make an export. | The export is ready and the bell has its notice (NOTIF-40) but **no email**. Re-confirm afterwards. |
 | 8 | A failed export (W9-75 step 2). | **No email** is sent (the notice and the refund only). |
 
+### MAIL-37 Notes: "Your note images are paused"
+
+**Purpose:** the owner is told, once, that their note images are hidden for lack of credits (issue #407).
+**Preconditions:** `qa.user@example.com` (confirmed) with a note that has an image (`notes.md` NOTES-35); the shell step of NOTES-39.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Run the shell step of NOTES-39. | The account's images are paused. |
+| 2 | `/__e2e__/mail/?to=qa.user@example.com`. | Exactly one new email, subject exactly `Your note images are paused`. |
+| 3 | Text body. | `Your credit balance couldn't cover the storage for the images in your notes (20.0 GB, about 2 credits a day).`, then that nothing was deleted and the notes show each image's description until credits are added, `Add credits: <BASE>/billing/credits/?tab=history`, `Your notes settings: <BASE>/notes/settings/`, `--` and `The ZipTrigo Team`. No note title and no file name. |
+| 4 | HTML source. | The same sentences with the two links. |
+| 5 | Run the daily job again (the shell step without the drain). | No second email: the account is already paused. |
+| 6 | Top up and run NOTES-39 step 6. | No email on resuming. |
+
 ### MAIL-23 Every email of the run follows the rules
 
 **Purpose:** a final sweep over everything this file made the site send.
-**Preconditions:** MAIL-01 to MAIL-36 have run.
+**Preconditions:** MAIL-01 to MAIL-37 have run.
 
 | # | Action | Expected result |
 |---|---|---|

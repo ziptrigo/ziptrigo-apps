@@ -25,6 +25,7 @@ pytestmark = [pytest.mark.django_db, pytest.mark.unit]
 
 NOTE_KEYS = {
     'id',
+    'image_count',
     'title',
     'content',
     'content_html',

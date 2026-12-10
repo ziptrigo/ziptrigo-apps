@@ -27,7 +27,8 @@ Anything that says nothing about the file (no or a malformed reply, SIGKILL -- t
 memory pressure on the host --, any other signal, the timeout, a failure to start) raises
 `ShrinkChildError`: the caller records the shrink as failed.
 
-**The protocol.** stdin: one JSON line (`memory_mb`, `cpu_seconds`) and then the file's bytes.
+**The protocol.** stdin: one JSON line (`memory_mb`, `cpu_seconds`, and `force` when the caller
+wants a WebP whatever it saves) and then the file's bytes.
 stdout: `#started`, then one JSON line `{"outcome": "shrunk" | "kept" | "refused" | "error",
 "length": N, ...}` and `N` raw bytes (the WebP of a `shrunk` outcome, none otherwise). The reply is
 untrusted -- it comes from a process that has just decoded a hostile file -- so the parent checks
@@ -47,7 +48,7 @@ import subprocess
 import sys
 import warnings
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from .image_shrink import Outcome
@@ -139,9 +140,9 @@ def _describe_exit(returncode: int) -> str:
     return f'exit status {returncode}'
 
 
-def shrink_in_child(data: bytes) -> 'Outcome':
-    """`image_shrink.shrink_image(data)`, in a child process under a resource budget (the settings
-    `IMAGE_SHRINK_*`), or in this process when `IMAGE_SHRINK_SANDBOX` is off.
+def shrink_in_child(data: bytes, *, force: bool = False) -> 'Outcome':
+    """`image_shrink.shrink_image(data, force=force)`, in a child process under a resource budget
+    (the settings `IMAGE_SHRINK_*`), or in this process when `IMAGE_SHRINK_SANDBOX` is off.
 
     Raises:
         ShrinkChildError: the child failed in a way that says nothing about the file.
@@ -149,14 +150,20 @@ def shrink_in_child(data: bytes) -> 'Outcome':
     from django.conf import settings
 
     if not settings.IMAGE_SHRINK_SANDBOX:
-        return _engine().shrink_image(data)
+        return _run_engine(_engine(), data, force)
+    options: dict[str, Any] = {'force': True} if force else {}
     return run_child(
         data,
         memory_mb=settings.IMAGE_SHRINK_MEMORY_MB,
         cpu_seconds=settings.IMAGE_SHRINK_CPU_SECONDS,
         timeout=settings.IMAGE_SHRINK_TIMEOUT_SECONDS,
         child_user=settings.IMAGE_SHRINK_CHILD_USER,
+        **options,
     )
+
+
+def _run_engine(engine, data: bytes, force: bool) -> 'Outcome':
+    return engine.shrink_image(data, force=True) if force else engine.shrink_image(data)
 
 
 def run_child(
@@ -167,6 +174,7 @@ def run_child(
     timeout: float,
     child_user: str = '',
     command: list[str] | None = None,
+    force: bool = False,
 ) -> 'Outcome':
     """Run the child and read its answer; see the module docstring. `command` replaces the child's
     command line (tests only)."""
@@ -175,9 +183,10 @@ def run_child(
     # Only what the interpreter and its libraries need: no keys, tokens or database credentials in
     # a process that decodes files strangers sent.
     env = {key: os.environ[key] for key in _CHILD_ENV_KEYS if key in os.environ}
-    payload = (
-        json.dumps({'memory_mb': memory_mb, 'cpu_seconds': cpu_seconds}).encode() + b'\n' + data
-    )
+    request: dict = {'memory_mb': memory_mb, 'cpu_seconds': cpu_seconds}
+    if force:
+        request['force'] = True
+    payload = json.dumps(request).encode() + b'\n' + data
 
     def run(identity: dict) -> subprocess.CompletedProcess:
         # On a timeout `run` kills the child and waits for it before raising. Its own session keeps
@@ -365,7 +374,7 @@ def _child_main() -> None:
         reply_stream.write(_STARTED_MARKER)
         reply_stream.flush()
         data = sys.stdin.buffer.read()
-        out = _frame_for(_engine().shrink_image(data))
+        out = _frame_for(_run_engine(_engine(), data, request.get('force') is True))
     except MemoryError:
         out = _frame({'outcome': 'error', 'kind': 'too_complex'})
     except Exception:  # a broken request or installation: nothing to do with the file

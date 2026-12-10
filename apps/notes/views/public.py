@@ -1,6 +1,7 @@
 """The shared note pages (issue #260, PR 4): `/n/<code>` shows a note to anyone who has the link,
 read-only or editable; plus its raw Markdown, a download, a QR code, "Duplicate" for a signed-in
-visitor, editing through an editable link and the "report this note" form.
+visitor, editing through an editable link, the "report this note" form and the note's images
+(issue #407, `/n/<code>/images/<id>`: only while the link works and the image is this note's).
 
 **The code is the capability**, so every answer is `Cache-Control: no-store, private`,
 `Referrer-Policy: strict-origin` and `X-Robots-Tag: noindex, nofollow` (and the pages carry a
@@ -14,9 +15,11 @@ Rate limits: `NOTES_VIEW_IP` is charged before the lookup on every GET (over it,
 saving and ticking a box spend `NOTES_LINK_EDIT_IP` and `NOTES_LINK_EDIT_LINK`, the preview
 `NOTES_LINK_PREVIEW_IP` (204 over it), reporting `NOTES_REPORT_IP` and `NOTES_REPORT_NOTE` (see
 `report_note`), duplicating `NOTES_CREATE_USER`; all after validation (a refused request spends no budget).
+An image spends `NOTES_IMAGE_IP`, before the lookup.
 """
 
 from urllib.parse import urlencode
+from uuid import UUID
 
 from django.contrib import messages
 from django.contrib.auth.models import AnonymousUser
@@ -39,15 +42,19 @@ from apps.core.htmx import hx_redirect, is_htmx
 from apps.core.services.client_ip import client_ip
 
 from ..forms import ChecklistForm, NoteForm, PreviewForm, ReportForm
-from ..models import Note, ShareLink
+from ..models import Note, NoteImage, ShareLink
 from ..services import (
     CostChangedError,
     Editor,
     LinkUnavailableError,
     NoteConflictError,
+    StorageFrozenError,
     check_can_create,
+    check_copy_images,
     check_toggle,
+    count_copy_images,
     duplicate_shared,
+    images,
     links,
     quote_create,
     reports,
@@ -179,7 +186,10 @@ def _page_context(
         'report_open': reported or report_form is not None,
         'duplicate_cost': quote_create(user) if user is not None else 0,
         'identity_notice': identity_notice(request, note) if link.is_editable else '',
+        'image_resolver': images.shared_resolver(link),
     }
+    if user is not None and context['duplicate_cost']:
+        context['copy_image_count'] = count_copy_images(note, user)
     return context
 
 
@@ -235,6 +245,33 @@ def shared_download(request: PublicHttpRequest, code: str) -> HttpResponse:
     return private(response)
 
 
+@require_GET
+def shared_image(request: PublicHttpRequest, code: str, image_id: str) -> HttpResponse:
+    """An image of a shared note: a redirect to a short-lived presigned URL, only while the link
+    works and the image is one of this note's a browser can show. Every other case (a made-up id,
+    another note's image, the owner's images paused) is the same neutral 404 as any link that
+    doesn't work."""
+    result = ratelimit.hit_ip(request, 'NOTES_IMAGE_IP')
+    if not result.allowed:
+        return private(ratelimit.page_response(request, result))
+    link = _link_for(code)
+    if link is None:
+        return unavailable(request)
+    try:
+        image = NoteImage.objects.filter(
+            pk=UUID(image_id), note_id=link.note_id, uploaded=True
+        ).first()
+    except ValueError:
+        image = None
+    if image is None:
+        return unavailable(request)
+    try:
+        url = images.display_url(image, shared=True)
+    except ValidationError:
+        return unavailable(request)
+    return private(redirect(url))
+
+
 # -- Editing through an editable link ----------------------------------------------------------
 
 
@@ -263,7 +300,7 @@ def _edit_context(
         'preview_url': reverse('n:preview', args=[link.code]),
         'title_readonly': True,
         'identity_notice': identity_notice(request, link.note),
-    }
+    }  # no `image_upload`: only the owner adds images
 
 
 def _edit_page(request: PublicHttpRequest, context: dict, *, status: int = 200) -> HttpResponse:
@@ -376,7 +413,13 @@ def shared_preview(request: PublicHttpRequest, code: str) -> HttpResponse:
         return private(HttpResponse(status=204))
     form = PreviewForm(request.POST)
     content = form.cleaned_data['content'] if form.is_valid() else ''
-    return private(render(request, 'notes/partials/preview.html', {'content': content}))
+    return private(
+        render(
+            request,
+            'notes/partials/preview.html',
+            {'content': content, 'image_resolver': images.shared_resolver(link)},
+        )
+    )
 
 
 @require_POST
@@ -420,7 +463,11 @@ def shared_checklist(request: PublicHttpRequest, code: str) -> HttpResponse:
         render(
             request,
             'notes/partials/note_body.html',
-            {'note': note, 'checklist_url': reverse('n:checklist', args=[link.code])},
+            {
+                'note': note,
+                'checklist_url': reverse('n:checklist', args=[link.code]),
+                'image_resolver': images.shared_resolver(link),
+            },
         )
     )
 
@@ -448,6 +495,10 @@ def shared_duplicate(request: PublicHttpRequest, code: str) -> HttpResponse:
     note = link.note
     try:  # validated first, charged after: a refused request spends no budget
         check_can_create(user, title=note.title, content=note.content)
+        check_copy_images(note, user)
+    except StorageFrozenError as exc:
+        messages.error(request, out_of_credits_message(exc.messages[0]))
+        return private(redirect(back))
     except ValidationError as exc:
         messages.error(request, ' '.join(exc.messages))
         return private(redirect(back))
@@ -478,6 +529,8 @@ def shared_duplicate(request: PublicHttpRequest, code: str) -> HttpResponse:
             request,
             out_of_credits_message("You don't have enough credits to duplicate this note."),
         )
+    except StorageFrozenError as exc:
+        messages.error(request, out_of_credits_message(exc.messages[0]))
     except ValidationError as exc:
         messages.error(request, ' '.join(exc.messages))
     else:

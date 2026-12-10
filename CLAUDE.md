@@ -93,8 +93,8 @@ apps/notes/           Notes (issue #260, PRs 2 to 6 of 6): Markdown notes with t
                       and conflict handling, a live-preview editor, free slots, a creation price
                       and yearly renewals with the lock, archive, Trash, manual order, share links
                       with the public `/n/<code>` pages (read-only or editable), reports and admin
-                      takedown, search and saved filters, the JWT API (`/api/notes/`) and the
-                      `admin/notes.py` CLI (see "Notes").
+                      takedown, search and saved filters, images in a note (issue #407, see "Notes" >
+                      "Images"), the JWT API (`/api/notes/`) and the `admin/notes.py` CLI (see "Notes").
 apps/world_time/      World Time (issue #269): a world clock. Tabs of locations (cities from a GeoNames
                       extract seeded into the database, or bare time zones), the grid of the home
                       row's day in every location, picking a time range, sharing it as an event with a
@@ -222,6 +222,9 @@ inv notes versions local <id> | version-restore local <id> <version-id> [--yes]
 inv notes links local <id> | share local <id> [--edit --label "for Sam" --expires 2026-12-31] | unshare local <id> <link-id> [--yes]
 inv notes tags local | tag-add local work --color "#336699" | tag-edit local work --name job | tag-delete local work [--yes]
 inv notes filters local | filter-run local <id-or-name> [--limit 20]
+inv notes images local <note-id> | image-add local <note-id> photo.jpg ... [--no-shrink --insert]   # issue #407; --insert appends the references
+inv notes image-download local <note-id> <image-id> [--out DIR --force] | download-original local <note-id> <image-id> [--out DIR --force]
+inv notes image-delete local <note-id> <image-id> [--yes] | image-shrink local <note-id> <image-id> | image-shrink-undo local <note-id> <image-id>
 inv worldtime login local <email>               # password: WORLDTIME_PASSWORD, else a hidden prompt (never an argument)
 inv worldtime tabs local | tab-add local Team Europe | tab-rename local Team Work | tab-delete local Work [--yes]
 inv worldtime now local [--tab Team --at 2026-11-20T15:00]   # the time in every location of a tab
@@ -424,7 +427,10 @@ To-do attachments (issue #184) are the same: `TODO_S3_BUCKET`, `TODO_AWS_ACCESS_
 infra side is issue #185 and must land first), `TODO_S3_REGION` defaults to `AWS_REGION` and
 `TODO_S3_ENDPOINT_URL` is optional (Floci locally). The same bucket again, keys under `todo/`.
 `apps.todo.checks` warns (`todo.W002`) about a partial local configuration.
-W-9 Tracker's storage (issue #360) is the opposite: **optional, not in `config/secret_checks.py`**
+The images of notes (issue #407) are **optional** in the same way as W-9 Tracker's: `NOTES_S3_BUCKET`,
+`NOTES_AWS_ACCESS_KEY_ID`, `NOTES_AWS_SECRET_ACCESS_KEY`, `NOTES_S3_REGION` (defaults to `AWS_REGION`),
+`NOTES_S3_ENDPOINT_URL`; keys under `notes/`; without them images are switched off (see "Notes" >
+"Images"). W-9 Tracker's storage (issue #360) is the opposite: **optional, not in `config/secret_checks.py`**
 (`W9_S3_BUCKET`, `W9_AWS_ACCESS_KEY_ID`, `W9_AWS_SECRET_ACCESS_KEY`, `W9_S3_REGION` defaulting to
 `AWS_REGION`, `W9_S3_ENDPOINT_URL`; the same bucket, keys under `w9/`), because the infra side (the IAM
 scope for `w9/*`) did not exist when it was built and the site must deploy without it. See "W-9 Tracker"
@@ -1782,7 +1788,8 @@ such as a title), `plain.py`, `checklist.py`, all re-exported from `__init__.py`
   URLs and task references. A single newline is a `<br>` (`breaks`). **Not supported, and shown as
   literal text:** tables, footnotes, strikethrough, and raw HTML (`html=False`: escaped, never
   rendered). `[^1]: note` is still a CommonMark link reference definition, so it disappears into
-  the reference-style link it defines. **Images are never rendered**: `![alt](url)` is a link with
+  the reference-style link it defines. **Images are never loaded from the web** (a document's own
+  uploaded ones are the exception, see "Images" below): `![alt](url)` is a link with
   the alt text (the URL when the alt is empty), or just that text when the URL is not a safe link
   or the image sits inside a link. The alt text is `inline_text`, the very text `to_plain_text`
   keeps: literal text, code spans, `#1234` references (as text, not resolved) and nested alt
@@ -1851,6 +1858,18 @@ such as a title), `plain.py`, `checklist.py`, all re-exported from `__init__.py`
   stored text and the query alike, so matching is unaffected; so is NFKD splitting voiced
   Japanese kana, `ガ` -> `カ`). `search_text` is the two
   in a row, what the TODO app stores next to every Markdown column.
+- **Images** (issue #407; `images.py`). A document's own uploaded images are written
+  `![alt](image:<id>)`. `render(..., image_resolver=...)` (`ImageResolver = Callable[[list[str]],
+  dict[str, ImageInfo]]`, called once per render with every id, lower-cased, deduplicated, in
+  order) shows the ones it answers as `<img src alt loading="lazy" decoding="async" width height>`,
+  **only in the `extended` profile**; the sanitiser allows `img` (those attributes only) only for
+  a render that resolved at least one. `ImageInfo(url, width, height, presigned)`: the URL must be
+  a site path, or, with `presigned=True`, an absolute `https` URL (plain `http` only from a
+  loopback host: `localhost`, `*.localhost`, `127.0.0.0/8`, `::1`, which is what Floci and the e2e
+  server presign). Without a resolver, or for an id it doesn't know, the image is its alt text, and
+  a remote image is still a link.
+  `to_plain_text` / `search_text` keep the alt text; `extract_image_ids(markdown, profile=)` lists
+  the ids a document shows. Tests: `apps/core/tests/test_markdown_images.py`.
 - **Sanitiser.** The renderer's output goes through `nh3.clean` with an explicit allow-list, and
   only then `mark_safe`: tags `p br strong em code pre h1`-`h6 ul ol li input blockquote hr a`;
   attributes `a: href target rel class`, `code: class`, `input: type checked disabled class
@@ -7515,7 +7534,8 @@ screenshot.
   image, except a palette or 1-bit image, which can't be resized smoothly and is converted first; RGBA only when it has alpha or
   a palette transparency) and save a WebP of quality `WEBP_QUALITY` 80, method 4, **an RGB colour profile kept** (a gray or CMYK
   profile is not), **EXIF and XMP not copied**, so the camera's location and device data are dropped (the Privacy Policy says
-  so). A result is used only when it is at least `MIN_GAIN` (10%) smaller. A file Pillow can't read is `refused` as
+  so). A result is used only when it is at least `MIN_GAIN` (10%) smaller (`force=True`, which Notes uses for
+  a HEIC that must become a WebP, skips that and the "already small" answer; refusals stand). A file Pillow can't read is `refused` as
   `unreadable`, never an error. The refusal `reason`s are `REASONS`: `unsupported`, `animated`, `too_many_pixels`,
   `unreadable`, `unsupported_mode` and `too_complex` (only the sandbox says it). Every threshold is a module constant.
 - **The sandbox** (`apps/core/services/image_shrink_child.py`; `apps/core/tests/test_image_shrink_child.py`). The engine decodes
@@ -8983,7 +9003,8 @@ the JWT API is `api/` + `schemas/`, mounted at `/api/notes/`).
 - **Jobs** (registered in `ready()`, each with a `description`): `notes.purge_trash` (daily, lease 1 h)
   calls `services.notes.purge_trash`; `notes.renew` (daily, lease 1 h, `jobs.renew`) runs the three
   renewal steps below; `notes.purge_report_ips` (daily, lease 1 h) nulls the IP of reports older than 90 days
-  (see "Sharing, reports and takedown").
+  (see "Sharing, reports and takedown"). The four of the images (`notes.meter_storage`,
+  `notes.cleanup_uploads`, `notes.purge_kept_originals`, `notes.resume_shrinks`) are under "Images".
 - **Renewals** (PR 3; `services/billing.py`, `services/emails.py`, `services/notices.py`; no migration, the
   columns `paid_through`, `locked_at` and `NotesAccount.renewal_warned_at` came with the foundation). A note
   created in a free slot is free for good; any other has `paid_through`, the date it renews on, and costs
@@ -9460,6 +9481,149 @@ the JWT API is `api/` + `schemas/`, mounted at `/api/notes/`).
   Duplicate asking to sign in, reporting); both run on the shared `receipts_server`. The AI plan is
   `tests_e2e/ai/notes.md` (NOTES-01 to NOTES-34) with ADM-58 to ADM-61 in `admin.md` and NOTIF-30 in
   `notifications.md`.
+
+#### Images
+
+Issue #407 (migration `0004_images`; `models/image.py`, `services/images.py` (upload, delete, show),
+`image_files.py` (delete with the note, copy), `shrinking.py`, `metering.py`, `storage.py`,
+`lifecycle.py`, `guards.py` (`require_writable`, moved out of `notes.py` so the image services can
+use it), `views/images.py`, `views/settings.py`, `api/images.py`, `static/notes/js/images.js`). It
+is To-do's attachments ("To-do" > "Attachments and storage billing" and "Shrinking images", which
+have the long reasoning) applied to pictures shown inside the text.
+
+- **The reference.** `![alt](image:<uuid>)`, rendered by core's image resolver (see "Markdown" >
+  "Images"). Only **this note's** uploaded images a browser can draw (JPEG, PNG, GIF, WebP) become
+  an `<img>`; another note's or user's id, a deleted one, a made-up one, a HEIC not yet converted,
+  and every image while the owner's storage is paused or not set up, show the alt text. Remote
+  images stay links. Raw and Download give the Markdown as it is. **Images are not versioned**: an
+  old version shows the ones that still exist. Editing the text never deletes an image.
+  `services.images.owner_resolver(note)` (note page, checklist re-render, editor preview
+  `?note=<id>`, history), `shared_resolver(link)` (the `/n/<code>` page, its preview and checklist)
+  and `presigned_resolver(note)` (the API's `content_html`).
+- **Storage is optional**, like W-9 Tracker's (`NOTES_S3_BUCKET`, `NOTES_S3_REGION`,
+  `NOTES_S3_ENDPOINT_URL`, `NOTES_AWS_ACCESS_KEY_ID`, `NOTES_AWS_SECRET_ACCESS_KEY`; **not** in
+  `config/secret_checks.py`; `notes.W001` warns about a partial setup, never an Error). Keys
+  `notes/users/<user>/images/<image id>` (the upload), the file without its metadata
+  `<id>.c<hex>` and a shrunk file `<id>.s<hex>` next to it. While
+  `storage.is_configured()` is false the editor says "Images aren't available on this site yet.",
+  uploads answer 503, nothing is shown and the jobs do nothing. The IAM scope for `notes/*` is
+  the infra repo's.
+- **Model** `NoteImage` (every column has a `db_default`): `note` (CASCADE), `user`, `filename`,
+  `size_bytes`, `content_type` (sniffed), `sha256` (of the file as stored after the upload),
+  `width`, `height` (from the
+  header, `apps.core.services.image_size`, pure Python; a HEIC gets them from its conversion),
+  `uploaded`, `file_key` (empty = the default key), `shrink` / `shrink_requested` /
+  `shrink_pending_at`, and the kept original (`kept_file_key`, `kept_filename`,
+  `kept_content_type`, `kept_size_bytes`, `kept_width`, `kept_height`, `kept_until`).
+  `object_key` / `object_keys` / `stored_size` are what everything that reads, deletes or counts
+  uses. `NotesSettings`: `max_image_bytes` (20 MB, before shrinking), `max_images_per_note` (50,
+  uploads in progress count), `allowed_image_types`. `NotesAccount`: `shrink_new_images` (on),
+  `stored_bytes`, `last_billed_at`, `accrued`, `billed_days`, `frozen_at`.
+- **No stored image says where it was taken** (the owner's decision on the review of #413).
+  `complete_upload` removes location, camera and other metadata from **every** upload, whatever the
+  Shrink box says, without re-compressing it: `apps.core.services.image_metadata.strip_metadata`
+  (its docstring is the long version of what each format keeps and drops). Kept: the picture bytes,
+  EXIF **orientation only**, the ICC profile, animation and loop data. Dropped: the rest of EXIF
+  (GPS, its thumbnail), XMP, IPTC, comments, unknown segments and chunks, and **anything after the
+  end of the picture** (an MPF depth or HDR gain map, a motion photo's video). A HEIC is rewritten
+  in place (no offset moves): every non-picture item is blanked, as are media bytes no picture
+  uses, `udes` descriptions and unneeded boxes; so a HEIC that is pending, failed or refused
+  conversion is clean too, and so is every Duplicate. Pure byte-level code, no image library,
+  linear with caps on the number of parts (`MAX_PARTS`), because it reads a stranger's file inside
+  a web request. **It fails closed** (`UnstrippableImageError`: cut off, damaged, an unknown
+  critical PNG chunk, a HEIC image sequence): the upload is deleted and refused, "This image
+  couldn't be read well enough to remove its location and camera data, so it wasn't added. Save it
+  again (as a JPEG or PNG, say) and try once more.". When something was removed, the clean file is
+  written to a **new key** (`<image id>.c<hex>`, `storage.clean_key`; never over the upload's,
+  whose presigned PUT is still valid) *before* the row is marked uploaded, the row's `file_key`,
+  `size_bytes`, `sha256`, size in pixels and the billed bytes describe it, and the upload is
+  deleted on commit; a failed write keeps the row pending ("The image could not be saved; try
+  again.", the upload is never served while pending), a lost race or refusal deletes what it wrote,
+  and a `complete` that finds the upload gone because another one finished answers that image.
+  Deleting an image or its note also deletes the upload's own key. **To-do's attachments are not
+  cleaned** (only its shrunk copies lose their metadata). Not removed: what an ICC profile says
+  about itself, anything inside the compressed picture data, and the file's name.
+- **Uploading** (owner only; never through a share link): `start_upload` (presigned PUT with
+  `Content-Length` and `x-amz-checksum-sha256` signed in) and `complete_upload` (size, read back
+  and compare the SHA-256 **always**, sniff the bytes: anything but an allowed image is deleted
+  and refused, "Only JPEG, PNG, WebP, GIF and HEIC images can be added.", then the metadata comes
+  off, above). Refused on a note in
+  the Trash, locked or taken down, while image storage is paused (`StorageFrozenError`) and while
+  not set up. The note's state and the pause are **decided again at `complete`**, under the locks
+  (metering freezes under the same account lock), and a refusal there discards the upload.
+  `notes.cleanup_uploads` (hourly) removes uploads not completed within 24 h.
+- **Lock order**, as everywhere in Notes: the `NotesAccount` row, then the note, then the image.
+  Every write that moves `stored_bytes` takes the account first.
+- **Shrinking** (`receipts` queue, `image_shrink_child.shrink_in_child`): an upload with the
+  **Shrink images** box ticked (preset from "Shrink new images (free)" on the new Settings page,
+  `/notes/settings/`) becomes a WebP of at most 2000 px, kept only when at least 10% smaller.
+  **A HEIC is always converted**, box or not, because a browser can't show it: the engine's
+  `force` option skips the "already small" and "not worth it" answers (a refusal, such as too
+  many pixels, stands; a HEIC that was refused or whose conversion failed stays a HEIC, still
+  billed, and its row says "A browser can't show HEIC, so the note shows its description. The file
+  still counts toward your storage; delete it if you don't need it.", with **Convert** to try
+  again unless it was refused). The original is kept for `CoreSettings.original_retention_days`
+  (`locked_retention_days()` inside the swap; 0 deletes it at once) with **Download original**,
+  **Undo shrink** and **Shrink** by hand. **Undo is refused for a HEIC original** (the note could
+  not show it); it can be downloaded. Notes registers a `KeptOriginals` provider (`notes`). Jobs:
+  `notes.purge_kept_originals` (daily), `notes.resume_shrinks` (every 5 minutes; a file is
+  decoded at most twice). The automatic shrink runs whatever the note's state and while storage
+  is paused; Shrink and Undo by hand need a writable note.
+- **Billing** (`metering.py`, To-do's): the daily `notes.meter_storage` charges the shared
+  storage price on `stored_bytes` (trashed notes' images and kept originals included), ledger
+  "Notes storage, day N". Too few credits **freezes Notes storage** (not the same as a *locked*
+  note): no uploads, downloads or copies, pages show alt text (a "Storage is paused." banner with
+  Top up on every Notes page; a visitor is not told why), one email and one in-app notice
+  (`notes_account:frozen`); nothing is deleted. The `credits_added` receiver queues the resume;
+  frozen days are never billed. The Costs page has "Store images" and "Shrink images".
+- **Deleting.** One image (`delete_image`: objects first, then the row and bytes; allowed
+  whatever the note's state and while frozen; the web asks, adding "It is used in the note; it
+  will show as its description instead." when it is; a site without image storage refuses before
+  `NOTES_EDIT_USER` is spent, a bucket that fails has spent it, since the bucket was called). The
+  Trash keeps them. Delete forever and the Trash purge call `image_files.delete_for_notes`
+  (objects first; a storage error keeps the note for the next try, `ImageStorageError`). A bucket
+  delete can't be rolled back, so **the image rows are locked before it** (a lock that can't be had
+  fails while the files are still there), and the second delete of uploads still in flight (their
+  PUT may land late) runs **after commit**. Deleting a user queues one `delete_prefix`
+  (`lifecycle.delete_user_storage`, retried).
+- **Duplicating** copies the images **the text references** (`copy_object` outside any
+  transaction, new ids, references rewritten, copies deleted if anything fails). The copy's
+  storage is the copier's; a copy of a shrunk image has no kept original. Refused (nothing
+  created or charged) while the copier's image storage is paused and there are images to copy. A
+  visitor's copy of a note whose *owner's* storage is paused gets the text only. The cost dialog
+  says how many images are copied.
+- **Serving.** `GET /notes/<note>/images/<image>/` redirects to a fresh presigned inline URL
+  (`private, max-age=600`; `NOTES_IMAGE_USER`; anything not showable is a plain 404).
+  `GET /n/<code>/images/<image>` does the same only while the link works and the image is that
+  note's, with a **120 s** URL; every other case is the same neutral 404 as any dead link, with
+  the shared pages' headers. `NOTES_IMAGE_IP` is charged before the lookup.
+- **Web.** The editor of an existing note has **Add image**, the **Shrink images** box, a drop
+  target (core's `initDropZone` with `filesOnly`, so dragging text in the textarea still works)
+  and paste (`initClipboardPaste` within the form). Each finished upload inserts its reference at
+  the cursor (at the end if the text was never focused); Save waits while one is uploading. **A new
+  note must be saved before images can be added.** The note page's **Images** section lists them
+  (thumbnail, size, shrink line, Copy reference, Download, Delete, "Not used in the note"); a
+  pending shrink polls its row (the poll builds that one row, not the section).
+- **Rate limits** (validated first, charged after): `NOTES_UPLOAD_USER` (120/min),
+  `NOTES_UPLOAD_COMPLETE_USER` (240/min, charged first), `NOTES_IMAGE_USER` and `NOTES_IMAGE_IP`
+  (600/min each), `NOTES_SHRINK_USER` (120/hour).
+- **API** (OpenAPI 3.2.0; 3.2.1 and 3.2.2 are wording): `GET|POST /notes/{id}/images`, `POST .../images/{image}/complete`,
+  `GET .../url?original=`, `DELETE .../images/{image}` (also cancels a pending upload), `POST
+  .../shrink` and `.../shrink/undo`; notes carry `image_count`; `GET /settings` has the limits,
+  `images_available`, `storage_paused`, `shrink_new_images` and `original_retention_days`; `PATCH
+  /settings` changes `shrink_new_images`. 402 frozen storage or locked note, 409 taken down, 503
+  storage not set up or failing.
+- **CLI**: `inv notes images`, `image-add [--no-shrink] [--insert]`, `image-download`,
+  `download-original`, `image-delete`, `image-shrink`, `image-shrink-undo`.
+- **Admin**: read-only `NoteImageAdmin` (no object keys, shown or filtered), an inline on
+  `NoteAdmin`; `NotesAccountAdmin` lists stored bytes and paused.
+- **Tests**: `apps/notes/tests/test_images_{upload,serving,billing,delete_duplicate,shrink,wiring}.py`,
+  `test_api_images.py` (the fake bucket is `tests/fakes.py`; the automatic shrink is off unless
+  marked `auto_shrink`), `test_images_metadata.py`, `apps/core/tests/test_markdown_images.py`,
+  `test_image_size.py`, `test_image_metadata.py` (real files with GPS from `metadata_images.py`),
+  the
+  Playwright `tests_e2e/test_notes_images.py` and AI cases NOTES-35 to NOTES-42, MAIL-37,
+  NOTIF-42 and ADM-81.
 
 ### World Time
 
@@ -10680,7 +10844,7 @@ future app:
   not delay file transfer's emails and zip builds, so it has its own queue and its own worker
   process. **It is the queue for slow document work**: W-9 Tracker's reading of a W-9
   (`apps.w9.services.processing.process_w9`, issue #360 phase 3b) runs there too, so it needed no
-  worker of its own, and so does To-do's image shrink (`apps.todo.services.shrinking.shrink_attachment_task`, issue #403:
+  worker of its own, and so do Notes' image shrink (issue #407) and To-do's (`apps.todo.services.shrinking.shrink_attachment_task`, issue #403:
   the work is `apps.core.services.image_shrink`, run in a child process of its own under `IMAGE_SHRINK_MEMORY_MB`, see "To-do" >
   "Shrinking images"; a burst of uploads queues ahead of Receipts' readings on this one worker; the container needs room for
   the worker plus the larger of the two child budgets). In the deployed image `supervise.py` runs `./manage.py db_worker` (the `default` queue)

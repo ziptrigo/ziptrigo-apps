@@ -41,7 +41,7 @@
         <button type="button" @click="show($el)"
                 data-url="{% url 'n:duplicate' link.code %}" data-tone="primary" data-label="Duplicate for {{ duplicate_cost }} credit{{ duplicate_cost|pluralize }}"
                 data-cost="{{ duplicate_cost }}" data-title="Duplicate this note?"
-                data-body="Your free notes are all in use, so the copy costs {{ duplicate_cost }} credit{{ duplicate_cost|pluralize }}."
+                data-body="Your free notes are all in use, so the copy costs {{ duplicate_cost }} credit{{ duplicate_cost|pluralize }}.{% if copy_image_count %} Its {{ copy_image_count }} image{{ copy_image_count|pluralize }} {{ copy_image_count|pluralize:'is,are' }} copied too, and {{ copy_image_count|pluralize:'counts,count' }} toward your storage.{% endif %}"
                 class="btn inline-flex items-center px-3 py-2 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors">
             <i class="fas fa-clone mr-2" aria-hidden="true"></i>Duplicate</button>
         {% else %}

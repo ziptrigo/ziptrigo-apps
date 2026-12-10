@@ -1,8 +1,9 @@
 """The HTML renderer rules of `apps.core.markdown`: what each token becomes.
 
 Installed on the shared parser by `parser.get_parser`. They only overwrite what the spec changes:
-links (and what counts as one), images (rendered as links), a fence's language class, task
-references and checklist boxes. `render.render` sanitises whatever they write.
+links (and what counts as one), images (rendered as links, except a document's own uploaded ones
+that the caller resolved, see `images`), a fence's language class, task references and checklist
+boxes. `render.render` sanitises whatever they write.
 """
 
 import re
@@ -15,6 +16,7 @@ from markdown_it.token import Token
 from markdown_it.utils import EnvType, OptionsDict
 
 from .highlight import highlighted
+from .images import IMAGES, ImageInfo, image_id_of
 from .inline_text import inline_text
 from .links import LinkKind, classify_href
 
@@ -80,12 +82,28 @@ def link_close(
 def image(
     self: RendererHTML, tokens: Sequence[Token], idx: int, options: OptionsDict, env: EnvType
 ) -> str:
-    """Images are never rendered: a link with the alt text (the URL when there is none)."""
+    """A resolved `image:<id>` is an `<img>`. Every other image is never loaded: a link with the
+    alt text (the URL when there is none)."""
     token = tokens[idx]
     src = _href(token, 'src')
-    label = escapeHtml(inline_text(token.children or []) or src)
+    alt = inline_text(token.children or [])
+    found = image_id_of(src)
+    info = env.get(IMAGES, {}).get(found) if found is not None else None
+    if info is not None:
+        return _img(info, alt)
+    label = escapeHtml(alt or src)
     opening = None if _open_links(env) else _anchor_open(src, None, env)
     return f'{opening}{label}</a>' if opening else label
+
+
+def _img(info: ImageInfo, alt: str) -> str:
+    size = ''
+    if info.width and info.height and info.width > 0 and info.height > 0:
+        size = f' width="{int(info.width)}" height="{int(info.height)}"'
+    return (
+        f'<img src="{escapeHtml(info.url)}" alt="{escapeHtml(alt)}" loading="lazy" '
+        f'decoding="async"{size}>'
+    )
 
 
 def _language(token: Token) -> str:

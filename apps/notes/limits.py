@@ -22,3 +22,5 @@ PAGE_SIZE = 50
 MAX_REORDER_IDS = 500
 #: How much of a note's text a list row previews.
 EXCERPT_CHARS = 140
+#: The longest name of a note's image (issue #407).
+IMAGE_FILENAME_MAX = 255

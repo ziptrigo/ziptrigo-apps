@@ -62,3 +62,31 @@ class NoteTakenDownError(ValidationError):
 
     def __init__(self, message: str) -> None:
         super().__init__({NON_FIELD_ERRORS: message})
+
+
+class StorageNotConfiguredError(ValidationError):
+    """Images can't be used on this site: the `NOTES_*` storage settings aren't there (issue
+    #407). The API answers 503."""
+
+    MESSAGE = "Images aren't available on this site yet."
+
+    def __init__(self) -> None:
+        super().__init__(self.MESSAGE)
+
+
+class StorageFrozenError(ValidationError):
+    """The user's image storage is paused because the balance couldn't pay for it: no uploads,
+    downloads or copies of images until credits are added. Not the same as a *locked* note (an
+    unpaid renewal). The API answers 402."""
+
+    MESSAGE = 'Image storage is paused: top up your credits to add, view or copy images.'
+
+    def __init__(self) -> None:
+        super().__init__(self.MESSAGE)
+
+
+class ImageStorageError(ValidationError):
+    """The bucket refused or failed: nothing was changed, try again. The API answers 503."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)

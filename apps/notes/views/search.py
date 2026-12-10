@@ -36,7 +36,7 @@ from ..services.filters import QUERY_KEYS, UPDATED_RANGES
 from ..services.saved_filters import dropped_tag_count, stored_params
 from ..services.search import MAX_QUERY_CHARS, SCOPES
 from .common import limited, message_response, render_page, validation_lines
-from .lists import decorate, excerpt
+from .lists import count_images_to_copy, decorate, excerpt
 
 SEARCH_MSG = '#search-msg'
 #: What the "Shared" select offers: any note, or only the shared / the not shared ones.
@@ -155,9 +155,10 @@ def build_context(request: AuthenticatedHttpRequest, state: SearchState) -> dict
     except ValidationError as exc:
         context['error_lines'] = validation_lines(exc)
         return context
-    notes = page_obj.object_list
+    notes = list(page_obj.object_list)
     for note in notes:
         note.excerpt = excerpt(note)
+    count_images_to_copy(notes, user, context['duplicate_cost'])
     number = page_obj.number
     page_query = _page_query(params, saved, number)
     context.update(

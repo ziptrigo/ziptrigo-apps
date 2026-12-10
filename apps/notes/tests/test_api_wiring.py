@@ -41,7 +41,7 @@ def test_every_operation_is_tagged_notes():
 
 def test_every_route_needs_a_token(client):
     operations = notes_operations()
-    assert len(operations) == 32  # a new endpoint is a deliberate change here
+    assert len(operations) == 40  # a new endpoint is a deliberate change here
     for method, path in operations:
         url = re.sub(r'\{[a-z_]+\}', str(uuid.uuid4()), path)
         response = client.generic(method, url, data='{}', content_type='application/json')

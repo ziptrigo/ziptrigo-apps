@@ -24,4 +24,6 @@ urlpatterns = [
     re_path(rf'^n/{_CODE}/checklist/?$', views.shared_checklist, name='checklist'),
     re_path(rf'^n/{_CODE}/duplicate/?$', views.shared_duplicate, name='duplicate'),
     re_path(rf'^n/{_CODE}/report/?$', views.report_note, name='report'),
+    # The id is read by the view, so a malformed one is the same neutral page as any other.
+    re_path(rf'^n/{_CODE}/images/(?P<image_id>[^/]+)/?$', views.shared_image, name='image'),
 ]

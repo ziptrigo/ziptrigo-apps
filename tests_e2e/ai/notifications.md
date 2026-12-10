@@ -673,6 +673,17 @@ owner's session in another context; the bell empty of `Shared note` notices.
 | 2 | Delete the failed export from its page, then reopen the notice. | The notice stays (a record); its link is now a 404 page. |
 | 3 | A free export (price 0) that fails. | The body has no refund sentence. |
 
+### NOTIF-42 Notes: image storage paused
+
+**Purpose:** one in-app notice while the note images are paused, gone once they resume (issue #407).
+**Preconditions:** `qa.user` with a note that has an image (`notes.md` NOTES-35); the shell step of NOTES-39.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Run the shell step of NOTES-39, open the bell. | "Your note images are paused", body "Your credit balance couldn't cover the storage for the images in your notes. Nothing was deleted; the images are hidden until you add credits." It opens `/notes/settings/`. |
+| 2 | Add credits (admin: 100 credits to `qa.user`), open the bell again. | The notice is gone. |
+| 3 | Run NOTES-39 step 6. | No new notice. |
+
 ## Out of scope
 
 - Real inbound email to `todo+` addresses through SES (NOTIF-18 runs the same ingest on a local

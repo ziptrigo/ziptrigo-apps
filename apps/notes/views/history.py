@@ -13,7 +13,7 @@ from django.views.decorators.http import require_GET, require_POST
 from apps.accounts.http import AuthenticatedHttpRequest
 
 from ..models import NoteVersion
-from ..services import list_versions, restore_version
+from ..services import images, list_versions, restore_version
 from .common import limited, owned_note, render_page
 
 
@@ -57,6 +57,8 @@ def history_version(
             'version': version,
             'is_current': newest is not None and newest.pk == version.pk,
             'can_restore': not note.is_read_only,
+            # Images aren't versioned: an old version shows whichever of the note's still exist.
+            'image_resolver': images.owner_resolver(note),
         },
         nav='trash' if note.is_trashed else 'archived' if note.is_archived else 'notes',
     )

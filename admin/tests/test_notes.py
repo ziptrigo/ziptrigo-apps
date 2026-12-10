@@ -1196,3 +1196,237 @@ def test_a_validation_list_is_flattened(api):
     result = invoke('list', 'local')
 
     assert result.exit_code == 1 and 'limit: Input should be a valid integer' in flat(result)
+
+
+# -- Images (issue #407) -------------------------------------------------------------------------
+
+IMAGE_ID = '77777777-7777-7777-7777-777777777777'
+IMAGES = f'/notes/notes/{NOTE_ID}/images'
+STORE_URL = 'https://store.example.com/put'
+IMAGE: dict = {
+    'id': IMAGE_ID,
+    'note': NOTE_ID,
+    'filename': 'photo.png',
+    'size_bytes': 2048,
+    'content_type': 'image/png',
+    'width': 60,
+    'height': 40,
+    'reference': f'![photo](image:{IMAGE_ID})',
+    'used': True,
+    'created_at': '2026-11-10T09:00:00Z',
+    'shrink': None,
+}
+TICKET = {
+    'image_id': IMAGE_ID,
+    'url': STORE_URL,
+    'headers': {'x-amz-checksum-sha256': 'abc'},
+    'expires_in': 3600,
+}
+
+
+@pytest.fixture
+def photo(tmp_path):
+    path = tmp_path / 'photo.png'
+    path.write_bytes(b'picture bytes')
+    return path
+
+
+def upload_routes(api, complete=None):
+    api.on('post', IMAGES, FakeResponse(201, TICKET))
+    api.on('put', STORE_URL, FakeResponse(200))
+    api.on('post', f'{IMAGES}/{IMAGE_ID}/complete', complete or FakeResponse(200, IMAGE))
+
+
+class TestImages:
+    def test_list(self, api):
+        shrunk = {
+            **IMAGE,
+            'filename': '[bold]x[/]',
+            'used': False,
+            'shrink': {
+                'state': 'shrunk',
+                'reason': None,
+                'converted': True,
+                'from_bytes': 4096,
+                'to_bytes': 2048,
+                'at': '2026-11-10T09:00:00Z',
+                'original_kept_until': '2026-12-10T09:00:00Z',
+                'original_size_bytes': 4096,
+            },
+        }
+        api.on('get', IMAGES, FakeResponse(200, {'count': 1, 'results': [shrunk]}))
+
+        result = invoke('images', 'local', NOTE_ID)
+
+        assert result.exit_code == 0, result.output
+        assert '[bold]x[/]' in result.output and '60 x 40' in result.output
+        assert 'converted from HEIC' in flat(result)
+
+    def test_none(self, api):
+        api.on('get', IMAGES, FakeResponse(200, {'count': 0, 'results': []}))
+
+        assert 'This note has no images' in flat(invoke('images', 'local', NOTE_ID))
+
+    def test_add_uploads_without_the_token_to_storage(self, api, photo):
+        upload_routes(api)
+
+        result = invoke('image-add', 'local', NOTE_ID, str(photo))
+
+        assert result.exit_code == 0, result.output
+        [start] = api.requests('post', IMAGES)
+        assert start['json']['filename'] == 'photo.png' and start['json']['size'] == 13
+        assert 'shrink' not in start['json']
+        [put] = api.requests('put')
+        assert put['data'] == b'picture bytes' and put['headers'] == TICKET['headers']
+        assert IMAGE['reference'] in result.output
+        assert '1 of 1 added' in flat(result)
+
+    def test_no_shrink(self, api, photo):
+        upload_routes(api)
+
+        invoke('image-add', 'local', NOTE_ID, str(photo), '--no-shrink')
+
+        assert api.requests('post', IMAGES)[0]['json']['shrink'] is False
+
+    def test_insert_appends_with_the_version(self, api, photo):
+        upload_routes(api)
+        api.on('get', f'/notes/notes/{NOTE_ID}', FakeResponse(200, NOTE))
+        api.on('patch', f'/notes/notes/{NOTE_ID}', FakeResponse(200, {**NOTE, 'version': 4}))
+
+        result = invoke('image-add', 'local', NOTE_ID, str(photo), '--insert')
+
+        assert result.exit_code == 0, result.output
+        [patch_call] = api.requests('patch')
+        assert patch_call['json'] == {
+            'content': f'# Plan\n\n- [ ] one\n\n{IMAGE["reference"]}\n',
+            'base_version': 3,
+        }
+
+    def test_a_conflict_keeps_the_images(self, api, photo):
+        upload_routes(api)
+        api.on('get', f'/notes/notes/{NOTE_ID}', FakeResponse(200, NOTE))
+        api.on(
+            'patch',
+            f'/notes/notes/{NOTE_ID}',
+            FakeResponse(409, {'detail': 'Changed.', 'current_version': 5}),
+        )
+
+        result = invoke('image-add', 'local', NOTE_ID, str(photo), '--insert')
+
+        assert result.exit_code == 1
+        assert 'the note was not changed' in flat(result)
+        assert not api.requests('delete')
+
+    def test_a_refused_file_does_not_stop_the_rest(self, api, photo, tmp_path):
+        other = tmp_path / 'other.png'
+        other.write_bytes(b'more')
+        upload_routes(api)
+        api.on(
+            'post',
+            IMAGES,
+            [FakeResponse(400, {'detail': 'The image is too large.'}), FakeResponse(201, TICKET)],
+        )
+
+        result = invoke('image-add', 'local', NOTE_ID, str(photo), str(other))
+
+        assert result.exit_code == 1
+        assert 'too large' in flat(result) and '1 of 2 added' in flat(result)
+
+    @pytest.mark.parametrize('step', ['put', 'complete'])
+    def test_a_failed_upload_is_cancelled(self, api, photo, step):
+        upload_routes(api)
+        if step == 'put':
+            api.on('put', STORE_URL, FakeResponse(403))
+        else:
+            api.on(
+                'post',
+                f'{IMAGES}/{IMAGE_ID}/complete',
+                FakeResponse(400, {'detail': 'Only images.'}),
+            )
+        api.on('delete', f'{IMAGES}/{IMAGE_ID}', FakeResponse(204))
+
+        result = invoke('image-add', 'local', NOTE_ID, str(photo))
+
+        assert result.exit_code == 1
+        assert len(api.requests('delete')) == 1
+
+    def test_a_missing_file_stops_before_anything(self, api, tmp_path):
+        result = invoke('image-add', 'local', NOTE_ID, str(tmp_path / 'nope.png'))
+
+        assert result.exit_code == 1 and not api.calls
+
+    def test_delete_asks_and_says_it_is_used(self, api):
+        api.on('get', IMAGES, FakeResponse(200, {'count': 1, 'results': [IMAGE]}))
+        api.on('delete', f'{IMAGES}/{IMAGE_ID}', FakeResponse(204))
+
+        refused = invoke('image-delete', 'local', NOTE_ID, IMAGE_ID, input='n\n')
+
+        assert refused.exit_code == 1 and not api.writes()
+        assert 'It is used in the note' in flat(refused)
+        assert invoke('image-delete', 'local', NOTE_ID, IMAGE_ID, '--yes').exit_code == 0
+        assert len(api.requests('delete')) == 1
+
+    def test_delete_an_unknown_image(self, api):
+        api.on('get', IMAGES, FakeResponse(200, {'count': 0, 'results': []}))
+
+        result = invoke('image-delete', 'local', NOTE_ID, IMAGE_ID, '--yes')
+
+        assert result.exit_code == 1 and not api.writes()
+
+    @pytest.mark.parametrize(
+        'command, params',
+        [('image-download', None), ('download-original', {'original': 'true'})],
+    )
+    def test_download(self, api, tmp_path, monkeypatch, command, params):
+        class Stream(FakeResponse):
+            def iter_content(self, chunk_size):
+                yield b'abc'
+
+        api.on(
+            'get',
+            f'{IMAGES}/{IMAGE_ID}/url',
+            FakeResponse(200, {'url': STORE_URL, 'filename': 'photo.png', 'expires_in': 900}),
+        )
+        api.on('get', STORE_URL, Stream(200))
+
+        result = invoke(command, 'local', NOTE_ID, IMAGE_ID, '--out', str(tmp_path))
+
+        assert result.exit_code == 0, result.output
+        assert (tmp_path / 'photo.png').read_bytes() == b'abc'
+        assert not list(tmp_path.glob('.*.part'))
+        asked, fetched = api.requests('get')
+        assert asked.get('params') == params
+        assert 'headers' not in fetched  # the API token never goes to storage
+
+    def test_download_does_not_overwrite(self, api, tmp_path):
+        (tmp_path / 'photo.png').write_bytes(b'mine')
+        api.on(
+            'get',
+            f'{IMAGES}/{IMAGE_ID}/url',
+            FakeResponse(200, {'url': STORE_URL, 'filename': 'photo.png', 'expires_in': 900}),
+        )
+
+        result = invoke('image-download', 'local', NOTE_ID, IMAGE_ID, '--out', str(tmp_path))
+
+        assert result.exit_code == 1
+        assert (tmp_path / 'photo.png').read_bytes() == b'mine'
+
+    def test_shrink_and_undo(self, api):
+        api.on('post', f'{IMAGES}/{IMAGE_ID}/shrink', FakeResponse(200, IMAGE))
+        api.on('post', f'{IMAGES}/{IMAGE_ID}/shrink/undo', FakeResponse(200, IMAGE))
+
+        assert 'being shrunk' in flat(invoke('image-shrink', 'local', NOTE_ID, IMAGE_ID))
+        assert 'The original is back' in flat(
+            invoke('image-shrink-undo', 'local', NOTE_ID, IMAGE_ID)
+        )
+
+    def test_a_refusal_is_shown(self, api):
+        api.on(
+            'post',
+            f'{IMAGES}/{IMAGE_ID}/shrink',
+            FakeResponse(400, {'detail': 'This image is already shrunk.'}),
+        )
+
+        result = invoke('image-shrink', 'local', NOTE_ID, IMAGE_ID)
+
+        assert result.exit_code == 1 and 'already shrunk' in flat(result)

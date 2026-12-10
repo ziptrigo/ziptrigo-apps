@@ -55,6 +55,15 @@
 .dark .note-body a { color: rgb(var(--c-brand-300)); }
 .note-body hr { margin: 1rem 0; border-color: rgb(var(--c-gray-200)); }
 .dark .note-body hr { border-color: rgb(var(--c-gray-700)); }
+/* A note's own uploaded images (`![alt](image:<id>)`): never wider than the text. */
+.note-body img {
+    display: inline-block;
+    max-width: 100%;
+    height: auto;
+    border-radius: 0.5rem;
+    vertical-align: bottom;
+}
+
 .note-body .md-table { margin-bottom: 0.75rem; }
 .note-body table { border-collapse: collapse; }
 .note-body th { font-weight: 600; background: rgb(var(--c-gray-50)); }

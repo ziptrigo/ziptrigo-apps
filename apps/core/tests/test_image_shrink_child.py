@@ -371,3 +371,26 @@ class TestTheSettingsChecks:
         settings.DEBUG = False
 
         assert image_shrink_checks.check_image_shrink_child() == []
+
+
+@pytest.mark.parametrize('sandbox', [False, True])
+def test_force_always_makes_a_webp(settings, sandbox):
+    """A caller whose file must become a WebP (a HEIC, issue #407) gets one even when the file is
+    small and the result no smaller."""
+    settings.IMAGE_SHRINK_SANDBOX = sandbox
+    data = encode(Image.new('RGB', (8, 8), 'red'), 'PNG')
+
+    assert shrink_in_child(data).state == KEPT
+    forced = shrink_in_child(data, force=True)
+
+    assert forced.state == SHRUNK and forced.content_type == 'image/webp'
+    assert (forced.width, forced.height) == (8, 8)
+
+
+def test_force_does_not_override_a_refusal(settings):
+    settings.IMAGE_SHRINK_SANDBOX = False
+    out = io.BytesIO()
+    frames = [Image.new('RGB', (20, 20), color) for color in ('red', 'blue')]
+    frames[0].save(out, 'WEBP', save_all=True, append_images=frames[1:])
+
+    assert shrink_in_child(out.getvalue(), force=True).state == REFUSED

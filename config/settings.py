@@ -605,6 +605,22 @@ RATELIMIT_RULES: dict[str, tuple[int, int]] = {
     # a search scans the user's text columns with a regular expression, the one read that costs
     # real work. Saved-filter changes spend `NOTES_EDIT_USER`.
     'NOTES_SEARCH_USER': (60, 60),
+    # The images of notes (issue #407), per user, shared by the web and the API, as To-do's
+    # `TODO_UPLOAD_*`: `start` presigns an upload and creates a row, so it is bounded like a real
+    # multi-file upload; `complete` is a free S3 HEAD even for an object that never arrived, so it
+    # has its own looser rule, charged first.
+    'NOTES_UPLOAD_USER': (120, 60),
+    'NOTES_UPLOAD_COMPLETE_USER': (240, 60),
+    # Showing an image on the owner's pages (one `<img>` request per image each time a page or the
+    # preview is drawn, before the browser caches it) and downloading one: a redirect to a
+    # presigned URL, so loose, like `TODO_THUMBNAIL_USER`.
+    'NOTES_IMAGE_USER': (600, 60),
+    # The images of a shared note (`/n/<code>/images/<id>`), per IP, charged *before* the code is
+    # looked up. A page with 20 images is 20 hits, so much looser than `NOTES_VIEW_IP`.
+    'NOTES_IMAGE_IP': (600, 60),
+    # The Shrink button of a note's image: it queues one shrink on the `receipts` worker, so an
+    # hourly budget, like `TODO_SHRINK_USER`. Charged after every refusal that needs no write.
+    'NOTES_SHRINK_USER': (120, 3600),
     # -- world_time (issue #269): the World Time pages --
     # Every change (tabs, adding, renaming, removing and reordering locations, the home row): per
     # user. Each is a small row write; dragging rows is a burst of them.
@@ -1239,6 +1255,17 @@ W9_AWS_SECRET_ACCESS_KEY = os.getenv('W9_AWS_SECRET_ACCESS_KEY', '')
 # `w9-staging@ziptrigo.com` on staging. Not a required secret: the default is the production address.
 # Everything about it is off while the storage above isn't set up.
 W9_INBOUND_ADDRESS = os.getenv('W9_INBOUND_ADDRESS', 'w9@ziptrigo.com')
+# The images of notes (issue #407): S3 storage, the same per-environment app bucket as the other
+# products (every key is under `notes/`), through an IAM user scoped to that prefix (the `infra`
+# repo). **Optional, like W-9 Tracker's**: while `NOTES_S3_BUCKET` or either key is empty, images
+# are off (`apps.notes.services.storage.is_configured()`): the editor says so and every image
+# endpoint refuses; the rest of Notes works. In dev point `NOTES_S3_ENDPOINT_URL` at Floci.
+# `apps.notes.checks` warns (`notes.W001`) about a partial configuration.
+NOTES_S3_BUCKET = os.getenv('NOTES_S3_BUCKET', '')
+NOTES_S3_REGION = os.getenv('NOTES_S3_REGION', AWS_REGION)
+NOTES_S3_ENDPOINT_URL = os.getenv('NOTES_S3_ENDPOINT_URL') or None
+NOTES_AWS_ACCESS_KEY_ID = os.getenv('NOTES_AWS_ACCESS_KEY_ID', '')
+NOTES_AWS_SECRET_ACCESS_KEY = os.getenv('NOTES_AWS_SECRET_ACCESS_KEY', '')
 # The address tasks can be emailed to (issue #186): each user's is `todo+<code>@<this domain>`, and
 # SES drops those messages under `todo/inbound/` in the bucket above (the SES rule: the `infra`
 # repo, issue #185). `todo@ziptrigo.com` in production, `todo-staging@ziptrigo.com` on staging. Not
@@ -1410,6 +1437,7 @@ JAZZMIN_SETTINGS = {
         'w9.W9Account': 'fas fa-inbox',
         'w9.W9Settings': 'fas fa-sliders-h',
         'notes.Note': 'fas fa-note-sticky',
+        'notes.NoteImage': 'fas fa-image',
         'world_time.Tab': 'fas fa-earth-americas',
         'world_time.Event': 'fas fa-calendar-day',
         'world_time.City': 'fas fa-city',

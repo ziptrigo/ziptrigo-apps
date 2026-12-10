@@ -3,10 +3,19 @@
 from django.db.models import Count, Min
 
 from apps.accounts.models import User
-from apps.core.costs import CostSection, charge, credits_text, free, plural
+from apps.billing.services import get_storage_price_per_gb_per_day
+from apps.core.costs import (
+    CostSection,
+    charge,
+    credits_text,
+    free,
+    plural,
+    storage,
+    storage_usage,
+)
 from apps.core.datetime_format import format_date
 
-from ..models import Note, NotesSettings
+from ..models import Note, NotesAccount, NotesSettings
 
 
 def cost_section(user: User) -> CostSection:
@@ -35,6 +44,15 @@ def cost_section(user: User) -> CostSection:
             every,
             'Taken automatically on the renewal date.',
         ),
+        storage(
+            'Store images',
+            'The images added to your notes, trashed notes included, billed daily on top of the '
+            'note itself.',
+        ),
+        free(
+            'Shrink images',
+            'Images are made smaller to save storage; a HEIC is turned into a WebP.',
+        ),
         free('Tags, history, sharing, search and saved filters'),
     ]
 
@@ -59,10 +77,16 @@ def cost_section(user: User) -> CostSection:
     if locked:
         verb = 'is' if locked == 1 else 'are'
         usage.append(f'{plural(locked, "note")} {verb} locked until the renewal is paid.')
+    # Read, never created: opening this page doesn't make a Notes account.
+    account = NotesAccount.objects.filter(user=user).first()
+    if account is not None and account.stored_bytes:
+        usage.append(storage_usage(account.stored_bytes, get_storage_price_per_gb_per_day()))
+    if account is not None and account.is_frozen:
+        usage.append('Your note images are paused until you add credits.')
 
     return CostSection(
         lines=lines,
         usage=usage,
-        footnote="Out of credits: a note whose renewal can't be paid is locked (read-only) until "
-        'you top up.',
+        footnote="Out of credits: a note whose renewal can't be paid is locked (read-only), and "
+        'the images of your notes are hidden, until you top up.',
     )

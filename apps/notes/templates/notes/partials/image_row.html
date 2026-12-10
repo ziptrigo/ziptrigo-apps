@@ -1,0 +1,78 @@
+{% load datetime_format %}
+{% comment %} One image of the Images section: its thumbnail, name, size and shrink state, Copy reference, Download and Delete.
+   Needs `row` (`image`, `used`, `reference`, `shrink`, `thumbnail`), `note` and `images_frozen`. While a shrink is pending the
+   row asks for itself again every 3 seconds. {% endcomment %}
+<li id="image-{{ row.image.pk }}" data-image-row class="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-start"
+    {% if row.shrink.poll_url %}hx-get="{{ row.shrink.poll_url }}" hx-trigger="load delay:3s" hx-target="this" hx-swap="outerHTML"{% endif %}>
+    <div class="flex h-20 w-24 flex-shrink-0 items-center justify-center overflow-hidden rounded-lg bg-gray-100 dark:bg-gray-700">
+        {% if row.thumbnail %}
+        <img src="{{ row.thumbnail }}" alt="" loading="lazy" decoding="async" class="h-full w-full object-contain">
+        {% else %}
+        <i class="fas fa-image text-xl text-gray-400" aria-hidden="true"></i>
+        {% endif %}
+    </div>
+    <div class="min-w-0 flex-1">
+        <p class="truncate text-sm font-medium text-gray-900 dark:text-gray-100">{{ row.image.filename }}</p>
+        <p class="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+            <span>{{ row.image.size_bytes|filesizeformat }}</span>
+            {% if not row.used %}<span data-unused class="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-800 dark:bg-amber-900 dark:text-amber-100">Not used in the note</span>{% endif %}
+        </p>
+        {% with shrink=row.shrink %}
+        {% if shrink %}
+        <div data-shrink="{{ shrink.state }}" class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-600 dark:text-gray-400">
+            {% if shrink.state == 'pending' %}
+            <span role="status"><i class="fas fa-spinner fa-spin mr-1" aria-hidden="true"></i>{% if row.image.content_type == 'image/heic' %}Converting this HEIC image&hellip;{% else %}Shrinking this image&hellip;{% endif %}{% if shrink.poll_gave_up %} Reload the page in a moment.{% endif %}</span>
+            {% elif shrink.unconverted_heic %}
+            <span>{% if shrink.state == 'failed' %}Couldn't convert this image.{% else %}Not converted{% if shrink.reason %}: {{ shrink.reason }}{% endif %}.{% endif %} A browser can't show HEIC, so the note shows its description. The file still counts toward your storage; delete it if you don't need it.</span>
+            {% elif shrink.state == 'shrunk' %}
+            <span>{% if shrink.converted %}Converted from HEIC to WebP ({{ shrink.from_bytes|filesizeformat }} to {{ shrink.to_bytes|filesizeformat }}).{% else %}Shrunk from {{ shrink.from_bytes|filesizeformat }} to {{ shrink.to_bytes|filesizeformat }}.{% endif %}{% if shrink.kept_until %} The original is kept until {{ shrink.kept_until|fdate }}.{% endif %}</span>
+            {% elif shrink.state == 'kept' %}
+            <span>Already as small as it gets.</span>
+            {% elif shrink.state == 'refused' %}
+            <span>Not shrunk{% if shrink.reason %}: {{ shrink.reason }}{% endif %}.</span>
+            {% elif shrink.state == 'failed' %}
+            <span>Couldn't shrink this image.</span>
+            {% endif %}
+            {% if shrink.original_url %}
+            <a href="{{ shrink.original_url }}" class="text-sage-600 dark:text-sage-300 underline rounded-md">Download original</a>
+            {% endif %}
+            {% if shrink.can_undo %}
+            <form method="post" action="{% url 'notes:image-shrink-undo' note.pk row.image.pk %}"
+                  hx-post="{% url 'notes:image-shrink-undo' note.pk row.image.pk %}" hx-target="#note-images" hx-swap="outerHTML" hx-disabled-elt="find button">
+                {% csrf_token %}
+                <button type="submit" aria-label="Undo the shrink of {{ row.image.filename }}" class="text-sage-600 dark:text-sage-300 underline rounded-md">Undo shrink</button>
+            </form>
+            {% endif %}
+            {% if shrink.can_shrink %}
+            <form method="post" action="{% url 'notes:image-shrink' note.pk row.image.pk %}"
+                  hx-post="{% url 'notes:image-shrink' note.pk row.image.pk %}" hx-target="#note-images" hx-swap="outerHTML" hx-disabled-elt="find button">
+                {% csrf_token %}
+                <button type="submit" aria-label="{% if shrink.unconverted_heic %}Convert{% else %}Shrink{% endif %} {{ row.image.filename }}" class="text-sage-600 dark:text-sage-300 underline rounded-md">{% if shrink.unconverted_heic %}Convert{% else %}Shrink{% endif %}</button>
+            </form>
+            {% endif %}
+        </div>
+        {% endif %}
+        {% endwith %}
+    </div>
+    <div class="flex flex-shrink-0 flex-wrap items-center gap-2">
+        <div x-data="copyText">
+            <span x-ref="text" class="hidden" aria-hidden="true">{{ row.reference }}</span>
+            <button type="button" @click="copy()" aria-label="Copy the reference of {{ row.image.filename }}"
+                    class="btn inline-flex items-center px-3 py-1 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors">
+                <i data-copy-icon class="fas mr-2" :class="copied ? 'fa-check' : 'fa-copy'" aria-hidden="true"></i>
+                <span x-text="copied ? 'Copied' : 'Copy reference'">Copy reference</span></button>
+        </div>
+        {% if images_available and not images_frozen %}
+        <a href="{% url 'notes:image-download' note.pk row.image.pk %}" aria-label="Download {{ row.image.filename }}"
+           class="btn inline-flex items-center px-3 py-1 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors">
+            <i class="fas fa-download mr-2" aria-hidden="true"></i>Download</a>
+        {% endif %}
+        <button type="button" @click="show($el)"
+                data-url="{% url 'notes:image-delete' note.pk row.image.pk %}" data-title="Delete this image?"
+                data-body="{% if row.used %}It is used in the note; it will show as its description instead. This can't be undone.{% else %}Delete {{ row.image.filename }}? This can't be undone.{% endif %}"
+                data-label="Delete image" aria-label="Delete {{ row.image.filename }}"
+                class="btn p-2 rounded-full text-red-600 dark:text-red-400 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors" title="Delete">
+            <i class="fas fa-trash" aria-hidden="true"></i>
+        </button>
+    </div>
+</li>

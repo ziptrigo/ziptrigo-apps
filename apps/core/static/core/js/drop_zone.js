@@ -1,6 +1,6 @@
 /*
  * Drag & drop target for files *and* folders, shared by the templates `file_transfer/send.html`,
- * `file_transfer/anon_send.html` and `receipts/upload.html`.
+ * `file_transfer/anon_send.html`, `receipts/upload.html`, To-do's attachments and the note editor.
  * Loaded as a classic script before the page script, so `initDropZone` is a global.
  */
 
@@ -11,8 +11,11 @@
  *
  * `options.onEmpty` runs when a drop yields no files at all (an empty folder, or one that could
  * not be read); by default it alerts the user.
+ * `options.filesOnly`: leave a drag that carries no files to the browser, for a zone that holds a
+ * text field (dragging selected text inside it must still move it).
  */
 function initDropZone(zoneEl, onFiles, options) {
+    const filesOnly = !!(options && options.filesOnly);
     const onEmpty = (options && options.onEmpty) || function () {
         alert('No files found in what you dropped (an empty folder, or one that could not be read).');
     };
@@ -61,6 +64,7 @@ function initDropZone(zoneEl, onFiles, options) {
         setActive(true);
     });
     zoneEl.addEventListener('dragover', function (e) {
+        if (filesOnly && !hasFiles(e)) return;
         e.preventDefault();
         if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
     });
@@ -69,6 +73,7 @@ function initDropZone(zoneEl, onFiles, options) {
         if (depth === 0) setActive(false);
     });
     zoneEl.addEventListener('drop', async function (e) {
+        if (filesOnly && !hasFiles(e)) return;
         e.preventDefault();
         depth = 0;
         setActive(false);

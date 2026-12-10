@@ -5,14 +5,18 @@ Notes CLI
 Command line interface for the Notes JWT API (`/api/notes/`, issue #260), on the model of
 `admin/todo.py` and `admin/shorturl.py`: log in, add notes from a file or from standard input,
 list and search them, read one (its Markdown on standard output, so it pipes into a file), edit
-it, archive, trash, restore, duplicate and download it, read and restore its earlier versions,
-share it with a link, manage tags and run saved filters.
+it, archive, trash, restore, duplicate and download it, add images to it (and shrink, download or
+delete them), read and restore its earlier versions, share it with a link, manage tags and run
+saved filters.
 
 A note is addressed by its id (shown by `list`). The first 5 notes are free; the rest cost credits
 and are renewed every year. Commands that can charge say so and ask first (`--yes` skips the
 question and then accepts whatever it costs).
 """
 
+import base64
+import hashlib
+import mimetypes
 import re
 import sys
 from datetime import date, datetime
@@ -27,6 +31,7 @@ from rich.text import Text
 
 from .utils import (
     EnvironmentAnnotation,
+    NetworkError,
     api_error_text,
     api_request,
     api_url,
@@ -56,6 +61,16 @@ YesAnnotation = Annotated[
     ),
 ]
 NoteAnnotation = Annotated[str, typer.Argument(help='The note id (shown by `list`).')]
+ImageAnnotation = Annotated[str, typer.Argument(help='The image id (shown by `images`).')]
+OutAnnotation = Annotated[
+    Path | None,
+    typer.Option('--out', '-o', help='Where to save it: a file, or a folder (default: here).'),
+]
+ForceAnnotation = Annotated[bool, typer.Option('--force', help='Overwrite an existing file.')]
+
+# An image is one request each way, so a slow connection gets a long while.
+FILE_TIMEOUT_SECONDS = 600
+DOWNLOAD_CHUNK_BYTES = 64 * 1024
 
 VIEWS = ('active', 'archived', 'trash', 'all')
 SORTS = ('manual', 'updated', 'created', 'title')
@@ -305,6 +320,7 @@ def _print_note_header(note: dict) -> None:
         ('Updated', note['updated_at']),
         ('Billing', 'free' if note['is_free'] else f'renews by {_day(note["paid_through"])}'),
         ('Flags', _flags(note)),
+        ('Images', str(note['image_count']) if note.get('image_count') else ''),
     ]
     if note['deleted_at']:
         cost = note.get('restore_cost')
@@ -605,8 +621,9 @@ def notes_duplicate(
     yes: YesAnnotation = False,
 ):
     """
-    Copy a note (its content, no tags) as "TITLE (copy)". A new note like any other: free while a
-    slot is open, else its price is shown and confirmed first.
+    Copy a note (its content and the images it shows, no tags) as "TITLE (copy)". A new note like
+    any other: free while a slot is open, else its price is shown and confirmed first. The copied
+    images count toward your storage.
 
     Example:
         notes duplicate local 1b6e2f4a-...
@@ -660,6 +677,385 @@ def notes_download(
         partial.unlink(missing_ok=True)
         raise _fail(f'Could not write {target}: {e}') from e
     _say(f'Wrote {target} ({len(note["content"].encode("utf-8")):,} bytes).')
+
+
+# -- Commands: images ----------------------------------------------------------------------------
+
+_SHRINK_REASONS = {
+    'animated': 'it is animated',
+    'too_many_pixels': 'it has too many pixels',
+    'unsupported': 'this kind of image cannot be shrunk',
+    'unreadable': 'it could not be read',
+    'unsupported_mode': 'its colour format is not supported',
+    'too_complex': 'it is too large or complex',
+}
+
+
+def _size_text(size: int) -> str:
+    """`884 B`, `12.3 MB` (1,024-based, like the website)."""
+    value = float(size)
+    for unit in ('B', 'KB', 'MB'):
+        if value < 1024:
+            return f'{int(value)} B' if unit == 'B' else f'{value:.1f} {unit}'
+        value /= 1024
+    return f'{value:.1f} GB'
+
+
+def _shrink_text(shrink: dict | None) -> str:
+    """What shrinking an image came to, in words; empty for an image never tried."""
+    if not shrink:
+        return ''
+    state = shrink['state']
+    if state == 'shrunk':
+        before, after = shrink.get('from_bytes'), shrink.get('to_bytes')
+        text = 'converted from HEIC' if shrink.get('converted') else 'shrunk'
+        if before is not None and after is not None:
+            text += f' from {_size_text(before)} to {_size_text(after)}'
+        if shrink.get('original_kept_until'):
+            text += f'; original kept until {shrink["original_kept_until"][:10]}'
+        return text
+    if state == 'refused':
+        why = _SHRINK_REASONS.get(shrink.get('reason') or '', '')
+        return f'cannot be shrunk ({why})' if why else 'cannot be shrunk'
+    return {
+        'pending': 'waiting to be shrunk',
+        'kept': 'left as it was (it would come out no smaller)',
+        'failed': 'could not be shrunk (try `image-shrink`)',
+        'undone': 'shrink undone',
+    }.get(state, state)
+
+
+class UploadFailed(Exception):
+    """One image's upload failed; the message says why. The batch carries on with the next."""
+
+
+def _cancel_upload(note_id: str, image_id: str) -> None:
+    """Best effort: delete an upload that will not be completed, so it stops counting toward the
+    note's cap (the server removes it after 24 hours anyway)."""
+    try:
+        response = api_request(
+            'delete',
+            api_url(f'/notes/notes/{note_id}/images/{image_id}'),
+            headers=get_headers(CLI),
+            exit_on_error=False,
+        )
+    except NetworkError as e:
+        logger.warning(escape(f'Could not cancel the upload {image_id}: {e}'))
+        return
+    if not response.ok and response.status_code != 404:  # 404: the server already discarded it
+        logger.warning(
+            escape(f'Could not cancel the upload {image_id}: {_error_message(response)}')
+        )
+
+
+def _upload_image(note_id: str, path: Path, *, shrink: bool | None) -> dict:
+    """Add one image: ask for a presigned URL, `PUT` the bytes to it with the headers the API
+    returned (never the API token), then complete. Returns the image.
+
+    Raises:
+        UploadFailed: the file couldn't be read, the API refused it, or the `PUT` failed.
+        NetworkError: the API couldn't be reached.
+    """
+    headers = get_headers(CLI)
+    try:
+        data = path.read_bytes()
+    except OSError as e:
+        raise UploadFailed(f'could not read it: {e}') from e
+    payload = {
+        'filename': path.name,
+        'size': len(data),
+        'content_type': mimetypes.guess_type(path.name)[0] or '',
+        'checksum_sha256': base64.b64encode(hashlib.sha256(data).digest()).decode(),
+        **({'shrink': shrink} if shrink is not None else {}),
+    }
+    start = api_request(
+        'post',
+        api_url(f'/notes/notes/{note_id}/images'),
+        json=payload,
+        headers=headers,
+        exit_on_error=False,
+    )
+    if not start.ok:
+        raise UploadFailed(_error_message(start))
+    ticket = start.json()
+    image_id = ticket['image_id']
+    try:
+        put = api_request(
+            'put',
+            ticket['url'],
+            data=data,
+            headers=ticket['headers'],
+            timeout=FILE_TIMEOUT_SECONDS,
+            exit_on_error=False,
+        )
+    except NetworkError as e:
+        _cancel_upload(note_id, image_id)
+        raise UploadFailed(f'upload failed: {e}') from e
+    if not put.ok:
+        _cancel_upload(note_id, image_id)
+        raise UploadFailed(f'the upload to storage failed ({put.status_code})')
+    try:
+        complete = api_request(
+            'post',
+            api_url(f'/notes/notes/{note_id}/images/{image_id}/complete'),
+            headers=headers,
+            exit_on_error=False,
+        )
+    except NetworkError:
+        _cancel_upload(note_id, image_id)
+        raise
+    if not complete.ok:
+        _cancel_upload(note_id, image_id)
+        raise UploadFailed(_error_message(complete))
+    return complete.json()
+
+
+def _find_image(note_id: str, image_id: str) -> dict:
+    for image in _call('get', f'/notes/{note_id}/images')['results']:
+        if image['id'] == image_id.strip().lower():
+            return image
+    raise _fail(f'The note has no image {image_id}. See `images`.')
+
+
+@app.command(name='images')
+def notes_images(environment: EnvironmentAnnotation, note_id: NoteAnnotation):
+    """
+    List a note's images.
+
+    Example:
+        notes images local 1b6e2f4a-...
+    """
+    select_environment(environment)
+    images = _call('get', f'/notes/{note_id}/images')['results']
+    if not images:
+        _say('This note has no images. Add one with `image-add`.')
+        return
+    table = Table(title='Images')
+    table.add_column('Name', overflow='fold')
+    table.add_column('Size', justify='right', style='magenta', no_wrap=True)
+    table.add_column('Pixels', no_wrap=True)
+    table.add_column('In the text', no_wrap=True)
+    table.add_column('Shrink', overflow='fold')
+    table.add_column('ID', style='cyan', no_wrap=True, min_width=36)
+    for image in images:
+        width, height = image['width'], image['height']
+        table.add_row(
+            Text(image['filename']),
+            _size_text(image['size_bytes']),
+            f'{width} x {height}' if width and height else '',
+            'yes' if image['used'] else 'no',
+            _shrink_text(image['shrink']),
+            image['id'],
+        )
+    _console().print(table)
+
+
+@app.command(name='image-add')
+def notes_image_add(
+    environment: EnvironmentAnnotation,
+    note_id: NoteAnnotation,
+    paths: list[Path] = typer.Argument(..., help='The images (JPEG, PNG, WebP, GIF or HEIC).'),
+    no_shrink: bool = typer.Option(
+        False,
+        '--no-shrink',
+        help='Do not shrink them after the upload (a HEIC is still converted to WebP). By default '
+        'your account setting decides.',
+    ),
+    insert: bool = typer.Option(
+        False, '--insert', help="Add each image's reference at the end of the note."
+    ),
+):
+    """
+    Add images to a note: each goes straight to storage, then is verified. Prints the Markdown
+    that shows each one; with --insert it is added to the end of the note. A file that fails
+    doesn't stop the rest (the exit code is non-zero if any did). Images are billed as storage.
+
+    Example:
+        notes image-add local 1b6e2f4a-... photo.jpg diagram.png --insert
+    """
+    select_environment(environment)
+    get_headers(CLI)  # not logged in: say so before reading any file
+    for path in paths:
+        if not path.is_file():
+            raise _fail(f'Not a file: {path}')
+
+    added: list[dict] = []
+    failed = 0
+    for path in paths:
+        try:
+            image = _upload_image(note_id, path, shrink=False if no_shrink else None)
+        except (UploadFailed, NetworkError) as e:
+            failed += 1
+            logger.error(escape(f'{path.name}: {e}'))
+            continue
+        added.append(image)
+        note = _shrink_text(image.get('shrink'))
+        _say(f'{path.name}: added as {image["id"]}' + (f' ({note})' if note else ''))
+        _say(image['reference'])
+
+    if added and insert:
+        _insert(note_id, [image['reference'] for image in added])
+    _say(f'{len(added)} of {len(paths)} added.')
+    if failed:
+        raise typer.Exit(1)
+
+
+def _insert(note_id: str, references: list[str]) -> None:
+    """Append the references to the note, on lines of their own, sending the version read so a
+    note changed meanwhile is refused rather than overwritten."""
+    note = _call('get', f'/notes/{note_id}')
+    content = note['content'].rstrip('\n')
+    content = '\n\n'.join([*([content] if content else []), *references]) + '\n'
+    response = _request(
+        'patch',
+        f'/notes/{note_id}',
+        json={'content': content, 'base_version': note['version']},
+    )
+    if not response.ok:
+        raise _fail(
+            f'The images were added, but the note was not changed: {_error_message(response)} '
+            'Put the lines above in the note yourself.'
+        )
+    _say(f'Added to the note (version {response.json()["version"]}).')
+
+
+def _save_image(note_id: str, image_id: str, out: Path | None, force: bool, original: bool):
+    """Download an image (or its original) to a `.part` file next to the target, renamed into
+    place only when complete."""
+    params = {'original': 'true'} if original else None
+    link = _call('get', f'/notes/{note_id}/images/{image_id}/url', params=params)
+    name = Path(link['filename'].replace('\\', '/')).name or 'image'
+    target = out if out is not None else Path(name)
+    if target.is_dir():
+        target = target / name
+    if not target.parent.is_dir():
+        raise _fail(f'Not a folder: {target.parent}')
+    if target.exists() and not force:
+        raise _fail(f'{target} already exists. Use --force to overwrite it.')
+
+    import requests
+
+    # The presigned URL carries its own authorisation: the API token is never sent to storage.
+    response = api_request('get', link['url'], stream=True, timeout=FILE_TIMEOUT_SECONDS)
+    try:
+        if not response.ok:
+            raise _fail(f'The download failed ({response.status_code}).')
+        partial = target.with_name(f'.{target.name}.part')
+        size = 0
+        try:
+            with partial.open('wb') as fh:
+                for chunk in response.iter_content(chunk_size=DOWNLOAD_CHUNK_BYTES):
+                    fh.write(chunk)
+                    size += len(chunk)
+            partial.replace(target)
+        except (requests.exceptions.RequestException, OSError) as e:
+            partial.unlink(missing_ok=True)
+            raise _fail(f'Download failed, nothing written to {target}: {e}') from e
+        except BaseException:
+            partial.unlink(missing_ok=True)
+            raise
+    finally:
+        response.close()
+    _say(f'Wrote {target} ({size:,} bytes).')
+
+
+@app.command(name='image-download')
+def notes_image_download(
+    environment: EnvironmentAnnotation,
+    note_id: NoteAnnotation,
+    image_id: ImageAnnotation,
+    out: OutAnnotation = None,
+    force: ForceAnnotation = False,
+):
+    """
+    Download an image of a note.
+
+    Example:
+        notes image-download local 1b6e2f4a-... 7c9e6679-... --out ./photo.webp
+    """
+    select_environment(environment)
+    _save_image(note_id, image_id, out, force, original=False)
+
+
+@app.command(name='download-original')
+def notes_download_original(
+    environment: EnvironmentAnnotation,
+    note_id: NoteAnnotation,
+    image_id: ImageAnnotation,
+    out: OutAnnotation = None,
+    force: ForceAnnotation = False,
+):
+    """
+    Download the original of an image that was shrunk, while it is still kept.
+
+    Example:
+        notes download-original local 1b6e2f4a-... 7c9e6679-... --out ./photo.jpg
+    """
+    select_environment(environment)
+    _save_image(note_id, image_id, out, force, original=True)
+
+
+@app.command(name='image-delete')
+def notes_image_delete(
+    environment: EnvironmentAnnotation,
+    note_id: NoteAnnotation,
+    image_id: ImageAnnotation,
+    yes: YesAnnotation = False,
+):
+    """
+    Delete an image from a note. The text is not changed: where it showed the image it shows its
+    description instead.
+
+    Example:
+        notes image-delete local 1b6e2f4a-... 7c9e6679-...
+    """
+    select_environment(environment)
+    image = _find_image(note_id, image_id)
+    used = ' It is used in the note; it will show as its description instead.'
+    _confirm(
+        f'Delete {image["filename"]}?{used if image["used"] else ""} This cannot be undone.', yes
+    )
+    _call('delete', f'/notes/{note_id}/images/{image["id"]}')
+    _say(f'Deleted {image["filename"]}.')
+
+
+@app.command(name='image-shrink')
+def notes_image_shrink(
+    environment: EnvironmentAnnotation,
+    note_id: NoteAnnotation,
+    image_id: ImageAnnotation,
+):
+    """
+    Shrink an image to save storage (free): a WebP of at most 2000 px, made on the server in a
+    moment. The original is kept for a while: `download-original` saves it, `image-shrink-undo`
+    puts it back.
+
+    Example:
+        notes image-shrink local 1b6e2f4a-... 7c9e6679-...
+    """
+    select_environment(environment)
+    image = _call('post', f'/notes/{note_id}/images/{image_id}/shrink')
+    _say(
+        f'{image["filename"]} is being shrunk. Run `notes images {environment} {note_id}` in a '
+        'moment to see the result.'
+    )
+
+
+@app.command(name='image-shrink-undo')
+def notes_image_shrink_undo(
+    environment: EnvironmentAnnotation,
+    note_id: NoteAnnotation,
+    image_id: ImageAnnotation,
+):
+    """
+    Put the original of a shrunk image back, while it is still kept.
+
+    Example:
+        notes image-shrink-undo local 1b6e2f4a-... 7c9e6679-...
+    """
+    select_environment(environment)
+    image = _call('post', f'/notes/{note_id}/images/{image_id}/shrink/undo')
+    _say(f'The original is back: {image["filename"]} ({_size_text(image["size_bytes"])}).')
 
 
 # -- Commands: versions --------------------------------------------------------------------------

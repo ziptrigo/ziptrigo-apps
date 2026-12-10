@@ -12,7 +12,36 @@ from django.utils import timezone as dj_timezone
 from apps.billing.services import add_credits
 
 from ..models import NotesSettings
+from ..services import shrinking, storage
 from .factories import make_user
+from .fakes import FakeNotesStorage
+
+
+@pytest.fixture(autouse=True)
+def fake_storage(monkeypatch) -> FakeNotesStorage:
+    """No test reaches S3: the process-wide storage of the images is an in-memory fake."""
+    fake = FakeNotesStorage()
+    monkeypatch.setattr(storage, '_storage', fake)
+    return fake
+
+
+@pytest.fixture
+def unconfigured(monkeypatch, settings):
+    """A site without image storage: no storage instance and no `NOTES_*` settings."""
+    monkeypatch.setattr(storage, '_storage', None)
+    settings.NOTES_S3_BUCKET = ''
+    settings.NOTES_AWS_ACCESS_KEY_ID = ''
+    settings.NOTES_AWS_SECRET_ACCESS_KEY = ''
+
+
+@pytest.fixture(autouse=True)
+def _no_auto_shrink(request, monkeypatch):
+    """Shrinking an image after its upload is off for every test unless it is marked
+    `@pytest.mark.auto_shrink`: it changes a file's key, name, type and size, which tests about
+    something else check. The shrink itself (by hand, or by calling the service) is always
+    available."""
+    if request.node.get_closest_marker('auto_shrink') is None:
+        monkeypatch.setattr(shrinking, 'wanted', lambda requested, content_type: False)
 
 
 @pytest.fixture

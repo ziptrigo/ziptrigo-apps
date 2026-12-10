@@ -53,6 +53,10 @@ class Note(models.Model):
     user_id: uuid.UUID
     # Set by `views.lists` on the notes a list shows (not stored).
     excerpt: str
+    #: How many images a duplicate would copy, for the list's "Duplicate" dialog.
+    copy_image_count: int
+    #: The reverse accessor of `NoteImage.note`.
+    images: ClassVar['models.Manager']
     # Set by `services.search` on the notes a search shows (not stored): which field matched
     # (`title`, `content`, or `''`) and a highlighted snippet of the normalised text.
     search_field: str

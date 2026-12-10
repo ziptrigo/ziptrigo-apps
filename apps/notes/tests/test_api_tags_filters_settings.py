@@ -196,6 +196,19 @@ class TestSettings:
             'renewal_days': 365,
             'next_note_cost': 0,
             'trash_days': 30,
+            'images_available': True,
+            'storage_paused': False,
+            'max_image_bytes': 20 * 1024 * 1024,
+            'max_images_per_note': 50,
+            'allowed_image_types': [
+                'image/jpeg',
+                'image/png',
+                'image/webp',
+                'image/gif',
+                'image/heic',
+            ],
+            'shrink_new_images': True,
+            'original_retention_days': 30,
         }
 
     def test_the_next_note_costs_when_the_slots_are_full(self, client, auth, funded_user):

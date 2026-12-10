@@ -1,5 +1,5 @@
-"""The emails Notes sends, always to the account owner (issue #260): "some of your notes are
-locked" and "your notes renew soon".
+"""The emails Notes sends, always to the account owner: "some of your notes are locked" and "your
+notes renew soon" (issue #260), and "your note images are paused" (issue #407).
 
 `django.tasks` tasks on the `default` queue, queued with `enqueue_after_commit` and taking plain
 ids and numbers (see `apps/todo/services/emails.py`). Both bodies are rendered from templates
@@ -16,6 +16,7 @@ from uuid import UUID
 from django.conf import settings
 from django.db.models import Min
 from django.tasks import task
+from django.template.defaultfilters import filesizeformat
 from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
@@ -25,13 +26,14 @@ from apps.billing.services import credits_url, get_balance
 from apps.core.datetime_format import utc_date_time
 from apps.core.services.email import send_email
 
-from ..models import Note, NotesSettings
+from ..models import Note, NotesAccount, NotesSettings
 from .notices import TITLE_CUT
 
 logger = logging.getLogger(__name__)
 
 LOCKED_SUBJECT = 'Some of your notes are locked'
 WARNING_SUBJECT = 'Your notes renew soon'
+STORAGE_PAUSED_SUBJECT = 'Your note images are paused'
 #: Notes named in the locked email; the rest are counted.
 MAX_LISTED = 20
 
@@ -132,4 +134,30 @@ def send_renewal_warning_email(
         subject=WARNING_SUBJECT,
         text_body=render_to_string('notes/emails/renewal_warning.txt', context),
         html_body=render_to_string('notes/emails/renewal_warning.html', context),
+    )
+
+
+@task(queue_name='default')
+def send_storage_paused_email(user_id: str) -> None:
+    """ "Your note images are paused": the daily storage charge of the images couldn't be paid.
+    Nothing to say once the account is unfrozen again."""
+    from .metering import daily_storage_cost  # metering imports this module
+
+    user = _confirmed_user(user_id)
+    if user is None:
+        return
+    account = NotesAccount.objects.filter(user=user).first()
+    if account is None or account.frozen_at is None:
+        return
+    context = {
+        'stored': filesizeformat(account.stored_bytes),
+        'daily_cost': daily_storage_cost(account.stored_bytes),
+        'top_up_url': credits_url('history', absolute=True),
+        'settings_url': _absolute('notes:settings'),
+    }
+    send_email(
+        to=user.email,
+        subject=STORAGE_PAUSED_SUBJECT,
+        text_body=render_to_string('notes/emails/storage_paused.txt', context),
+        html_body=render_to_string('notes/emails/storage_paused.html', context),
     )

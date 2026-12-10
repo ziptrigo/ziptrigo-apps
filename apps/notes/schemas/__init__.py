@@ -7,6 +7,14 @@ from .filter import (
     NoteFilterSchema,
     NoteFilterUpdateSchema,
 )
+from .image import (
+    NoteImageListSchema,
+    NoteImageSchema,
+    NoteImageShrinkSchema,
+    NoteImageUploadStartSchema,
+    NoteImageUploadTicketSchema,
+    NoteImageUrlSchema,
+)
 from .link import NoteLinkCreateSchema, NoteLinkSchema, NoteLinkUpdateSchema
 from .note import (
     NoteChecklistSchema,
@@ -19,7 +27,7 @@ from .note import (
     NoteSchema,
     NoteUpdateSchema,
 )
-from .settings import NoteSettingsSchema
+from .settings import NoteSettingsSchema, NoteSettingsUpdateSchema
 from .tag import (
     NoteTagCreateSchema,
     NoteTagOrderSchema,
@@ -38,6 +46,12 @@ __all__ = [
     'NoteFilterParamsSchema',
     'NoteFilterSchema',
     'NoteFilterUpdateSchema',
+    'NoteImageListSchema',
+    'NoteImageSchema',
+    'NoteImageShrinkSchema',
+    'NoteImageUploadStartSchema',
+    'NoteImageUploadTicketSchema',
+    'NoteImageUrlSchema',
     'NoteLinkCreateSchema',
     'NoteLinkSchema',
     'NoteLinkUpdateSchema',
@@ -48,6 +62,7 @@ __all__ = [
     'NoteUpdateSchema',
     'NoteReorderSchema',
     'NoteSettingsSchema',
+    'NoteSettingsUpdateSchema',
     'NoteTagCreateSchema',
     'NoteTagOrderSchema',
     'NoteTagRefSchema',
