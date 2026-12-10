@@ -1,3 +1,4 @@
+from .images import ShrinkSettingsForm
 from .links import LinkForm
 from .note import ChecklistForm, NoteForm, PreviewForm, TagsForm
 from .report import ReportForm
@@ -9,6 +10,7 @@ __all__ = [
     'NoteForm',
     'PreviewForm',
     'ReportForm',
+    'ShrinkSettingsForm',
     'TagForm',
     'TagsForm',
 ]

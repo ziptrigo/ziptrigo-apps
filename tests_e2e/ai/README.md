@@ -23,7 +23,7 @@ One file per area, plus the preflight that runs before any of them:
 | [`vendors.md`](vendors.md) | The shared Vendors pages (`/vendors/`, a vendor's page), the account menu's Vendors item, the `from` back link, W-9 Tracker's column, tab and card (VEND-14 to VEND-16), the shared JWT API and the `inv vendors` CLI (VEND-19, VEND-20); run VEND-01 to VEND-07 inside `receipts.md`'s chain |
 | [`short_url.md`](short_url.md) | Short links: dashboard, editor and costs, `/s/<code>` redirect and neutral page, password, preview and reports, stats, blocked domains, takedown |
 | [`todo.md`](todo.md) | To-do: views, tasks, subtasks, labels, repeats, comments, attachments, reminders, search and filters, settings, credits |
-| [`notes.md`](notes.md) | Notes: the lists, the editor with its live preview and conflict panel, history, tags, free slots and the cost of a note, archive, Trash, renewals, share links and the public pages, search and saved filters, the JWT API and the `inv notes` CLI |
+| [`notes.md`](notes.md) | Notes: the lists, the editor with its live preview and conflict panel, images in a note, history, tags, free slots and the cost of a note, archive, Trash, renewals, share links and the public pages, search and saved filters, the JWT API and the `inv notes` CLI |
 | [`world_time.md`](world_time.md) | World Time: tabs, the location search (cities, time zones, abbreviations), the grid of hours, picking and copying a time range |
 | [`w9.md`](w9.md) | W-9 Tracker: uploading W-9s, reading them with the AI (a good reading, not a W-9, waiting for credits, reading again, retries and refunds, a whole taxpayer ID never kept), filling them in (the vendor, the classification, only the last 4 digits of the taxpayer ID), the dashboard tabs (To send, Sent, Missing W-9, All), mark as sent, 1099 decisions per vendor and year, the Trash, paused storage, receiving W-9s by email (the address, accepted senders, the rejections, the daily limit); its column, tab and card on the Vendors pages are in `vendors.md` (VEND-14 to VEND-16) |
 | [`admin.md`](admin.md) | The Django admin: users, tools page, credit adjustment, settings singletons, promo codes, moderation, every product's admin |
@@ -50,7 +50,7 @@ the **preflight checks** and refuses to start if any fails:
 
 - **Database**: the Postgres e2e database answers, is on localhost, has every migration and the
   seeded accounts, and takes writes;
-- **S3**, for file transfer, Receipts and To-do each: the bucket is the e2e one on Floci,
+- **S3**, for file transfer, Receipts, To-do, W-9 Tracker and Notes each: the bucket is the e2e one on Floci,
   objects can be written, read and deleted under the product's prefix, the bucket's CORS rule lets
   the site's origin upload from a browser and exposes `ETag`, a presigned PUT works and refuses a
   wrong checksum, and a presigned GET returns the bytes;

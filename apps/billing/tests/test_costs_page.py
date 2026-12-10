@@ -229,11 +229,11 @@ def _section_html(html: str, label: str) -> str:
 
 def test_storage_lines_link_to_the_shared_price(page):
     html = page().content.decode()
-    for label in ('file_transfer', 'receipts', 'todo'):
+    for label in ('file_transfer', 'receipts', 'todo', 'notes'):
         section = _section_html(html, label)
         assert 'href="#costs-shared"' in section, label
         assert 'Storage' in section
-    for label in ('qr_code', 'short_url', 'notes'):
+    for label in ('qr_code', 'short_url'):
         assert 'href="#costs-shared"' not in _section_html(html, label), label
 
 

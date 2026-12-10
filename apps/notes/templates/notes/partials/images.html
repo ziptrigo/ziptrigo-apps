@@ -1,0 +1,12 @@
+{% comment %} The Images section of the note page (owner only, issue #407): every image of the note, used by the text or not.
+   Needs `note` and `image_rows` (views.images.image_rows). Shrink and Undo re-render the whole section; a pending row fetches
+   itself. Nothing at all for a note with no images. {% endcomment %}
+{% if image_rows %}
+<section id="note-images" class="mt-8" aria-labelledby="note-images-heading">
+    <h2 id="note-images-heading" class="mb-3 pb-2 text-xl font-semibold border-b border-sage-200 dark:border-sage-700 text-gray-900 dark:text-gray-100">Images</h2>
+    <div id="image-msg" class="mb-3 text-sm empty:hidden" aria-live="polite"></div>
+    <ul class="divide-y divide-gray-200 dark:divide-gray-700 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-sm">
+        {% for row in image_rows %}{% include 'notes/partials/image_row.html' %}{% endfor %}
+    </ul>
+</section>
+{% endif %}

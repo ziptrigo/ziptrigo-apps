@@ -1,5 +1,6 @@
 from .checklist import checklist_item_text, count_checklist_items, toggle_checklist_item
-from .extract import extract_references
+from .extract import extract_image_ids, extract_references
+from .images import ImageInfo, ImageResolver
 from .inline import inline_plain_text, render_inline
 from .limits import MAX_MARKDOWN_CHARS
 from .links import task_number_from_href
@@ -8,9 +9,12 @@ from .render import ReferenceResolver, render
 
 __all__ = [
     'MAX_MARKDOWN_CHARS',
+    'ImageInfo',
+    'ImageResolver',
     'ReferenceResolver',
     'checklist_item_text',
     'count_checklist_items',
+    'extract_image_ids',
     'extract_references',
     'inline_plain_text',
     'normalize_for_search',

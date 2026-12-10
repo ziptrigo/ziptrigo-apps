@@ -996,7 +996,7 @@ push configured (NOTIF-20's preconditions).
 
 | # | Action | Expected result |
 |---|---|---|
-| 1 | `/admin/`, find the **Notes** group. | **Notes settings** (Change only, never Add), **Notes** (View), **Tags** (View), **Notes accounts** (View), **Saved filters** (View). |
+| 1 | `/admin/`, find the **Notes** group. | **Notes settings** (Change only, never Add), **Notes** (View), **Tags** (View), **Notes accounts** (View), **Saved filters** (View), **Note images** (View; ADM-81). |
 | 2 | `/admin/notes/note/`. | A list with **Title**, **User**, **Version**, **Free**, **Paid through**, **Archived**, **In the Trash**, **Locked**, **Charged credits**, **Updated at** (the three flags as green ticks / red crosses); no **Add** button; a search box finds a title and `qa.user@example.com`; filters **Is free**, **Archived**, **In the trash**, **Locked** and **Created at** each narrow the list as named (the Trash filter finds the trashed note, **Locked** finds nothing). |
 | 3 | Open a note. | Every field is read-only, there is no **Save** and no **Delete**, and a **Versions** inline lists its versions (number, editor kind, editor, created, updated, title), newest first. `/admin/notes/note/add/` and `/admin/notes/note/<id>/delete/` are 403. |
 | 4 | `/admin/notes/tag/`, `/admin/notes/notesaccount/`, `/admin/notes/savedfilter/` (after `notes.md` NOTES-28 step 3). | Tags with name, user, colour, description and the number of notes outside the Trash; accounts with the renewal-warning column empty; saved filters with name, user, position, the search text and created; a search by the user's email finds them. All read-only (no Add, no Save, no Delete). |
@@ -1008,14 +1008,14 @@ push configured (NOTIF-20's preconditions).
 
 ### ADM-59 Delete a user who has Notes
 
-**Purpose:** deleting a user removes their notes, versions, tags and Notes account (the read-only admins don't block it).
-**Preconditions:** Session A; a throwaway user with notes (create one through the register page and add two notes, one in the Trash, a tag, a few versions and a saved filter).
+**Purpose:** deleting a user removes their notes, versions, images, tags and Notes account (the read-only admins don't block it).
+**Preconditions:** Session A; a throwaway user with notes (create one through the register page and add two notes, one in the Trash, a tag, a few versions, an image and a saved filter).
 
 | # | Action | Expected result |
 |---|---|---|
-| 1 | Open the user's change form > **Delete**. | The confirmation page lists the related objects: the Notes account, the notes, their versions, the tag and the saved filter; no "Cannot delete" message. |
+| 1 | Open the user's change form > **Delete**. | The confirmation page lists the related objects: the Notes account, the notes, their versions, the note image, the tag and the saved filter; no "Cannot delete" message. |
 | 2 | Confirm. | "The user ... was deleted successfully." |
-| 3 | Search the user's email in `/admin/notes/note/`, `/admin/notes/tag/`, `/admin/notes/notesaccount/` and `/admin/notes/savedfilter/`. | No rows. |
+| 3 | Search the user's email in `/admin/notes/note/`, `/admin/notes/noteimage/`, `/admin/notes/tag/`, `/admin/notes/notesaccount/` and `/admin/notes/savedfilter/`. | No rows. |
 
 
 ### ADM-60 Share links in the admin never show a code
@@ -1255,6 +1255,24 @@ ADM-40, or ones made in the shell).
 | 9 | `/admin/core/scheduledjob/` after the scheduler ran (ADM-49). | `w9.poll_inbound` (every minute) and `w9.purge_inbound_messages` (daily) are listed, each with its plain-words description. |
 | 10 | `/admin/w9/w9settings/`. | Also **W-9s per user per day** (50), **W-9s received by email per user per day** (20) and **Inbound emails listed per user per day** (500) with their help texts. |
 | 11 | Open `w9.purge_inbound_messages` under `/admin/core/scheduledjob/`. | Its description also says it deletes the kept copy and row of emails that could not be processed more than 30 days ago. |
+
+### ADM-81 Note images in the admin
+
+**Purpose:** staff can see the images of notes, read-only and without the keys of the stored objects (issue #407).
+**Preconditions:** Session A (`qa.admin`); a note with two images, one of them shrunk (`notes.md` NOTES-35 and NOTES-37).
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | `/admin/`, **Notes** group. | Also **Note images** (View only, no Add). |
+| 2 | `/admin/notes/noteimage/`. | Columns filename, **Note** (a link), user, size, content type, uploaded, **Shrink** (Shrunk, Already small, ... or -), kept until, created. Filters Uploaded, Content type, shrink (with "Never tried") and Created at; search by file name, owner's email or note title. |
+| 3 | Open one image. | Everything read-only, no Save or Delete; **no field holding a storage key** (nothing starting `notes/users/`). |
+| 4 | Add `?file_key__startswith=notes` to the list's address. | The request is refused (400), not a filtered list. |
+| 5 | Open the note under `/admin/notes/note/`. | A read-only table of its images (name, size, type, uploaded, shrink, created) above the versions. |
+| 6 | `/admin/notes/notesaccount/`. | Columns stored bytes, **Images paused**, shrink new images; filters for paused and the shrink setting. |
+| 7 | `/admin/notes/notessettings/`. | **Max image size (bytes)** (20971520), **Max images per note** (50) and **Allowed image types** (`image/jpeg,image/png,image/webp,image/gif,image/heic`). |
+| 8 | Add `,image/svg+xml` to **Allowed image types** and Save. | `Unsupported type(s): image/svg+xml. Use a comma-separated list of: image/jpeg, image/png, image/webp, image/gif, image/heic.` under the field; nothing is saved. Restore the value. |
+| 9 | `/admin/core/scheduledjob/` after they ran (run them from a shell as in ADM-49). | `notes.meter_storage`, `notes.cleanup_uploads`, `notes.purge_kept_originals` and `notes.resume_shrinks`, each with a plain-words description. |
+| 10 | Take down the note (ADM-61) and open its share link and an image address as a visitor. | The neutral page for both; the images are still listed in the admin. |
 
 ## Out of scope
 

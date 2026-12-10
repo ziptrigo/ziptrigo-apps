@@ -8,10 +8,11 @@ import logging
 
 from django.utils import timezone
 
+from apps.billing.services import get_storage_price_per_gb_per_day
 from apps.core.services.ip_retention import clear_old_ips
 
-from .models import Note, NoteReport
-from .services import billing, notes
+from .models import Note, NoteReport, NotesAccount
+from .services import billing, images, metering, notes, shrinking
 
 logger = logging.getLogger(__name__)
 
@@ -61,3 +62,48 @@ def purge_report_ips() -> None:
     cleared = clear_old_ips(NoteReport.objects.all())
     if cleared:
         logger.info('Cleared the IP address of %d note report(s).', cleared)
+
+
+def meter_storage() -> None:
+    """Daily: charge a day of storage to every account with images that isn't paused, then offer
+    the resume to the accounts that were already paused **before** this run (one paused by this
+    very run isn't unpaused again with its day forgiven)."""
+    paused_before = list(
+        NotesAccount.objects.filter(frozen_at__isnull=False).values_list('pk', flat=True)
+    )
+    price = get_storage_price_per_gb_per_day()
+    for pk in list(
+        NotesAccount.objects.filter(stored_bytes__gt=0, frozen_at__isnull=True).values_list(
+            'pk', flat=True
+        )
+    ):
+        try:
+            metering.meter_account(pk, price)
+        except Exception:
+            logger.exception('Could not meter the note images of account %s', pk)
+    for pk in paused_before:
+        try:
+            metering.resume(str(pk))
+        except Exception:
+            logger.exception('Could not resume the note images of account %s', pk)
+
+
+def cleanup_uploads() -> None:
+    """Hourly: remove the uploads never finished within a day."""
+    removed = images.abandon_uploads()
+    if removed:
+        logger.info('Removed %d unfinished note image upload(s).', removed)
+
+
+def purge_kept_originals() -> None:
+    """Daily: delete the originals of shrunk images whose time is over."""
+    deleted = shrinking.purge_expired_originals()
+    if deleted:
+        logger.info('Deleted %d kept original(s) of note images.', deleted)
+
+
+def resume_shrinks() -> None:
+    """Every 5 minutes: queue again the shrinks whose task was lost."""
+    resumed = shrinking.resume_stale_pending()
+    if resumed:
+        logger.info('Queued %d note image shrink(s) again.', resumed)

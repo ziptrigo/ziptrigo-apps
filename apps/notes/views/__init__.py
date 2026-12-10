@@ -8,6 +8,17 @@ from .filters import (
     filters_page,
 )
 from .history import history_list, history_restore, history_version
+from .images import (
+    note_image,
+    note_image_cancel,
+    note_image_complete,
+    note_image_delete,
+    note_image_download,
+    note_image_row,
+    note_image_shrink,
+    note_image_shrink_undo,
+    note_image_start,
+)
 from .links import share_create, share_edit, share_panel, share_revoke
 from .lists import archived_page, note_list, notes_page, trash_page
 from .notes import (
@@ -32,11 +43,13 @@ from .public import (
     shared_download,
     shared_duplicate,
     shared_edit,
+    shared_image,
     shared_page,
     shared_preview,
     shared_raw,
 )
 from .search import search_list, search_page
+from .settings import settings_images, settings_page
 from .tags import tag_delete, tag_edit, tag_reorder, tags_page
 
 __all__ = [
@@ -57,6 +70,15 @@ __all__ = [
     'note_download',
     'note_duplicate',
     'note_edit',
+    'note_image',
+    'note_image_cancel',
+    'note_image_complete',
+    'note_image_delete',
+    'note_image_download',
+    'note_image_row',
+    'note_image_shrink',
+    'note_image_shrink_undo',
+    'note_image_start',
     'note_list',
     'note_new',
     'note_page',
@@ -70,6 +92,8 @@ __all__ = [
     'report_note',
     'search_list',
     'search_page',
+    'settings_images',
+    'settings_page',
     'share_create',
     'share_edit',
     'share_panel',
@@ -78,6 +102,7 @@ __all__ = [
     'shared_download',
     'shared_duplicate',
     'shared_edit',
+    'shared_image',
     'shared_page',
     'shared_preview',
     'shared_raw',

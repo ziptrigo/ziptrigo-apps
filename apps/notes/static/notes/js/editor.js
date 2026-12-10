@@ -79,6 +79,8 @@
     }
 
     function isDirty(form) {
+        // An image on its way (notes/js/images.js) is an unsaved change too.
+        if (form.dataset.uploading === '1') return true;
         if (form.querySelector('#editor-conflict')) return true;
         return form.dataset.initial !== undefined && fieldsOf(form) !== form.dataset.initial;
     }

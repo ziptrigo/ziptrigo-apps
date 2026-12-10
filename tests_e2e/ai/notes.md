@@ -7,7 +7,7 @@ saved filters: PR 5, the JWT API and the CLI: PR 6): Markdown notes with a live-
 slots, creation billing and renewals, archive and Trash, share links and the public pages, search and saved filters,
 and the JWT API and `inv notes` CLI over all of it:
 
-- the sidebar (a **New note** button, a "Search notes" box, then Notes, Archived, Trash, Tags, then the saved
+- the sidebar (a **New note** button, a "Search notes" box, then Notes, Archived, Trash, Tags, Settings, then the saved
   **Filters** with their counts; a row of scrolling links on phones);
 - the lists **Notes** `/notes/` (manual drag-and-drop order, the sort bar, the tag filter, 50 per page),
   **Archived** `/notes/archived/` and **Trash** `/notes/trash/` (days left, Restore, Delete forever);
@@ -33,6 +33,9 @@ and the JWT API and `inv notes` CLI over all of it:
 - the JWT API `/api/notes/` and the `inv notes` CLI (NOTES-29 to NOTES-34): the same notes, versions, links, tags and
   saved filters over HTTP, the version a save must carry, the 409 of a conflict, the cost a client confirms with
   `expected_cost`, and a status code per kind of refusal;
+- images (issue #407, NOTES-35 to NOTES-42): adding them in the editor (button, drop, paste), the Images section of a
+  note (copy reference, download, delete), shrinking and Undo, the **Settings** page, images on shared notes, paused
+  image storage, duplicating and deleting, the API and the CLI;
 - access control: logged-out visitors and another user's notes, tags and versions.
 
 The staff side
@@ -96,7 +99,7 @@ signed in in Context A; Visitor has no session.
 |---|---|---|
 | 1 | Visitor: open `/notes/`, `/notes/new/`, `/notes/archived/`, `/notes/trash/`, `/notes/tags/`, `/notes/search/?q=a` and `/notes/filters/`. | Each redirects to `/account/login/?next=...`. |
 | 2 | Context A: open `/`. | The header has a **Notes** link (icon `fa-note-sticky`) and the home page a **Notes** card, "Markdown notes with code blocks, tags and share links.", opening `/notes/`. |
-| 3 | Open `/notes/`. | Tab title `Notes - ZipTrigo`; heading **Notes**; the sidebar has a primary **New note** button, a "Search notes" box (a `?` help button, **Regex** and **Include archived** checkboxes), the entries Notes (current, highlighted, `aria-current="page"`), Archived, Trash, Tags, and below them a **Filters** heading (a link to `/notes/filters/`) with "No saved filters". The list shows the empty state **No notes yet** / "Write your first note." with a **New note** button. The sort bar says **Sort by** Manual (active), Updated, Created, Title. |
+| 3 | Open `/notes/`. | Tab title `Notes - ZipTrigo`; heading **Notes**; the sidebar has a primary **New note** button, a "Search notes" box (a `?` help button, **Regex** and **Include archived** checkboxes), the entries Notes (current, highlighted, `aria-current="page"`), Archived, Trash, Tags, Settings, and below them a **Filters** heading (a link to `/notes/filters/`) with "No saved filters". The list shows the empty state **No notes yet** / "Write your first note." with a **New note** button. The sort bar says **Sort by** Manual (active), Updated, Created, Title. |
 | 4 | Open `/notes/archived/` and `/notes/trash/`. | **Nothing archived** with a hint; **The Trash is empty**. The Trash page says "Notes are deleted for good 30 days after being trashed. Credits spent on them are not refunded." The Archived sort bar has **Updated, Created, Title** but no **Manual**. |
 | 5 | Open `/notes/tags/`. | Heading **Tags**; the list says "No tags yet. Add your first below." and a **New tag** form. |
 
@@ -707,6 +710,149 @@ account's JWT (`qa.other@example.com`, or a second registered account) with the 
 | 4 | `inv notes tags local`, `tag-add local Api --color "#336699" --description x`, `tag-edit local api --name Apis`, `tag-delete local Apis` (answer `n`, then `y`). | The tags table with their note counts; the add and edit print the tag's name and colour; the delete asks `Delete the tag Apis (N notes)?`; an unknown tag: `No tag called "...". Make it with `tag-add`.`; `tag-edit` with no option: `Nothing to change: pass at least one option.` |
 | 5 | `inv notes filters local`, `inv notes filter-run local "api deploys" --limit 5`, `inv notes filter-run local <id>`, `inv notes filter-run local nope`; rename a filter on the website to `Work [/] [bold]x` and run it. | The filters table (name, summary, id); the run prints the filter's notes like `list` (by name ignoring case, or id); an unknown one: `No saved filter called "nope". See `filters`.` The renamed one prints its name as typed (the table's title shows `Work [/] [bold]x`, no markup error). |
 | 6 | Let the token expire or edit `~/.notes_token.local` to garbage and run `inv notes list local`; then trigger a 429 (not possible here: skip) and a 422 (`inv notes list local --limit abc`). | `401: Unauthorized (run `login` again)`; `--limit abc` is rejected by the CLI itself (exit 2). |
+
+### NOTES-35 Add images: the button, drop and paste
+
+**Purpose:** the owner adds images in the editor and they show inline (issue #407).
+**Preconditions:** Context A (`qa.user`); a saved note `Pictures` with a line of text; a few image files on disk: a large
+photo (over 2000 px on a side, JPEG or PNG), a small PNG, a `.heic` photo if you have one, and a text file renamed to
+`fake.png`. The server's accounts have **Shrink new images** on.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Open `/notes/new/`. | Under the content a line "Save the note first, then you can add images to it." and no **Add image** button. |
+| 2 | Open the editor of `Pictures`. | Under the content a dashed box: an **Add image** button, a **Shrink images** checkbox (ticked), "Or drop images on the editor." and, with a mouse, "You can also paste an image: Ctrl+V" (⌘V on a Mac). |
+| 3 | Click in the middle of the text, then **Add image** and choose the large photo (the file dialog offers images only). | A progress row with the file name and size; it disappears and `![<name without extension>](image:<id>)` is inserted where the cursor was, on a line of its own. While it uploads **Save** is disabled. |
+| 4 | Click **Content + preview**. | The preview shows the picture, no wider than the pane. |
+| 5 | Drag the small PNG from the desktop onto the textarea. | Another reference is inserted and the preview shows it. Dragging a few selected words of the text to another place in the textarea still moves them. |
+| 6 | Take a screenshot to the clipboard and paste it with the cursor in the text. | A reference named like `![2026-12-09-14-05-33](image:<id>)` and the picture in the preview. Pasting ordinary text still pastes text. |
+| 7 | Add the `.heic` photo (skip if you have none). | After a moment the picture shows (it was converted to WebP). |
+| 8 | Add `fake.png`. | The row says "✕ Only JPEG, PNG, WebP, GIF and HEIC images can be added." with a dismiss button; nothing is inserted. |
+| 9 | Click **Save**. | The note page shows the pictures inline, and below the note an **Images** section. |
+| 10 | Reload the editor, change nothing, click **Cancel**. | No "leave page" warning. While an upload is in progress, leaving the page does warn. |
+
+### NOTES-36 The Images section: copy, download, delete, the unused marker
+
+**Purpose:** every image of a note is listed and can be managed.
+**Preconditions:** NOTES-35; on the note page of `Pictures`.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Look at **Images**. | A row per image: a thumbnail, the file name, its size, a **Copy reference** button, **Download** and a trash button. A shrunk image also says "Shrunk from X to Y. The original is kept until <date>." with **Download original** and **Undo shrink**. |
+| 2 | Click **Copy reference** on one, paste into a text field. | `![<name>](image:<id>)`; the button reads **Copied** for a moment. |
+| 3 | Click **Download**. | The file downloads under its name. |
+| 4 | Edit the note and remove one reference line; save. | That image's row now says **Not used in the note**; the picture is gone from the text. |
+| 5 | Click the trash button of an image the text still shows. | A dialog **Delete this image?**: "It is used in the note; it will show as its description instead. This can't be undone." **Delete image**. |
+| 6 | Confirm. | "Removed <name>."; the row is gone; where the note showed the picture it shows the description as plain text. |
+| 7 | Delete the unused one. | The dialog says "Delete <name>? This can't be undone." and it is removed. |
+| 8 | Open **History** and view a version saved while a deleted image was in the text. | That version shows the description instead of the picture; images still there are shown. |
+| 9 | **Download** the note (the Markdown). | The references are in the file as written. |
+
+### NOTES-37 Shrinking images, Undo and the setting
+
+**Purpose:** images are made smaller, the original is kept and can come back.
+**Preconditions:** Context A; the large photo of NOTES-35.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Sidebar > **Settings** (`/notes/settings/`). | Heading **Settings**, a section **Images**: **Shrink new images (free)** (ticked) with an explanation that names the 30 days the original is kept, and a line "X of images stored: ... a day." with **What things cost**. |
+| 2 | Untick it. | "Saved" appears; no page reload. In a note's editor the **Shrink images** box is now unticked. |
+| 3 | Add the large photo. Look at the Images section. | The file keeps its name and size; the row offers **Shrink**. |
+| 4 | Click **Shrink**. | "Shrinking this image…" briefly (or at once the result): "Shrunk from X to Y. The original is kept until <date>."; the name ends in `.webp`; the picture in the note still shows; **Undo shrink** and **Download original**. |
+| 5 | **Download original**. | The original file, under its original name. |
+| 6 | **Undo shrink**. | The row is back to the original name and size, with **Shrink** offered again; the note still shows the picture. |
+| 7 | Tick the setting again; add a small screenshot. | Its row says "Already as small as it gets." |
+| 8 | Add a HEIC with **Shrink images** unticked (skip if you have none). | It is converted anyway: "Converted from HEIC to WebP (X to Y)." with **Download original** and no **Undo shrink**. |
+
+### NOTES-38 Images on a shared note
+
+**Purpose:** a share link shows the images only while it works; only the owner adds them.
+**Preconditions:** `Pictures` has at least one image in its text; a **read-only** link and an **editable** link.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Visitor: open the read-only link. | The note with its pictures. No Images section, no way to add one. |
+| 2 | Visitor: right-click a picture, "Open image in new tab". | The picture opens. The address the page used is `/n/<code>/images/<id>`. |
+| 3 | Visitor: open that address with the id changed to random characters. | The neutral page "This note isn't available" (404). |
+| 4 | Visitor: open the editable link, **Edit**. | The editor has no **Add image** button. Moving a reference line and saving works; the picture moves. Removing it removes it from the page, and the owner's Images section still lists the image as **Not used in the note**. |
+| 5 | Owner: revoke the read-only link; Visitor: reload the image address from step 2. | The neutral page. |
+| 6 | Owner: move the note to the Trash; Visitor: open the editable link and an image address of it. | The neutral page for both. Restore the note: both work again. |
+
+### NOTES-39 Image storage paused
+
+**Purpose:** when the balance can't pay for the storage the images are hidden, nothing is deleted, and credits bring them back.
+**Preconditions:** NOTES-38; a shell. Run the shell step below (it empties `qa.user`'s balance, pretends 20 GB are stored and runs the daily job):
+
+```bash
+python tests_e2e/ai/manage.py shell -c "
+from datetime import timedelta
+from django.utils import timezone
+from apps.accounts.models import User
+from apps.billing.services import get_balance, spend_credits
+from apps.notes import jobs
+from apps.notes.models import NotesAccount
+u = User.objects.get(email='qa.user@example.com')
+if get_balance(u): spend_credits(u, get_balance(u), description='QA drain', source='qa')
+NotesAccount.objects.filter(user=u).update(stored_bytes=20 * 1024**3, last_billed_at=timezone.now() - timedelta(days=2))
+jobs.meter_storage()
+"
+```
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Owner: open the note. | A banner "**Storage is paused.** Your balance couldn't cover the storage for your images, so your notes show their descriptions instead. Nothing was deleted; they come back when you add credits." with **Top up**. The text shows each picture's description; the Images section lists the files without thumbnails or Download. |
+| 2 | Owner: open the editor. | "Image storage is paused, so images can't be added. Top up your credits". The text can still be edited and saved. |
+| 3 | Visitor: open the share link. | The note with descriptions instead of pictures, and no mention of why. |
+| 4 | Owner: **Duplicate** the note (confirm if asked). | "Image storage is paused: top up your credits to add, view or copy images." with **Top up your credits**; no copy was made and nothing was charged. |
+| 5 | **Top up** (redeem a promo code, or in the admin add 100 credits to `qa.user`). Reload the note. | The banner is gone and the pictures are back. |
+| 6 | Shell: set the stored size back: `python tests_e2e/ai/manage.py shell -c "from django.db.models import Sum; from apps.notes.models import NoteImage, NotesAccount; [NotesAccount.objects.filter(pk=a.pk).update(stored_bytes=sum(i.stored_size for i in NoteImage.objects.filter(user_id=a.pk, uploaded=True))) for a in NotesAccount.objects.all()]"` | The Settings page shows the real size again. |
+
+### NOTES-40 Duplicating and deleting a note with images
+
+**Purpose:** a copy gets its own images; deleting a note for good removes them.
+**Preconditions:** `Pictures` with two images in its text; `qa.user` has credits. A second account `qa.broke@example.com`.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | With the free slots full, click **Duplicate** on the note. | The cost dialog adds "Its 2 images are copied too, and count toward your storage." |
+| 2 | Confirm. | `Pictures (copy)` shows both pictures; its Images section has two images (with their own references). |
+| 3 | Delete an image from the copy. | The original note still shows both. |
+| 4 | Move the original to the Trash, then **Delete forever**. | The copy's pictures still show. |
+| 5 | Share the copy; sign in as `qa.broke` in another context, open the link, **Duplicate**. | The new note in `qa.broke`'s list shows the pictures (the free slot is used; `qa.broke`'s Notes Settings now show a stored size). |
+| 6 | Trash the copy, then **Restore** it. | The pictures are still there. |
+
+### NOTES-41 Images over the JWT API
+
+**Purpose:** the API adds, lists and manages images (issue #407).
+**Preconditions:** a JWT for `qa.user` as in NOTES-29; a note id `N`; a small PNG `a.png`.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | `GET /api/notes/settings`. | Also `images_available: true`, `storage_paused: false`, `max_image_bytes` 20971520, `max_images_per_note` 50, `allowed_image_types`, `shrink_new_images`, `original_retention_days` 30. |
+| 2 | `POST /api/notes/notes/N/images` with `{"filename":"a.png","size":<bytes>,"checksum_sha256":"<base64 sha256>","shrink":false}`. | 201 with `image_id`, `url`, `headers`, `expires_in`. |
+| 3 | `PUT` the file to `url` with exactly those headers, then `POST .../images/<image_id>/complete`. | 200: the image, with `reference` `![a](image:<id>)`, `used: false`. |
+| 4 | `PATCH /api/notes/notes/N` adding the reference to the content (with `base_version`). `GET` the note. | `image_count` 1; `content_html` has an `<img>` whose address opens the picture without any header. |
+| 5 | `GET .../images`, `GET .../images/<id>/url`. | The list shows `used: true`; the URL downloads the file. |
+| 6 | `POST .../images/<id>/shrink` twice (use a large image), then `.../shrink/undo`. | First 200 with `shrink.state` `pending` or `shrunk`; a second one while shrunk is 400 `This image is already shrunk.`; undo answers the original. |
+| 7 | `PATCH /api/notes/settings` `{"shrink_new_images": false}`, then `{"max_image_bytes": 1}`. | 200 with the new value; 422. |
+| 8 | Start an upload with `size` 0; on a note in the Trash; on another user's note. | 400 `The image is empty.`; 400 `This note is in the Trash.`; 404. |
+| 9 | `DELETE .../images/<id>`. | 204; the list is empty; the note's text still has the reference, shown as its description. |
+
+### NOTES-42 Images with the `inv notes` CLI
+
+**Purpose:** the command line over the same endpoints.
+**Preconditions:** NOTES-33's shell and token; a note id `N`; a large photo `photo.jpg`.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | `inv notes images local N` on a note without images. | `This note has no images. Add one with `image-add`.` |
+| 2 | `inv notes image-add local N photo.jpg --insert`. | `photo.jpg: added as <id> (...)`, the `![photo](image:<id>)` line, `Added to the note (version M).`, `1 of 1 added.`; the website shows the picture at the end of the note. |
+| 3 | `inv notes images local N`. | A table: name, size, pixels, in the text **yes**, the shrink line, the id. `get` shows `Images 1`. |
+| 4 | `inv notes image-download local N <id> --out ./`, again, then with `--force`. | The file is written; the second run exits 1 `... already exists. Use --force to overwrite it.` |
+| 5 | `inv notes download-original local N <id> --out ./original.jpg`. | The original (when the image was shrunk), else `400: The original of this image is no longer kept.` |
+| 6 | `inv notes image-shrink-undo local N <id>`, `inv notes image-shrink local N <id>`. | `The original is back: ...`; `... is being shrunk. ...` |
+| 7 | `inv notes image-add local N notes.txt`. | Exit 1 with `Only JPEG, PNG, WebP, GIF and HEIC images can be added.` and `0 of 1 added.` |
+| 8 | `inv notes image-delete local N <id>` (answer `n`, then `y`). | It asks `Delete photo.webp? It is used in the note; it will show as its description instead. This cannot be undone.`; `n` keeps it; `y` says `Deleted photo.webp.` |
 
 ## Out of scope
 

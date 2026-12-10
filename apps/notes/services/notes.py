@@ -4,6 +4,9 @@ and manual order.
 Refusals are `django.core.exceptions.ValidationError`s keyed by field (`__all__` for none). Lock
 order in every write: the user's `NotesAccount` row (`accounts.lock_account`), then the note row.
 Nothing is ever refunded.
+
+A note's images (issue #407, `services.images`) are kept while it is in the Trash, deleted with it
+for good, and copied with it when it is duplicated (`services.image_files`).
 """
 
 import logging
@@ -22,22 +25,24 @@ from apps.core.markdown import count_checklist_items, toggle_checklist_item
 
 from ..limits import CONTENT_MAX, TITLE_MAX
 from ..models import EditorKind, LinkMode, Note, NotesSettings, NoteVersion, ShareLink, Tag
-from . import notices, versions
+from . import image_files, notices, versions
 from .accounts import get_account, lock_account
 from .errors import (
     CostChangedError,
     LinkUnavailableError,
     NoteConflictError,
-    NoteLockedError,
     NoteTakenDownError,
 )
+
+# The messages and `require_writable` live in `guards` and are re-exported here.
+from .guards import IN_TRASH_MESSAGE as IN_TRASH_MESSAGE
+from .guards import LOCKED_MESSAGE as LOCKED_MESSAGE
+from .guards import TAKEN_DOWN_MESSAGE as TAKEN_DOWN_MESSAGE
+from .guards import require_writable as require_writable
 from .versions import Editor
 
 logger = logging.getLogger(__name__)
 
-IN_TRASH_MESSAGE = 'This note is in the Trash.'
-LOCKED_MESSAGE = 'This note is locked until its renewal is paid.'
-TAKEN_DOWN_MESSAGE = 'This note was taken down and can no longer be changed.'
 COPY_TAKEN_DOWN_MESSAGE = 'This note was taken down and cannot be copied.'
 TOO_MANY_NOTES_MESSAGE = 'You have too many notes. Delete some first.'
 COPY_SUFFIX = ' (copy)'
@@ -78,18 +83,6 @@ def _own_tags(user: User, tag_ids: Iterable[UUID | str]) -> list[Tag]:
     if len(found) != len(wanted):
         raise _error('tags', 'Choose your own tags.')
     return found
-
-
-def require_writable(note: Note) -> None:
-    """Refuse a change to a note that is read-only (in the Trash, locked for an unpaid renewal, or
-    taken down by staff). A takedown is checked before the lock: it is final, and paying a renewal
-    will never make such a note editable."""
-    if note.is_trashed:
-        raise _error(NON_FIELD_ERRORS, IN_TRASH_MESSAGE)
-    if note.is_taken_down:
-        raise NoteTakenDownError(TAKEN_DOWN_MESSAGE)
-    if note.is_locked:
-        raise NoteLockedError(LOCKED_MESSAGE)
 
 
 def check_tags(note: Note, tag_ids: Iterable[UUID | str]) -> None:
@@ -272,21 +265,71 @@ def check_duplicable(note: Note) -> None:
         raise NoteTakenDownError(COPY_TAKEN_DOWN_MESSAGE)
 
 
+def check_copy_images(note: Note, user: User) -> None:
+    """Refuse copying a note that has images while `user`'s image storage is paused, without
+    writing anything: the views and the API ask before they spend a rate-limit hit.
+
+    Raises:
+        StorageFrozenError
+    """
+    image_files.check_can_copy(image_files.images_to_copy(note, note.content, user.pk), user.pk)
+
+
+def count_copy_images(note: Note, user: User) -> int:
+    """How many images a copy of `note` into `user`'s account would take."""
+    return len(image_files.images_to_copy(note, note.content, user.pk))
+
+
+def _copy_image_files(
+    source: Note, user: User, *, title: str, expected_cost: int | None
+) -> list[image_files.ImageCopy]:
+    """Copy the files of the images the source's text shows, before the transaction that creates
+    the copy (no storage call is made while it holds locks). The refusals that would end it anyway
+    are made first, so nothing is copied for a note that can't be made."""
+    images = image_files.images_to_copy(source, source.content, user.pk)
+    if not images:
+        return []
+    image_files.check_can_copy(images, user.pk)
+    check_can_create(user, title=title, content=source.content)
+    cost = quote_create(user)
+    if expected_cost is not None and expected_cost != cost:
+        raise CostChangedError(cost)
+    check_can_afford(user, cost)
+    return image_files.copy_files(images, user.pk)
+
+
 def duplicate(
     note: Note, user: User, *, expected_cost: int | None = None, keep_title: bool = False
 ) -> Note:
-    """A new note in `user`'s account with `note`'s content and no tags, share links or history. It
-    is a normal note (free if a slot is open, else the creation price). The title is the source's
-    when `keep_title` (a visitor's copy of a shared note), else `<title> (copy)`. A note staff took
-    down can't be copied."""
+    """A new note in `user`'s account with `note`'s content and images, and no tags, share links or
+    history. It is a normal note (free if a slot is open, else the creation price). The title is
+    the source's when `keep_title` (a visitor's copy of a shared note), else `<title> (copy)`. A
+    note staff took down can't be copied, and one with images can't be copied while the copier's
+    image storage is paused (nothing is created or charged).
+
+    Raises:
+        NoteTakenDownError, ValidationError, CostChangedError, StorageFrozenError,
+        ImageStorageError, apps.billing.services.InsufficientCreditsError
+    """
     check_duplicable(note)
     title = note.title if keep_title else _copy_title(note.title)
-    return create_note(user, title=title, content=note.content, expected_cost=expected_cost)
+    copies = _copy_image_files(note, user, title=title, expected_cost=expected_cost)
+    created = False
+    try:
+        with transaction.atomic():
+            content = image_files.rewrite_references(note.content, copies)
+            copy = create_note(user, title=title, content=content, expected_cost=expected_cost)
+            image_files.attach_copies(copy, copies)
+        created = True
+    finally:
+        if not created:
+            image_files.discard_copies(copies)
+    return copy
 
 
 def duplicate_shared(link: ShareLink, user: User, *, expected_cost: int | None = None) -> Note:
-    """Copy the note a share link points to into `user`'s account (title and content, no tags,
-    links or history): a normal new note, like `duplicate` with `keep_title`.
+    """Copy the note a share link points to into `user`'s account (title, content and images, no
+    tags, links or history): a normal new note, like `duplicate` with `keep_title`.
 
     Whether the link works is decided here, on a fresh read, not on what the caller saw when it
     looked the link up: the user's account is locked first (the order of every write), then the
@@ -296,24 +339,43 @@ def duplicate_shared(link: ShareLink, user: User, *, expected_cost: int | None =
     unknown code (the API a 404, the website the neutral page): nothing reveals the note's state.
 
     Raises:
-        LinkUnavailableError, ValidationError, CostChangedError,
-        apps.billing.services.InsufficientCreditsError
+        LinkUnavailableError, ValidationError, CostChangedError, StorageFrozenError,
+        ImageStorageError, apps.billing.services.InsufficientCreditsError
     """
     from .links import is_available  # links imports this module
 
     get_account(user)
-    with transaction.atomic():
-        lock_account(user.pk)
-        source = Note.objects.select_for_update().filter(pk=link.note_id).first()
-        fresh = ShareLink.objects.filter(pk=link.pk).first()
-        if source is None or fresh is None:
-            raise LinkUnavailableError
-        fresh.note = source
-        if not is_available(fresh):
-            raise LinkUnavailableError
-        return create_note(
-            user, title=source.title, content=source.content, expected_cost=expected_cost
-        )
+    # A first look, outside any lock, to copy the image files before the transaction.
+    seen = ShareLink.objects.select_related('note__user').filter(pk=link.pk).first()
+    if seen is None or not is_available(seen):
+        raise LinkUnavailableError
+    copies = _copy_image_files(seen.note, user, title=seen.note.title, expected_cost=expected_cost)
+    used: list[image_files.ImageCopy] = []
+    created = False
+    try:
+        with transaction.atomic():
+            lock_account(user.pk)
+            source = Note.objects.select_for_update().filter(pk=link.note_id).first()
+            fresh = ShareLink.objects.filter(pk=link.pk).first()
+            if source is None or fresh is None:
+                raise LinkUnavailableError
+            fresh.note = source
+            if not is_available(fresh):
+                raise LinkUnavailableError
+            # The text may have changed since the images were copied: take the ones it shows now.
+            shown = set(image_files.referenced_ids(source.content))
+            used = [item for item in copies if item.source.pk in shown]
+            copy = create_note(
+                user,
+                title=source.title,
+                content=image_files.rewrite_references(source.content, used),
+                expected_cost=expected_cost,
+            )
+            image_files.attach_copies(copy, used)
+        created = True
+    finally:
+        image_files.discard_copies([item for item in copies if not created or item not in used])
+    return copy
 
 
 # -- Saving --------------------------------------------------------------------------------------
@@ -552,7 +614,12 @@ def restore(note: Note, expected_cost: int | None = None) -> Note:
 
 
 def delete_forever(note: Note) -> None:
-    """Delete a note that is in the Trash, with its versions. Nothing is refunded."""
+    """Delete a note that is in the Trash, with its versions and images. Nothing is refunded.
+
+    Raises:
+        ValidationError: the note isn't in the Trash; `ImageStorageError` when its images could
+        not be deleted (the note stays).
+    """
     get_account(note.user)
     with transaction.atomic():
         lock_account(note.user_id)
@@ -561,14 +628,17 @@ def delete_forever(note: Note) -> None:
             raise _error(NON_FIELD_ERRORS, 'Only a note in the Trash can be deleted for good.')
         was_locked = locked.locked_at is not None
         note_pk, user_id = locked.pk, locked.user_id
+        image_files.delete_for_notes([note_pk])
         locked.delete()
         if was_locked:
             notices.clear_locked(user_id, note_pk)
 
 
 def purge_trash() -> int:
-    """Delete the notes trashed more than `NotesSettings.trash_days` ago (the daily job), in
-    batches of 200. One bad row is logged and skipped. Returns how many were deleted."""
+    """Delete the notes trashed more than `NotesSettings.trash_days` ago (the daily job), with
+    their images, in batches of 200. One bad row (a note whose images can't be deleted right now
+    included) is logged and skipped, so it is tried again at the next run. Returns how many were
+    deleted."""
     cutoff = timezone.now() - timedelta(days=NotesSettings.load().trash_days)
     deleted = 0
     failed: set[UUID] = set()
@@ -586,9 +656,17 @@ def purge_trash() -> int:
                 with transaction.atomic():
                     lock_account(user_id)
                     # Re-checked under the lock: a note restored meanwhile stays.
-                    count, _ = Note.objects.filter(pk=pk, deleted_at__lt=cutoff).delete()
-                    deleted += 1 if count else 0
-                    if count and locked_at is not None:
+                    note = (
+                        Note.objects.select_for_update()
+                        .filter(pk=pk, deleted_at__lt=cutoff)
+                        .first()
+                    )
+                    if note is None:
+                        continue
+                    image_files.delete_for_notes([pk])
+                    note.delete()
+                    deleted += 1
+                    if locked_at is not None:
                         notices.clear_locked(user_id, pk)
             except Exception:
                 failed.add(pk)

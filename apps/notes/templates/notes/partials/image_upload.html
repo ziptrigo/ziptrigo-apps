@@ -1,0 +1,30 @@
+{% load billing_ui %}
+{% comment %} The editor's image controls (issue #407): Add image, "Shrink images", and the rows of the uploads in flight. Images can
+   also be dropped on the editor or pasted into it (notes/js/images.js). Needs `image_upload` (views.images.upload_context):
+   `state` is `ready`, `new` (the note doesn't exist yet), `frozen` or `unavailable`. Not on the editor of a share link. {% endcomment %}
+{% if image_upload.state == 'ready' %}
+<div class="mt-3 rounded-xl border border-dashed border-gray-300 dark:border-gray-600 p-3" data-note-images
+     data-start-url="{{ image_upload.start_url }}" data-complete-url="{{ image_upload.complete_url }}"
+     data-cancel-url="{{ image_upload.cancel_url }}" data-placeholder="{{ image_upload.placeholder }}"
+     data-max-bytes="{{ image_upload.max_bytes }}">
+    <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <button type="button" data-add-image
+                class="btn inline-flex items-center px-3 py-1.5 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors">
+            <i class="fas fa-image mr-2" aria-hidden="true"></i>Add image</button>
+        <input type="file" accept="image/*" multiple class="hidden" data-image-input aria-label="Choose images">
+        <label class="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+            <input type="checkbox" id="note-shrink-images" data-image-shrink {% if image_upload.shrink %}checked{% endif %}
+                   class="h-4 w-4 rounded border-gray-300 dark:border-gray-600 accent-sage-500">
+            Shrink images</label>
+        <span class="text-xs text-gray-500 dark:text-gray-400">Or drop images on the editor.</span>
+        {% include 'core/partials/paste_hint.html' %}
+    </div>
+    <ul class="mt-2 space-y-2 empty:hidden" data-image-uploads></ul>
+</div>
+{% elif image_upload.state == 'new' %}
+<p class="mt-3 text-xs text-gray-500 dark:text-gray-400" data-image-note><i class="fas fa-image mr-1" aria-hidden="true"></i>Save the note first, then you can add images to it.</p>
+{% elif image_upload.state == 'frozen' %}
+<p class="mt-3 text-sm text-amber-700 dark:text-amber-300" data-image-note><i class="fas fa-image mr-1" aria-hidden="true"></i>Image storage is paused, so images can't be added. <a href="{% credits_url 'history' %}" class="underline">Top up your credits</a></p>
+{% elif image_upload.state == 'unavailable' %}
+<p class="mt-3 text-xs text-gray-500 dark:text-gray-400" data-image-note><i class="fas fa-image mr-1" aria-hidden="true"></i>Images aren't available on this site yet.</p>
+{% endif %}

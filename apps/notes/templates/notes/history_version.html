@@ -19,7 +19,7 @@
 {% endif %}
 <div class="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4 sm:p-6">
     <div class="note-body" data-copy-code>
-        {% if version.content.strip %}{% render_markdown version.content %}{% else %}<p class="text-gray-500 dark:text-gray-400">This version is empty.</p>{% endif %}
+        {% if version.content.strip %}{% render_markdown version.content image_resolver %}{% else %}<p class="text-gray-500 dark:text-gray-400">This version is empty.</p>{% endif %}
     </div>
 </div>
 {% endblock %}

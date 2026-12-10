@@ -51,6 +51,7 @@ def nav_items() -> list[tuple[str, str, str, str]]:
         ('archived', 'Archived', 'fas fa-box-archive', 'notes:archived'),
         ('trash', 'Trash', 'fas fa-trash', 'notes:trash'),
         ('tags', 'Tags', 'fas fa-tag', 'notes:tags'),
+        ('settings', 'Settings', 'fas fa-gear', 'notes:settings'),
     ]
     return [(key, label, icon, reverse(url)) for key, label, icon, url in entries]
 

@@ -5,6 +5,6 @@
          {% if checklist_url %}data-checklist-url="{{ checklist_url }}"{% endif %}
          hx-target="#note-body" hx-swap="outerHTML">
     <div class="note-body">
-        {% if note.content.strip %}{% render_note note %}{% else %}<p class="text-gray-500 dark:text-gray-400">This note is empty.</p>{% endif %}
+        {% if note.content.strip %}{% render_note note image_resolver %}{% else %}<p class="text-gray-500 dark:text-gray-400">This note is empty.</p>{% endif %}
     </div>
 </section>

@@ -6,6 +6,7 @@ from collections.abc import Callable
 import nh3
 from django.utils.safestring import SafeString, mark_safe
 
+from .images import IMAGES, ImageResolver, is_showable, referenced_image_ids
 from .limits import MAX_MARKDOWN_CHARS, check_length
 from .links import check_task_url_path
 from .parser import EXTENDED, check_profile, get_parser
@@ -36,6 +37,8 @@ EXTENDED_ATTRIBUTES = {
     'pre': {'class'},
 }
 ALLOWED_URL_SCHEMES = {'http', 'https', 'mailto'}
+#: What a resolved image may carry. Only allowed when the `extended` profile has one to show.
+IMAGE_ATTRIBUTES = {'src', 'alt', 'loading', 'decoding', 'width', 'height'}
 
 
 __all__ = ['MAX_MARKDOWN_CHARS', 'ReferenceResolver', 'render']
@@ -47,6 +50,7 @@ def render(
     reference_resolver: ReferenceResolver | None = None,
     task_url_path: re.Pattern[str] | None = None,
     profile: str = 'basic',
+    image_resolver: ImageResolver | None = None,
 ) -> SafeString:
     """The HTML for `markdown`, safe to put in a page.
 
@@ -61,6 +65,11 @@ def render(
 
     `profile` is `'basic'` (the default: To-do's subset) or `'extended'`, which adds tables and
     syntax colouring of fenced code with a known language.
+
+    `image_resolver` shows a document's own images, `![alt](image:<id>)`, in the `extended`
+    profile only: it is called once with every id the document mentions, and the ones it answers
+    with a URL that is a path on this site (or one it marks as presigned) become an `<img>`.
+    Without one, and for every other image, the alt text is shown and nothing is loaded.
     """
     check_profile(profile)
     check_length(markdown)
@@ -73,12 +82,20 @@ def render(
     if reference_resolver is not None and (numbers := referenced_numbers(tokens)):
         resolved = reference_resolver(numbers)
         env[TASK_URLS] = {number: url for number, url in resolved.items() if number in numbers}
-    html = md.renderer.render(tokens, md.options, env)
     extended = profile == EXTENDED
+    if extended and image_resolver is not None and (ids := referenced_image_ids(tokens)):
+        found = image_resolver(ids)
+        env[IMAGES] = {key: info for key, info in found.items() if key in ids and is_showable(info)}
+    html = md.renderer.render(tokens, md.options, env)
+    tags = set(EXTENDED_TAGS if extended else ALLOWED_TAGS)
+    attributes = EXTENDED_ATTRIBUTES if extended else ALLOWED_ATTRIBUTES
+    if env.get(IMAGES):
+        tags.add('img')
+        attributes = {**attributes, 'img': IMAGE_ATTRIBUTES}
     cleaned = nh3.clean(
         html,
-        tags=set(EXTENDED_TAGS if extended else ALLOWED_TAGS),
-        attributes=EXTENDED_ATTRIBUTES if extended else ALLOWED_ATTRIBUTES,
+        tags=tags,
+        attributes=attributes,
         url_schemes=ALLOWED_URL_SCHEMES,
         link_rel=None,
     )

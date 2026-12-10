@@ -1,5 +1,5 @@
 """Admin registrations for the Notes app: the settings singleton (superusers only) and read-only
-`ModelAdmin`s for support -- notes, tags, accounts, saved filters, share links -- and the abuse tooling (PR 4,
+`ModelAdmin`s for support -- notes, their images, tags, accounts, saved filters, share links -- and the abuse tooling (PR 4,
 modelled on Short URLs'): a report list with **Dismiss** and **Take down the reported note(s)**, and
 **Take down** on the note list. A note is changed through the services (the user's own pages),
 never here: editing a row directly would skip the versions, the free slots and the billing.
@@ -21,6 +21,7 @@ from django.db.models import Count, Q
 from django.db.models.constants import LOOKUP_SEP
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
+from django.template.defaultfilters import filesizeformat
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import format_html
@@ -33,6 +34,7 @@ from apps.core.admin_site import custom_admin_site
 from .forms.admin import TakedownForm
 from .models import (
     Note,
+    NoteImage,
     NoteReport,
     NotesAccount,
     NotesSettings,
@@ -42,7 +44,7 @@ from .models import (
     ShareLink,
     Tag,
 )
-from .services import links, reports, take_down_note
+from .services import links, reports, shrinking, take_down_note
 
 
 class ReadOnlyModelAdmin(admin.ModelAdmin):
@@ -134,6 +136,108 @@ class NoteVersionInline(admin.TabularInline):
         return False
 
 
+#: What the shrink of an image came to, in words.
+SHRINK_STATE_LABELS = {
+    shrinking.PENDING: 'Pending',
+    shrinking.SHRUNK: 'Shrunk',
+    shrinking.KEPT: 'Already small',
+    shrinking.REFUSED: 'Refused',
+    shrinking.FAILED: 'Failed',
+    shrinking.UNDONE: 'Undone',
+}
+
+#: The columns that locate a stored object: never shown, never filtered on.
+OBJECT_KEY_FIELDS = ['file_key', 'kept_file_key']
+
+
+def _shrink_state(image: NoteImage) -> str:
+    state = shrinking.state_of(image)
+    return SHRINK_STATE_LABELS.get(state, state) or '-'
+
+
+class NoteImageInline(admin.TabularInline):
+    """The images of a note. Read-only, and without the keys of their objects."""
+
+    model = NoteImage
+    extra = 0
+    fields = ['filename', 'size', 'content_type', 'uploaded', 'shrink_state', 'created_at']
+    readonly_fields = fields
+    ordering = ['created_at']
+    show_change_link = True
+
+    @admin.display(description='Size')
+    def size(self, obj: NoteImage) -> str:
+        return filesizeformat(obj.size_bytes)
+
+    @admin.display(description='Shrink')
+    def shrink_state(self, obj: NoteImage) -> str:
+        return _shrink_state(obj)
+
+    def has_add_permission(self, request: HttpRequest, obj=None) -> bool:
+        return False
+
+    def has_change_permission(self, request: HttpRequest, obj=None) -> bool:
+        return False
+
+    def has_delete_permission(self, request: HttpRequest, obj=None) -> bool:
+        return False
+
+
+class ShrinkFilter(admin.SimpleListFilter):
+    """Images by what shrinking them came to."""
+
+    title = 'shrink'
+    parameter_name = 'shrink'
+
+    def lookups(self, request: HttpRequest, model_admin):
+        return [*SHRINK_STATE_LABELS.items(), ('none', 'Never tried')]
+
+    def queryset(self, request: HttpRequest, queryset):
+        value = self.value()
+        if value == 'none':
+            return queryset.filter(shrink={})
+        if value in SHRINK_STATE_LABELS:
+            return queryset.filter(shrink__state=value)
+        return queryset
+
+
+class NoteImageAdmin(ReadOnlyModelAdmin):
+    """The images of notes, for support. Read-only: a row is created and removed together with its
+    objects and the account's `stored_bytes`, which only the services keep in step. The keys of the
+    stored objects (the image and the kept original) are not shown, searched or filtered on."""
+
+    list_display = [
+        'filename',
+        'note_link',
+        'user',
+        'size_bytes',
+        'content_type',
+        'uploaded',
+        'shrink_state',
+        'kept_until',
+        'created_at',
+    ]
+    list_filter = ['uploaded', 'content_type', ShrinkFilter, 'created_at']
+    search_fields = ['filename', 'user__email', 'note__title']
+    list_select_related = ['user', 'note']
+    date_hierarchy = 'created_at'
+    exclude = OBJECT_KEY_FIELDS
+
+    def lookup_allowed(self, lookup: str, value, request: HttpRequest | None = None) -> bool:
+        if set(OBJECT_KEY_FIELDS) & set(lookup.split(LOOKUP_SEP)):
+            return False
+        return super().lookup_allowed(lookup, value, request)
+
+    @admin.display(description='Note', ordering='note__title')
+    def note_link(self, obj: NoteImage) -> str:
+        url = reverse('custom_admin:notes_note_change', args=[obj.note_id])
+        return format_html('<a href="{}">{}</a>', url, obj.note.title)
+
+    @admin.display(description='Shrink')
+    def shrink_state(self, obj: NoteImage) -> str:
+        return _shrink_state(obj)
+
+
 class _TakedownPermissionMixin:
     """The permission check behind the takedown actions' `permissions=['takedown_note']` (see the
     module docstring)."""
@@ -215,7 +319,7 @@ class NoteAdmin(_TakedownPermissionMixin, ReadOnlyModelAdmin):
     actions = ['take_down_action']
     list_select_related = ['user']
     date_hierarchy = 'created_at'
-    inlines = [NoteVersionInline]
+    inlines = [NoteImageInline, NoteVersionInline]
 
     @admin.display(boolean=True, description='Free', ordering='is_free')
     def free(self, obj: Note) -> bool:
@@ -281,9 +385,21 @@ class SavedFilterAdmin(ReadOnlyModelAdmin):
 
 
 class NotesAccountAdmin(ReadOnlyModelAdmin):
-    list_display = ['user', 'renewal_warned_at', 'created_at']
+    list_display = [
+        'user',
+        'stored_bytes',
+        'frozen',
+        'shrink_new_images',
+        'renewal_warned_at',
+        'created_at',
+    ]
+    list_filter = [('frozen_at', admin.EmptyFieldListFilter), 'shrink_new_images']
     search_fields = ['user__email']
     list_select_related = ['user']
+
+    @admin.display(boolean=True, description='Images paused', ordering='frozen_at')
+    def frozen(self, obj: NotesAccount) -> bool:
+        return obj.is_frozen
 
 
 class ShareLinkAdmin(ReadOnlyModelAdmin):
@@ -385,6 +501,7 @@ class NoteReportAdmin(_TakedownPermissionMixin, ReadOnlyModelAdmin):
 
 custom_admin_site.register(NotesSettings, NotesSettingsAdmin)
 custom_admin_site.register(Note, NoteAdmin)
+custom_admin_site.register(NoteImage, NoteImageAdmin)
 custom_admin_site.register(Tag, TagAdmin)
 custom_admin_site.register(NotesAccount, NotesAccountAdmin)
 custom_admin_site.register(SavedFilter, SavedFilterAdmin)

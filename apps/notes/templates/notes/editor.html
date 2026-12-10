@@ -1,6 +1,14 @@
 {% extends 'notes/layout.html' %}
+{% load static %}
 
 {% block title %}{% if note %}Edit {{ note.title }}{% else %}New note{% endif %} - Notes - ZipTrigo{% endblock %}
+
+{% block notes_js_libs %}
+{% comment %} Adding images (issue #407): the drop zone and clipboard helpers every upload page shares, then the editor's own. {% endcomment %}
+<script src="{% static 'core/js/drop_zone.js' %}"></script>
+<script src="{% static 'core/js/clipboard_paste.js' %}"></script>
+<script defer src="{% static 'notes/js/images.js' %}"></script>
+{% endblock %}
 
 {% block notes_content %}
 <h1 class="mb-6 text-3xl font-semibold tracking-tight text-gray-900 dark:text-gray-100">{% if note %}Edit note{% else %}New note{% endif %}</h1>

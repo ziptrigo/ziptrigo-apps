@@ -1,0 +1,27 @@
+{# "Shrink new images" (issue #407), saved on change, and how long originals are kept (the site's setting, in the admin). Replaced as a whole after a save. #}
+<form method="post" action="{% url 'notes:settings-images' %}"
+      hx-post="{% url 'notes:settings-images' %}" hx-target="#shrink-settings" hx-swap="innerHTML"
+      hx-trigger="change, submit" hx-sync="this:queue last">
+    {% csrf_token %}
+    <input type="hidden" name="shrink_posted" value="1">
+    <div id="shrink-settings-msg" class="mb-4 text-sm empty:hidden" aria-live="polite"></div>
+    <label class="flex items-start gap-3">
+        <input type="checkbox" name="shrink_new_images" id="id_shrink_new_images" value="1"
+               {% if shrink_new_images %}checked{% endif %}
+               aria-describedby="shrink-help"
+               class="mt-1 h-4 w-4 rounded border-gray-300 accent-sage-500">
+        <span class="text-sm">
+            <span class="font-medium text-gray-900 dark:text-gray-100">Shrink new images (free)</span>
+            <span id="shrink-help" class="mt-1 block text-xs text-gray-500 dark:text-gray-400">
+                A new photo or screenshot added to a note is saved as a smaller WebP picture, at most 2000 pixels on its long side. Its camera and location data are not copied. The editor has a &ldquo;Shrink images&rdquo; box that starts as this setting. A HEIC photo is always turned into a WebP, because a browser can't show it.
+                {% if original_retention_days %}The original is kept for {{ original_retention_days }} day{{ original_retention_days|pluralize }} so you can download it or undo, and is billed as storage until then.{% else %}The original is deleted as soon as the image is shrunk: there is no undo.{% endif %} Images you already have are not changed.
+            </span>
+        </span>
+    </label>
+    <div class="mt-3 flex items-center gap-3">
+        <noscript>
+            <button type="submit" class="btn inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg text-gray-900 bg-brand-primary hover:bg-sage-400">Save</button>
+        </noscript>
+        {% if shrink_saved %}<span class="text-sm text-green-700 dark:text-green-400" role="status"><i class="fas fa-check mr-1" aria-hidden="true"></i>Saved</span>{% endif %}
+    </div>
+</form>

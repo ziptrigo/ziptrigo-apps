@@ -80,6 +80,7 @@ class TestWiring:
             'to_plain_text',
             'search_text',
             'extract_references',
+            'extract_image_ids',
             'count_checklist_items',
             'toggle_checklist_item',
         }

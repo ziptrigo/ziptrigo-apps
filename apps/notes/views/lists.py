@@ -25,7 +25,7 @@ from apps.core.htmx import is_htmx
 from apps.core.redirects import redirect_to_page
 
 from ..limits import PAGE_SIZE
-from ..models import NotesSettings, Tag
+from ..models import Note, NotesSettings, Tag
 from ..services import (
     DEFAULT_DIRECTIONS,
     DIRECTIONS,
@@ -34,6 +34,7 @@ from ..services import (
     archived_notes,
     free_slot_open,
     get_account,
+    image_files,
     links,
     order_notes,
     quote_create,
@@ -100,6 +101,14 @@ def decorate(queryset: QuerySet) -> QuerySet:
     return links.with_active_link_flag(queryset).prefetch_related('tags')
 
 
+def count_images_to_copy(notes: list[Note], user, duplicate_cost: int) -> None:
+    """Set `copy_image_count` on the rows, which the "Duplicate" dialog (only shown when a copy
+    costs credits) names."""
+    counts = image_files.copy_counts(notes, user.pk) if duplicate_cost else {}
+    for note in notes:
+        note.copy_image_count = counts.get(note.pk, 0)
+
+
 def _queryset(view: str, user) -> QuerySet:
     return {'notes': active_notes, 'archived': archived_notes, 'trash': trashed_notes}[view](user)
 
@@ -141,6 +150,8 @@ def list_context(request: AuthenticatedHttpRequest, view: str) -> dict:
         'sortable': view == 'notes' and sort == 'manual' and direction == 'asc' and tag is None,
         'duplicate_cost': quote_create(user),
     }
+    if view != 'trash':
+        count_images_to_copy(notes, user, context['duplicate_cost'])
     if view == 'trash':
         now = timezone.now()
         # Settings and the free-slot count once for the whole page, not once per row.

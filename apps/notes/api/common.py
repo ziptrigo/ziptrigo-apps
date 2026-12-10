@@ -13,6 +13,8 @@ Status codes (documented once, here):
 - **402** `InsufficientCreditsError` (the balance can't cover creating, duplicating or restoring a
   note) and **any change refused because the note is locked** (its yearly renewal could not be
   paid: top up and it unlocks). Reading, copying, trashing and deleting a locked note still work.
+  Also anything that needs the images while the caller's **image storage is paused** (the balance
+  couldn't pay for it): adding, downloading or copying them.
 - **404** a note, version, share link, tag or saved filter that isn't the caller's (never 403, so
   an id can't be probed), a shared note whose code doesn't work (for every reason alike), and a
   request the web answers with a 404 too (deleting forever a note that isn't in the Trash).
@@ -24,7 +26,11 @@ Status codes (documented once, here):
   malformed id in the path, a mistyped query parameter or body field, an unknown key in a body
   (`extra='forbid'`).
 - **429** the site-wide rate limiter (`ratelimit.enforce`), with `Retry-After`. The rules and so
-  the budgets are the web's (`NOTES_CREATE_USER`, `NOTES_EDIT_USER`, `NOTES_SEARCH_USER`).
+  the budgets are the web's (`NOTES_CREATE_USER`, `NOTES_EDIT_USER`, `NOTES_SEARCH_USER`, and the
+  images' `NOTES_UPLOAD_USER`, `NOTES_UPLOAD_COMPLETE_USER`, `NOTES_IMAGE_USER`,
+  `NOTES_SHRINK_USER`).
+- **503** images aren't set up on this site, or the image storage failed (nothing was changed; try
+  again).
 
 **Costs.** The first `free_notes` notes are free, the rest cost credits (see `GET /settings`). The
 web asks the person to confirm the cost first; the API has no one to ask, so it accepts whatever a
@@ -36,7 +42,7 @@ real cost, worked out inside the charging transaction, differs.
 from collections.abc import Generator, Iterable, Mapping
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
@@ -50,13 +56,18 @@ from apps.accounts.models import User
 from apps.billing.services import InsufficientCreditsError
 from apps.core import ratelimit
 
-from ..models import Note, NotesSettings
+from ..models import Note, NoteImage, NotesSettings
 from ..services import (
     CostChangedError,
+    ImageStorageError,
     NoteConflictError,
+    StorageFrozenError,
+    StorageNotConfiguredError,
     free_slot_open,
+    images,
     links,
     restore_cost_for,
+    shrinking,
 )
 from ..services.errors import NoteLockedError, NoteTakenDownError
 from ..services.lists import excerpt
@@ -105,8 +116,10 @@ def mapped_errors(
         yield
     except InsufficientCreditsError as exc:
         raise HttpError(402, str(exc) or 'Insufficient credits') from exc
-    except NoteLockedError as exc:
+    except (NoteLockedError, StorageFrozenError) as exc:
         raise HttpError(402, validation_detail(exc, fields)) from exc
+    except (StorageNotConfiguredError, ImageStorageError) as exc:
+        raise HttpError(503, validation_detail(exc, fields)) from exc
     except NoteTakenDownError as exc:
         raise HttpError(409, validation_detail(exc, fields)) from exc
     except CostChangedError as exc:
@@ -199,9 +212,10 @@ def context_for(request) -> NoteContext:
 
 def decorated(queryset: QuerySet) -> QuerySet:
     """What a note's JSON needs, loaded without a query per note: the tags (one query for the whole
-    page) and the active-link flag (a subquery column). The search copy of the content is never
-    sent, so it is left in the database."""
-    return links.with_active_link_flag(queryset).prefetch_related('tags').defer('content_text')
+    page), the active-link flag and the number of images (subquery columns). The search copy of the
+    content is never sent, so it is left in the database."""
+    queryset = images.with_image_count(links.with_active_link_flag(queryset))
+    return queryset.prefetch_related('tags').defer('content_text')
 
 
 def load_note(request, note: Note) -> Note:
@@ -224,6 +238,7 @@ def _common(note: Note, context: NoteContext) -> dict[str, Any]:
         'taken_down': note.is_taken_down,
         'takedown_reason': note.takedown_reason if note.is_taken_down else None,
         'has_active_link': links.has_active_link(note) if has_link is None else bool(has_link),
+        'image_count': getattr(note, 'image_count', 0),
         'charged_credits': note.charged_credits,
         'restore_cost': context.restore_cost(note),
         'created_at': note.created_at,
@@ -237,7 +252,62 @@ def note_data(note: Note, context: NoteContext) -> dict[str, Any]:
 
 
 def _html(note: Note) -> str:
-    return str(render_text(note.content)) if note.content else ''
+    """The content rendered, its images as short-lived presigned URLs (a client has no session to
+    follow the website's addresses with)."""
+    if not note.content:
+        return ''
+    return str(render_text(note.content, images.presigned_resolver(note)))
+
+
+def image_data(image: NoteImage, *, used: bool) -> dict[str, Any]:
+    """An uploaded image as the `NoteImageSchema` dict."""
+    return {
+        'id': image.pk,
+        'note': image.note_id,
+        'filename': image.filename,
+        'size_bytes': image.size_bytes,
+        'content_type': image.content_type,
+        'width': image.width,
+        'height': image.height,
+        'reference': images.reference_for(image),
+        'used': used,
+        'created_at': image.created_at,
+        'shrink': _shrink_data(image),
+    }
+
+
+_SHRINK_STATES = (
+    shrinking.PENDING,
+    shrinking.SHRUNK,
+    shrinking.KEPT,
+    shrinking.REFUSED,
+    shrinking.FAILED,
+    shrinking.UNDONE,
+)
+
+
+def _shrink_data(image: NoteImage) -> dict[str, Any] | None:
+    """`NoteImageShrinkSchema`, from the row alone."""
+    report = image.shrink or {}
+    state = report.get('state')
+    if state not in _SHRINK_STATES:
+        return None
+    try:
+        at = datetime.fromisoformat(report['at']) if report.get('at') else None
+    except TypeError, ValueError:
+        at = None
+    kept = bool(image.kept_file_key)
+    reason = report.get('reason')
+    return {
+        'state': state,
+        'reason': str(reason) if state == shrinking.REFUSED and reason else None,
+        'converted': bool(report.get('converted')),
+        'from_bytes': report.get('from_bytes'),
+        'to_bytes': report.get('to_bytes'),
+        'at': at,
+        'original_kept_until': image.kept_until if kept else None,
+        'original_size_bytes': image.kept_size_bytes if kept else None,
+    }
 
 
 def list_item_data(note: Note, context: NoteContext, *, searched: bool = False) -> dict[str, Any]:

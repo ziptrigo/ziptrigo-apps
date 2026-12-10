@@ -59,6 +59,7 @@ class NoteListItemSchema(Schema):
     has_active_link: bool = Field(
         description='It has a share link that is not revoked and not expired.'
     )
+    image_count: int = Field(description='How many images the note has (`GET .../images`).')
     charged_credits: int = Field(description='What creating the note cost.')
     restore_cost: int | None = Field(
         description='What taking the note out of the Trash would cost now, in credits (to send as '
@@ -78,8 +79,10 @@ class NoteSchema(Schema):
     `version` counts the saves of the title or content: send the one you read as `base_version`
     when you change them (`PATCH /notes/{id}`), and a save made on a stale one is a 409.
     `content_html` is the Markdown rendered and sanitised (tables, coloured code blocks and
-    checklists included). `updated_at` moves only on a save of the title, content or a checklist
-    box, not on archiving, tagging or ordering.
+    checklists included). The note's own images (`![alt](image:<id>)`) are `<img>`s whose
+    addresses are presigned and stop working after a few minutes; while your image storage is
+    paused they show their alt text. `updated_at` moves only on a save of the title, content or a
+    checklist box, not on archiving, tagging or ordering.
 
     A note is read-only while it is `locked`, `taken_down` or in the Trash (`deleted_at`).
     """
@@ -106,6 +109,7 @@ class NoteSchema(Schema):
     has_active_link: bool = Field(
         description='It has a share link that is not revoked and not expired.'
     )
+    image_count: int = Field(description='How many images the note has (`GET .../images`).')
     charged_credits: int = Field(description='What creating the note cost.')
     restore_cost: int | None = Field(
         description='What taking the note out of the Trash would cost now, in credits (to send as '

@@ -32,6 +32,7 @@ class E2EConfig(AppConfig):
             return
 
         from apps.file_transfer.services import storage as file_transfer_storage
+        from apps.notes.services import storage as notes_storage
         from apps.receipts.services import storage
         from apps.todo.services import storage as todo_storage
         from apps.w9.services import storage as w9_storage
@@ -39,6 +40,7 @@ class E2EConfig(AppConfig):
         from .receipts_fakes import E2EStorage
         from .site_fakes import (
             FileTransferE2EStorage,
+            NotesE2EStorage,
             TodoE2EStorage,
             W9E2EStorage,
             install_mailbox,
@@ -52,6 +54,8 @@ class E2EConfig(AppConfig):
         todo_storage._storage = TodoE2EStorage()
         # W-9 Tracker's files: the same, a bucket at `/__e2e__/w9-s3/` (this also switches W-9 uploads on).
         w9_storage._storage = W9E2EStorage()
+        # The images of notes: the same, a bucket at `/__e2e__/notes-s3/` (this switches them on).
+        notes_storage._storage = NotesE2EStorage()
         install_mailbox()
 
 

@@ -9,9 +9,12 @@ class NotesConfig(AppConfig):
     verbose_name = 'Notes'
 
     def ready(self):
+        from apps.core import kept_originals
         from apps.core.products import ProductApp, register
 
+        from . import checks  # noqa: F401 -- registers the system checks
         from .services.costs import cost_section
+        from .services.shrinking import KEPT_ORIGINALS
 
         register(
             ProductApp(
@@ -23,6 +26,7 @@ class NotesConfig(AppConfig):
                 costs=cost_section,
             )
         )
+        kept_originals.register(KEPT_ORIGINALS)
         self._register_jobs()
         self._connect_signals()
 
@@ -68,15 +72,64 @@ class NotesConfig(AppConfig):
                 lease=timedelta(hours=1),
             )
         )
+        register_job(
+            JobSpec(
+                name='notes.meter_storage',
+                func=jobs.meter_storage,
+                description=(
+                    'Charges each account a day of storage for the images in its notes, pausing '
+                    'the images of an owner whose balance cannot cover it, and resumes those '
+                    'paused earlier once they can pay.'
+                ),
+                interval=timedelta(hours=24),
+                lease=timedelta(hours=1),
+            )
+        )
+        register_job(
+            JobSpec(
+                name='notes.cleanup_uploads',
+                func=jobs.cleanup_uploads,
+                description='Removes images of notes whose upload was never finished within a day.',
+                interval=timedelta(hours=1),
+                lease=timedelta(minutes=15),
+            )
+        )
+        register_job(
+            JobSpec(
+                name='notes.purge_kept_originals',
+                func=jobs.purge_kept_originals,
+                description=(
+                    'Deletes the originals of shrunk note images whose time is over (the Core '
+                    'settings "Keep originals for").'
+                ),
+                interval=timedelta(hours=24),
+                lease=timedelta(hours=1),
+            )
+        )
+        register_job(
+            JobSpec(
+                name='notes.resume_shrinks',
+                func=jobs.resume_shrinks,
+                description=(
+                    'Starts again the shrinking of note images that has been waiting for half an '
+                    'hour (its task was lost), giving up on one that fails twice.'
+                ),
+                interval=timedelta(minutes=5),
+                lease=timedelta(minutes=10),
+            )
+        )
 
     def _connect_signals(self):
         import logging
 
+        from django.conf import settings
+        from django.db.models.signals import pre_delete
         from django.dispatch import receiver
 
         from apps.billing.signals import credits_added
+        from apps.core.services.queue import enqueue_after_commit
 
-        from .services import billing
+        from .services import billing, lifecycle, metering, storage
 
         logger = logging.getLogger(__name__)
 
@@ -84,10 +137,26 @@ class NotesConfig(AppConfig):
         # holding it would be garbage-collected as soon as `ready()` returns. `credits_added` is
         # sent with `send`, not `send_robust`, so an exception here would stop the remaining
         # receivers (file transfer's re-enable, receipts' and To-do's resume): never let one
-        # escape. It only queues `resume_notes`, which is idempotent.
+        # escape. Each only queues an idempotent task, and one failing doesn't skip the other.
         @receiver(credits_added, dispatch_uid='notes.resume_on_credits_added', weak=False)
         def _resume_on_credits_added(sender, user, amount, **kwargs):
             try:
                 billing.on_credits_added(user)
             except Exception:
                 logger.exception('Could not queue the Notes resume for user %s', user.pk)
+            try:
+                metering.on_credits_added(user)
+            except Exception:
+                logger.exception('Could not queue the Notes images resume for user %s', user.pk)
+
+        # Deleting a user cascades their images' rows; their objects, all under one prefix, are
+        # deleted by a task once the deletion has committed.
+        @receiver(
+            pre_delete,
+            sender=settings.AUTH_USER_MODEL,
+            dispatch_uid='notes.delete_user_storage',
+            weak=False,
+        )
+        def _delete_images_of_a_deleted_user(sender, instance, **kwargs):
+            if storage.is_configured():
+                enqueue_after_commit(lifecycle.delete_user_storage, str(instance.pk))

@@ -335,8 +335,9 @@ def restore_note(request, note_id: UUID, expected_cost: ExpectedCost = None):
 
 @router.post('/notes/{note_id}/delete-forever', response={204: None})
 def delete_note_forever(request, note_id: UUID):
-    """Delete a note that is in the Trash for good, with its history and links. A 404 for a note
-    that isn't in the Trash (as the website). Nothing is refunded."""
+    """Delete a note that is in the Trash for good, with its history, links and images. A 404 for
+    a note that isn't in the Trash (as the website). Nothing is refunded. A 503 if its images could
+    not be deleted (nothing was; try again)."""
     note = owned_note(request, note_id, trashed=True)
     charge(request, 'NOTES_EDIT_USER')
     with mapped_errors():
@@ -348,10 +349,12 @@ def delete_note_forever(request, note_id: UUID):
 def duplicate_note(request, note_id: UUID, expected_cost: ExpectedCost = None):
     """Copy a note (its content, no tags, links or history) as `<title> (copy)`: a normal new note,
     free while a slot is open, else the creation price (`expected_cost` guards it: a 409 if it
-    differs). A note taken down cannot be copied (409)."""
+    differs). The images the content shows are copied too (and count toward your storage); a 402
+    while your image storage is paused. A note taken down cannot be copied (409)."""
     note = owned_note(request, note_id)
     with mapped_errors():
         services.check_duplicable(note)
+        services.check_copy_images(note, request.auth)
         services.check_can_create(request.auth, title=note.title, content=note.content)
         services.check_can_afford(request.auth, services.quote_create(request.auth))
         charge(request, 'NOTES_CREATE_USER')

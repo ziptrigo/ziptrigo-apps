@@ -1,5 +1,5 @@
-"""Template helpers for the Notes pages: the rendered Markdown, the tag chip and who made a
-version.
+"""Template helpers for the Notes pages: the rendered Markdown (with the note's images, issue
+#407), the tag chip and who made a version.
 
 Load with `{% load notes_ui %}`.
 """
@@ -14,7 +14,7 @@ from django.template.defaultfilters import linebreaksbr
 from django.utils.html import format_html
 from django.utils.safestring import SafeString
 
-from apps.core.markdown import render
+from apps.core.markdown import ImageResolver, render
 
 from ..models import EditorKind, Note, NoteVersion, Tag
 
@@ -23,27 +23,28 @@ logger = logging.getLogger(__name__)
 register = template.Library()
 
 
-def render_text(text: str) -> SafeString:
-    """`text` as sanitised HTML in the `extended` profile (tables, coloured code). Notes never
-    resolve task references. A text over the Markdown size guard (the services cap at it) is shown
-    unrendered, escaped, rather than failing the page."""
+def render_text(text: str, image_resolver: ImageResolver | None = None) -> SafeString:
+    """`text` as sanitised HTML in the `extended` profile (tables, coloured code, and the note's
+    images when `image_resolver` is given). Notes never resolve task references. A text over the
+    Markdown size guard (the services cap at it) is shown unrendered, escaped, rather than failing
+    the page."""
     try:
-        return render(text, profile='extended')
+        return render(text, profile='extended', image_resolver=image_resolver)
     except ValueError:
         logger.warning('Note text of %d characters shown unrendered', len(text))
         return format_html('<p>{}</p>', linebreaksbr(text, autoescape=True))
 
 
 @register.simple_tag
-def render_note(note: Note) -> SafeString:
+def render_note(note: Note, image_resolver: ImageResolver | None = None) -> SafeString:
     """The note's content as HTML."""
-    return render_text(note.content)
+    return render_text(note.content, image_resolver or None)
 
 
 @register.simple_tag
-def render_markdown(text: str) -> SafeString:
+def render_markdown(text: str, image_resolver: ImageResolver | None = None) -> SafeString:
     """Any Notes text (a preview, a version) as HTML."""
-    return render_text(text)
+    return render_text(text, image_resolver or None)
 
 
 #: The card the chips sit on in dark mode (Tailwind `gray-800`), and the contrast WCAG asks of text.
