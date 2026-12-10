@@ -730,6 +730,8 @@ photo (over 2000 px on a side, JPEG or PNG), a small PNG, a `.heic` photo if you
 | 8 | Add `fake.png`. | The row says "✕ Only JPEG, PNG, WebP, GIF and HEIC images can be added." with a dismiss button; nothing is inserted. |
 | 9 | Click **Save**. | The note page shows the pictures inline, and below the note an **Images** section. |
 | 10 | Reload the editor, change nothing, click **Cancel**. | No "leave page" warning. While an upload is in progress, leaving the page does warn. |
+| 11 | Make a photo that says where it was taken, and lies on its side: `python -c "from PIL import Image; e = Image.Exif(); e[0x010F] = 'QaCamera'; e[0x0112] = 6; g = e.get_ifd(0x8825); g[1] = 'N'; g[2] = (38.0, 43.0, 12.0); im = Image.new('RGB', (600, 400), 'red'); im.paste('blue', (0, 0, 200, 100)); im.save('gps.jpg', exif=e)"`. Untick **Shrink images** and add `gps.jpg`; save. | The picture shows upright (taller than wide, the blue patch at the top right). |
+| 12 | On the note page, **Download** it from the Images section and read it: `python -c "from PIL import Image; e = Image.open('gps (1).jpg').getexif(); print(dict(e), dict(e.get_ifd(0x8825)))"` (use the downloaded file's name). | `{274: 6} {}`: only the orientation is left, no camera name and no position. The same for a copy downloaded from a shared link of the note (right-click the picture, save). |
 
 ### NOTES-36 The Images section: copy, download, delete, the unused marker
 
@@ -763,7 +765,7 @@ photo (over 2000 px on a side, JPEG or PNG), a small PNG, a `.heic` photo if you
 | 6 | **Undo shrink**. | The row is back to the original name and size, with **Shrink** offered again; the note still shows the picture. |
 | 7 | Tick the setting again; add a small screenshot. | Its row says "Already as small as it gets." |
 | 8 | Add a HEIC with **Shrink images** unticked (skip if you have none). | It is converted anyway: "Converted from HEIC to WebP (X to Y)." with **Download original** and no **Undo shrink**. |
-| 9 | Make a damaged HEIC (`head -c 200 photo.heic > broken.heic`, skip if you have none) and add it. | The note shows its description, not a picture. Its row says "Not converted: it could not be read." (or "Couldn't convert this image.", then with a **Convert** button), followed by "A browser can't show HEIC, so the note shows its description. The file still counts toward your storage; delete it if you don't need it." The trash button deletes it. |
+| 9 | Make a damaged photo (`head -c 200 photo.jpg > broken.jpg`, and the same with a `.heic` if you have one) and add it. | The row says "✕ This image couldn't be read well enough to remove its location and camera data, so it wasn't added. Save it again (as a JPEG or PNG, say) and try once more."; nothing is inserted and nothing is listed under Images. |
 
 ### NOTES-38 Images on a shared note
 

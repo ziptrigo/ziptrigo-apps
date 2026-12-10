@@ -124,7 +124,11 @@ class TestAfterUpload:
     def test_a_file_the_engine_cannot_read_is_remembered(
         self, note, django_capture_on_commit_callbacks
     ):
-        broken = big_png()[:200]
+        # Whole as a file, but its picture data is noise.
+        broken = bytearray(big_png())
+        at = broken.find(b'IDAT') + 4
+        broken[at : at + 400] = bytes(range(200)) * 2
+        broken = bytes(broken)
 
         image = upload(note, django_capture_on_commit_callbacks, broken)
 

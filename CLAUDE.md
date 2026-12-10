@@ -9503,12 +9503,14 @@ have the long reasoning) applied to pictures shown inside the text.
 - **Storage is optional**, like W-9 Tracker's (`NOTES_S3_BUCKET`, `NOTES_S3_REGION`,
   `NOTES_S3_ENDPOINT_URL`, `NOTES_AWS_ACCESS_KEY_ID`, `NOTES_AWS_SECRET_ACCESS_KEY`; **not** in
   `config/secret_checks.py`; `notes.W001` warns about a partial setup, never an Error). Keys
-  `notes/users/<user>/images/<image id>`, a shrunk file `<id>.s<hex>` next to it. While
+  `notes/users/<user>/images/<image id>` (the upload), the file without its metadata
+  `<id>.c<hex>` and a shrunk file `<id>.s<hex>` next to it. While
   `storage.is_configured()` is false the editor says "Images aren't available on this site yet.",
   uploads answer 503, nothing is shown and the jobs do nothing. The IAM scope for `notes/*` is
   the infra repo's.
 - **Model** `NoteImage` (every column has a `db_default`): `note` (CASCADE), `user`, `filename`,
-  `size_bytes`, `content_type` (sniffed), `sha256` (the upload's), `width`, `height` (from the
+  `size_bytes`, `content_type` (sniffed), `sha256` (of the file as stored after the upload),
+  `width`, `height` (from the
   header, `apps.core.services.image_size`, pure Python; a HEIC gets them from its conversion),
   `uploaded`, `file_key` (empty = the default key), `shrink` / `shrink_requested` /
   `shrink_pending_at`, and the kept original (`kept_file_key`, `kept_filename`,
@@ -9517,10 +9519,35 @@ have the long reasoning) applied to pictures shown inside the text.
   uses. `NotesSettings`: `max_image_bytes` (20 MB, before shrinking), `max_images_per_note` (50,
   uploads in progress count), `allowed_image_types`. `NotesAccount`: `shrink_new_images` (on),
   `stored_bytes`, `last_billed_at`, `accrued`, `billed_days`, `frozen_at`.
+- **No stored image says where it was taken** (the owner's decision on the review of #413).
+  `complete_upload` removes location, camera and other metadata from **every** upload, whatever the
+  Shrink box says, without re-compressing it: `apps.core.services.image_metadata.strip_metadata`
+  (its docstring is the long version of what each format keeps and drops). Kept: the picture bytes,
+  EXIF **orientation only**, the ICC profile, animation and loop data. Dropped: the rest of EXIF
+  (GPS, its thumbnail), XMP, IPTC, comments, unknown segments and chunks, and **anything after the
+  end of the picture** (an MPF depth or HDR gain map, a motion photo's video). A HEIC is rewritten
+  in place (no offset moves): every non-picture item is blanked, as are media bytes no picture
+  uses, `udes` descriptions and unneeded boxes; so a HEIC that is pending, failed or refused
+  conversion is clean too, and so is every Duplicate. Pure byte-level code, no image library,
+  linear with caps on the number of parts (`MAX_PARTS`), because it reads a stranger's file inside
+  a web request. **It fails closed** (`UnstrippableImageError`: cut off, damaged, an unknown
+  critical PNG chunk, a HEIC image sequence): the upload is deleted and refused, "This image
+  couldn't be read well enough to remove its location and camera data, so it wasn't added. Save it
+  again (as a JPEG or PNG, say) and try once more.". When something was removed, the clean file is
+  written to a **new key** (`<image id>.c<hex>`, `storage.clean_key`; never over the upload's,
+  whose presigned PUT is still valid) *before* the row is marked uploaded, the row's `file_key`,
+  `size_bytes`, `sha256`, size in pixels and the billed bytes describe it, and the upload is
+  deleted on commit; a failed write keeps the row pending ("The image could not be saved; try
+  again.", the upload is never served while pending), a lost race or refusal deletes what it wrote,
+  and a `complete` that finds the upload gone because another one finished answers that image.
+  Deleting an image or its note also deletes the upload's own key. **To-do's attachments are not
+  cleaned** (only its shrunk copies lose their metadata). Not removed: what an ICC profile says
+  about itself, anything inside the compressed picture data, and the file's name.
 - **Uploading** (owner only; never through a share link): `start_upload` (presigned PUT with
   `Content-Length` and `x-amz-checksum-sha256` signed in) and `complete_upload` (size, read back
   and compare the SHA-256 **always**, sniff the bytes: anything but an allowed image is deleted
-  and refused, "Only JPEG, PNG, WebP, GIF and HEIC images can be added."). Refused on a note in
+  and refused, "Only JPEG, PNG, WebP, GIF and HEIC images can be added.", then the metadata comes
+  off, above). Refused on a note in
   the Trash, locked or taken down, while image storage is paused (`StorageFrozenError`) and while
   not set up. The note's state and the pause are **decided again at `complete`**, under the locks
   (metering freezes under the same account lock), and a refusal there discards the upload.
@@ -9580,7 +9607,7 @@ have the long reasoning) applied to pictures shown inside the text.
 - **Rate limits** (validated first, charged after): `NOTES_UPLOAD_USER` (120/min),
   `NOTES_UPLOAD_COMPLETE_USER` (240/min, charged first), `NOTES_IMAGE_USER` and `NOTES_IMAGE_IP`
   (600/min each), `NOTES_SHRINK_USER` (120/hour).
-- **API** (OpenAPI 3.2.0; 3.2.1 is wording): `GET|POST /notes/{id}/images`, `POST .../images/{image}/complete`,
+- **API** (OpenAPI 3.2.0; 3.2.1 and 3.2.2 are wording): `GET|POST /notes/{id}/images`, `POST .../images/{image}/complete`,
   `GET .../url?original=`, `DELETE .../images/{image}` (also cancels a pending upload), `POST
   .../shrink` and `.../shrink/undo`; notes carry `image_count`; `GET /settings` has the limits,
   `images_available`, `storage_paused`, `shrink_new_images` and `original_retention_days`; `PATCH
@@ -9592,7 +9619,9 @@ have the long reasoning) applied to pictures shown inside the text.
   `NoteAdmin`; `NotesAccountAdmin` lists stored bytes and paused.
 - **Tests**: `apps/notes/tests/test_images_{upload,serving,billing,delete_duplicate,shrink,wiring}.py`,
   `test_api_images.py` (the fake bucket is `tests/fakes.py`; the automatic shrink is off unless
-  marked `auto_shrink`), `apps/core/tests/test_markdown_images.py`, `test_image_size.py`, the
+  marked `auto_shrink`), `test_images_metadata.py`, `apps/core/tests/test_markdown_images.py`,
+  `test_image_size.py`, `test_image_metadata.py` (real files with GPS from `metadata_images.py`),
+  the
   Playwright `tests_e2e/test_notes_images.py` and AI cases NOTES-35 to NOTES-42, MAIL-37,
   NOTIF-42 and ADM-81.
 

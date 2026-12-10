@@ -9,8 +9,17 @@ The upload is To-do's attachment upload (`apps.todo.services.attachments`):
 2. The client PUTs the file to the URL.
 3. `complete_upload` checks the size, reads the object back and compares its SHA-256 (always),
    **sniffs the bytes** (only JPEG, PNG, WebP, GIF and HEIC are images here; anything else is
-   deleted and refused), marks it uploaded, counts its bytes and queues the shrink (or, for a
-   HEIC, the conversion) (`services.shrinking`).
+   deleted and refused), **removes its location, camera and other metadata** (below), marks it
+   uploaded, counts its bytes and queues the shrink (or, for a HEIC, the conversion)
+   (`services.shrinking`).
+
+**No stored image says where it was taken**, shrunk or not, so a shared note never does either.
+`apps.core.services.image_metadata.strip_metadata` takes the metadata out without touching a pixel
+(the orientation and colour profile stay). When there was any, the clean file is written under a
+new key and the upload deleted, and the row describes the clean file: its key, size and SHA-256.
+A file that can't be cleaned for sure is refused and deleted (`UNCLEANABLE_MESSAGE`). Everything
+later (the kept original, Undo, Download, the shared pages, a Duplicate) only ever has the clean
+file.
 
 An upload the user cancels is removed at once; one never completed is removed after 24 hours
 (`abandon_uploads`, the `notes.cleanup_uploads` job).
@@ -52,6 +61,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from apps.core.markdown import ImageInfo
+from apps.core.services import image_metadata
 from apps.core.services.filenames import split_extension
 from apps.core.services.image_size import HEADER_BYTES, image_size
 from apps.core.services.sniff import IMAGE_SNIFF_BYTES, sniff_image_type
@@ -66,6 +76,7 @@ from .storage import (
     GET_URL_EXPIRES_SECONDS,
     PUT_URL_EXPIRES_SECONDS,
     STORAGE_ERRORS,
+    clean_key,
     delete_quietly,
     get_storage,
     image_key,
@@ -91,6 +102,11 @@ NOT_UPLOADED_MESSAGE = 'The image has not been uploaded.'
 ALREADY_ATTACHED_MESSAGE = 'This image is already uploaded.'
 DELETE_FAILED_MESSAGE = 'The image could not be removed right now. Try again later.'
 NOT_AVAILABLE_MESSAGE = 'There is no image to show.'
+UNCLEANABLE_MESSAGE = (
+    "This image couldn't be read well enough to remove its location and camera data, so it wasn't "
+    'added. Save it again (as a JPEG or PNG, say) and try once more.'
+)
+NOT_SAVED_MESSAGE = 'The image could not be saved; try again.'
 
 _MIB = 1024 * 1024
 #: Characters that would break the Markdown of a reference if they were part of its alt text.
@@ -254,31 +270,48 @@ def discard_orphan_object(user_id: object, image_id: object) -> None:
         delete_quietly(image_key(user_id, image_id))
 
 
-def _read_back(storage, key: str) -> tuple[int, str, bytes]:
-    """Stream the object once: its size, base64 SHA-256 and first `HEADER_BYTES` bytes."""
-    digest = hashlib.sha256()
+def _read_back(storage, key: str, expected: int) -> bytes:
+    """The object's bytes. Reading stops once there is more than `expected` (the caller refuses
+    it), so memory stays bounded by the size the upload was allowed."""
+    chunks: list[bytes] = []
     total = 0
-    head = bytearray()
     stream = storage.get_object_stream(key)
     try:
-        while chunk := stream.read(READ_CHUNK_BYTES):
-            if len(head) < HEADER_BYTES:
-                head += chunk[: HEADER_BYTES - len(head)]
-            digest.update(chunk)
+        while total <= expected and (chunk := stream.read(READ_CHUNK_BYTES)):
+            chunks.append(chunk)
             total += len(chunk)
     finally:
         stream.close()
-    return total, base64.b64encode(digest.digest()).decode(), bytes(head)
+    return b''.join(chunks)
+
+
+def _sha256(data: bytes) -> str:
+    return base64.b64encode(hashlib.sha256(data).digest()).decode()
+
+
+def _unreadable(image: NoteImage, exc: Exception, message: str) -> NoteImage:
+    """The upload's object couldn't be read. A concurrent `complete_upload` that finished removes
+    it (once the clean file is stored), so look at the row before calling it a failure."""
+    current = NoteImage.objects.filter(pk=image.pk).first()
+    if current is None:
+        raise NoteImage.DoesNotExist('This upload no longer exists.') from exc
+    if current.uploaded:
+        return current
+    raise ValidationError(message) from exc
 
 
 def complete_upload(image: NoteImage) -> NoteImage:
     """Finish an upload after the client's PUT. Idempotent: completing a completed image returns
     it unchanged. The caller must have checked that `image` belongs to the requesting user.
 
+    The stored file may be smaller than the upload: its metadata is removed (see the module
+    docstring).
+
     Raises:
-        ValidationError: the object isn't there (yet) or can't be read back (the row is kept, try
-            again); it is not the size or SHA-256 declared, or not an image (the object and the row
-            are deleted); or, since the upload started, the note became read-only
+        ValidationError: the object isn't there (yet), can't be read back or the clean file can't
+            be written (the row is kept, try again); it is not the size or SHA-256 declared, not
+            an image, or one whose metadata can't be removed for sure (the object and the row are
+            deleted); or, since the upload started, the note became read-only
             (`NoteLockedError`, `NoteTakenDownError` for those two) or the owner's image storage
             was paused (`StorageFrozenError`): the object and the row are deleted.
         StorageNotConfiguredError
@@ -293,28 +326,32 @@ def complete_upload(image: NoteImage) -> NoteImage:
     try:
         info = storage.head_object(key)
     except (ClientError, BotoCoreError) as exc:
-        if not NoteImage.objects.filter(pk=image.pk).exists():
-            raise NoteImage.DoesNotExist('This upload no longer exists.') from exc
-        raise ValidationError(NOT_UPLOADED_MESSAGE) from exc
+        return _unreadable(image, exc, NOT_UPLOADED_MESSAGE)
     if info.size != image.size_bytes:
         _discard(image)
         raise ValidationError(INCOMPLETE_MESSAGE)
 
     # The comparison never depends on S3 echoing a checksum: the bytes are hashed here.
     try:
-        size, digest, head = _read_back(storage, key)
+        data = _read_back(storage, key, image.size_bytes)
     except READ_ERRORS as exc:
-        raise ValidationError('The image could not be read back; try again.') from exc
-    if size != image.size_bytes or digest != image.sha256:
+        return _unreadable(image, exc, 'The image could not be read back; try again.')
+    if len(data) != image.size_bytes or _sha256(data) != image.sha256:
         _discard(image)
         raise ValidationError(INCOMPLETE_MESSAGE)
 
     config = NotesSettings.load()
-    content_type = sniff_image_type(head[:IMAGE_SNIFF_BYTES])
+    content_type = sniff_image_type(data[:IMAGE_SNIFF_BYTES])
     if content_type is None or content_type not in config.image_types():
         _discard(image)
         raise ValidationError(not_an_image_message(config))
-    dimensions = image_size(head)
+    try:
+        clean = image_metadata.strip_metadata(data, content_type)
+    except image_metadata.UnstrippableImageError as exc:
+        logger.warning('Note image %s: refused, could not remove its metadata: %s', image.pk, exc)
+        _discard(image)
+        raise ValidationError(UNCLEANABLE_MESSAGE) from exc
+    dimensions = image_size(clean[:HEADER_BYTES])
     width, height = dimensions if dimensions is not None else (None, None)
     queue_shrink = shrinking.wanted(image.shrink_requested, content_type)
     fields: dict = {
@@ -326,27 +363,48 @@ def complete_upload(image: NoteImage) -> NoteImage:
     if queue_shrink:
         fields.update(shrinking.pending_fields())
 
+    # The clean file goes in before the row says the upload is done, so the row never points at a
+    # file that still has its metadata. Each call writes its own key: one that loses the race (or
+    # is refused) deletes only what it wrote.
+    stored_key = key
+    if clean is not data:
+        stored_key = clean_key(image.user_id, image.pk)
+        try:
+            storage.put_object(stored_key, clean, content_type=content_type)
+        except (ClientError, BotoCoreError) as exc:
+            delete_quietly(stored_key)
+            raise ValidationError(NOT_SAVED_MESSAGE) from exc
+        fields.update(file_key=stored_key, size_bytes=len(clean), sha256=_sha256(clean))
+
     refusal: ValidationError | None = None
     won = 0
-    with transaction.atomic():
-        lock_account(image.user_id)
-        note = Note.objects.select_for_update().filter(pk=image.note_id).first()
-        if note is not None:
-            try:
-                require_writable(note)
-                # Storage may have been paused since the upload started (metering freezes under
-                # this same lock), and a paused account takes no new bytes.
-                if is_frozen(image.user_id):
-                    raise StorageFrozenError()
-            except ValidationError as exc:
-                refusal = exc
-            else:
-                won = NoteImage.objects.filter(pk=image.pk, uploaded=False).update(**fields)
-                if won:
-                    add_stored_bytes(image.user_id, image.size_bytes)
-                    if queue_shrink:
-                        shrinking.queue_pending(image.pk, key)
-    if won:
+    committed = False
+    try:
+        with transaction.atomic():
+            lock_account(image.user_id)
+            note = Note.objects.select_for_update().filter(pk=image.note_id).first()
+            if note is not None:
+                try:
+                    require_writable(note)
+                    # Storage may have been paused since the upload started (metering freezes
+                    # under this same lock), and a paused account takes no new bytes.
+                    if is_frozen(image.user_id):
+                        raise StorageFrozenError()
+                except ValidationError as exc:
+                    refusal = exc
+                else:
+                    won = NoteImage.objects.filter(pk=image.pk, uploaded=False).update(**fields)
+                    if won:
+                        add_stored_bytes(image.user_id, len(clean))
+                        if queue_shrink:
+                            shrinking.queue_pending(image.pk, stored_key)
+                        if stored_key != key:  # the upload, with its metadata, goes
+                            transaction.on_commit(lambda: delete_quietly(key))
+        committed = bool(won)
+    finally:
+        if not committed and stored_key != key:
+            delete_quietly(stored_key)
+    if committed:
         for column, value in fields.items():
             setattr(image, column, value)
         return image
@@ -411,7 +469,9 @@ def delete_image(image: NoteImage) -> None:
     if fresh is None:
         return
     storage = get_storage()
-    deleted = fresh.object_keys
+    # The upload's own key too: normally gone once the clean file was stored, but its PUT URL
+    # outlives the completion.
+    deleted = list(dict.fromkeys([*fresh.object_keys, image_key(fresh.user_id, fresh.pk)]))
     try:
         for key in deleted:
             storage.delete_object(key)

@@ -13,7 +13,7 @@
         <span class="text-sm">
             <span class="font-medium text-gray-900 dark:text-gray-100">Shrink new images (free)</span>
             <span id="shrink-help" class="mt-1 block text-xs text-gray-500 dark:text-gray-400">
-                A new photo or screenshot added to a note is saved as a smaller WebP picture, at most 2000 pixels on its long side. Its camera and location data are not copied. The editor has a &ldquo;Shrink images&rdquo; box that starts as this setting. A HEIC photo is always turned into a WebP, because a browser can't show it.
+                A new photo or screenshot added to a note is saved as a smaller WebP picture, at most 2000 pixels on its long side. Location and camera data are removed from every image you add, shrunk or not. The editor has a &ldquo;Shrink images&rdquo; box that starts as this setting. A HEIC photo is always turned into a WebP, because a browser can't show it.
                 {% if original_retention_days %}The original is kept for {{ original_retention_days }} day{{ original_retention_days|pluralize }} so you can download it or undo, and is billed as storage until then.{% else %}The original is deleted as soon as the image is shrunk: there is no undo.{% endif %} Images you already have are not changed.
             </span>
         </span>

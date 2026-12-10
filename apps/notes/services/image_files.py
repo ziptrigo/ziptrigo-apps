@@ -79,8 +79,11 @@ def delete_for_notes(note_ids: Iterable[uuid.UUID]) -> int:
         rows = list(NoteImage.objects.select_for_update().filter(note_id__in=ids))
         if not rows:
             return 0
+        # Each upload's own key too: normally gone once the clean file was stored, but its PUT
+        # URL outlives the completion.
+        keys = {key for row in rows for key in (*row.object_keys, image_key(row.user_id, row.pk))}
         try:
-            get_storage().delete_objects(sorted({key for row in rows for key in row.object_keys}))
+            get_storage().delete_objects(sorted(keys))
         except (StorageNotConfiguredError, *STORAGE_ERRORS) as exc:
             logger.exception('Could not delete the images of %d note(s)', len(ids))
             raise ImageStorageError(DELETE_FAILED_MESSAGE) from exc

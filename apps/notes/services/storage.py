@@ -4,10 +4,12 @@ top of the generic `apps.core.services.storage.S3Storage`.
 One private bucket per environment, shared with the other products; everything Notes stores is
 under `notes/` (the IAM user behind `NOTES_AWS_*` is scoped to that prefix, the `infra` repo):
 
-- `notes/users/<user_id>/images/<image_id>`: an image. Keyed by id only -- never the filename,
-  which is user controlled; the display name lives on `NoteImage.filename`. A shrunk image is a
-  second object next to it, `<image_id>.s<hex>` (`shrunk_key`, a new key each time), recorded in
-  `NoteImage.file_key`; the original stays at its own key while it is kept.
+- `notes/users/<user_id>/images/<image_id>`: where the browser uploads an image. Keyed by id only
+  -- never the filename, which is user controlled; the display name lives on `NoteImage.filename`.
+  When the upload carried metadata, the file without it is written to `<image_id>.c<hex>`
+  (`clean_key`, recorded in `NoteImage.file_key`) and the upload deleted. A shrunk image is a
+  second object next to the file, `<image_id>.s<hex>` (`shrunk_key`, a new key each time); the
+  original stays at its own key while it is kept.
 
 Putting the user id in the path is what lets deleting an account delete all of its objects with one
 `delete_prefix` (`user_prefix`).
@@ -46,6 +48,7 @@ __all__ = [
     'USERS_PREFIX',
     'ObjectInfo',
     'S3Storage',
+    'clean_key',
     'delete_quietly',
     'get_storage',
     'image_key',
@@ -71,6 +74,12 @@ def user_prefix(user_id: object) -> str:
 
 def image_key(user_id: object, image_id: object) -> str:
     return f'{user_prefix(user_id)}images/{image_id}'
+
+
+def clean_key(user_id: object, image_id: object) -> str:
+    """A new key for an upload with its metadata removed. A new one, not the upload's: the
+    presigned PUT for that one stays valid for a while and could put the metadata back."""
+    return f'{image_key(user_id, image_id)}.c{uuid.uuid4().hex[:12]}'
 
 
 def shrunk_key(user_id: object, image_id: object) -> str:

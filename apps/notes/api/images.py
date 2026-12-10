@@ -4,7 +4,8 @@ editor's upload script and the note page's Images section, sharing their rules a
 1. `POST /notes/{id}/images` registers the file and returns a presigned `PUT` URL.
 2. The client `PUT`s the bytes to it with the returned headers.
 3. `POST /notes/{id}/images/{image_id}/complete` verifies the object (size, SHA-256 and that it is
-   an image) and counts it: only then is it the note's, and billed as storage.
+   an image), removes its location, camera and other metadata, and counts it: only then is it the
+   note's, and billed as storage.
 4. The client puts the image's `reference` in the note's content (`PATCH /notes/{id}`).
 
 A client that gives up between 1 and 3 deletes the image (`DELETE`): a pending upload counts
@@ -82,10 +83,16 @@ def start_image_upload(request, note_id: UUID, payload: NoteImageUploadStartSche
 
 @router.post('/notes/{note_id}/images/{image_id}/complete', response=NoteImageSchema)
 def complete_image_upload(request, note_id: UUID, image_id: UUID):
-    """Finish an upload after the `PUT`. Idempotent. 400 if the object isn't there yet or can't be
-    read back (try again), or if it was rejected (wrong size or checksum, or not a JPEG, PNG,
-    WebP, GIF or HEIC image: the upload is discarded); 404 if the upload no longer exists. The
-    upload is also discarded when, since it started, the note was moved to the Trash (400) or
+    """Finish an upload after the `PUT`. Idempotent.
+
+    **The location, camera and other metadata stored in the file are removed**, without
+    re-compressing the picture (its orientation and colour profile stay), so `size_bytes` can be
+    smaller than what you uploaded.
+
+    400 if the object isn't there yet or can't be read back or saved (try again), or if it was
+    rejected (wrong size or checksum, not a JPEG, PNG, WebP, GIF or HEIC image, or one whose
+    metadata can't be removed for sure, such as a damaged file: the upload is discarded); 404 if
+    the upload no longer exists. The upload is also discarded when, since it started, the note was moved to the Trash (400) or
     locked (402), taken down (409), or your image storage was paused (402). The note's text is not
     changed: add `reference` to it."""
     charge(request, 'NOTES_UPLOAD_COMPLETE_USER')

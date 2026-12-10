@@ -31,15 +31,17 @@ class NoteImage(models.Model):
     `width` and `height` are read from the header (empty when unknown).
 
     The object's key is derived from the ids (`services.storage.image_key`), never the name:
-    `file_key` is empty while the file is at that default key and holds the key of the shrunk file
-    after a shrink, which is a new object next to the original (`object_key` is the one to read).
+    `file_key` is empty while the file is at that default key and holds another one when the
+    upload's metadata was removed (`clean_key`) or after a shrink (`shrunk_key`), each a new object
+    (`object_key` is the one to read).
 
     **Shrinking** (`services.shrinking`): the row describes the current file and the `kept_*`
     columns the original it replaced, kept until `kept_until` so it can be downloaded or the
     shrink undone; both files are counted in `stored_bytes` while the original is kept. `shrink`
     is the report (`{state, from_bytes, to_bytes, at, ...}`, `{}` = never tried),
     `shrink_pending_at` is set only while it is pending, and `shrink_requested` the choice made
-    when the image was uploaded. `sha256` stays the upload's.
+    when the image was uploaded. `sha256` is of the upload as it was stored (without its
+    metadata), and a shrink leaves it.
 
     Images are not versioned: a restored version of the note shows whichever of its images still
     exist.
@@ -80,7 +82,8 @@ class NoteImage(models.Model):
             blank=True,
             default='',
             db_default='',
-            help_text='Base64 of the SHA-256 of the upload, declared by the client and verified.',
+            help_text='Base64 of the SHA-256 of the upload: as declared and verified, then of the '
+            'file as stored, without its metadata.',
         ),
     )
     width = cast(int | None, models.PositiveIntegerField(null=True, blank=True))
@@ -98,7 +101,7 @@ class NoteImage(models.Model):
             default='',
             db_default='',
             help_text='The key of the stored file when it is not the default one made from the '
-            'ids (a shrunk file has a new key). Empty: the default.',
+            'ids (a file with its metadata removed, or a shrunk one). Empty: the default.',
         ),
     )
     shrink_requested = cast(
