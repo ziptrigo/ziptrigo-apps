@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from datetime import date
 
 import pytest
-from playwright.sync_api import Browser, Page, expect
+from playwright.sync_api import Browser, Locator, Page, expect
 
 from tests_e2e.conftest import ReceiptsServer
 from tests_e2e.todo_fakes import NUMERIC_TITLE
@@ -234,6 +234,106 @@ def test_the_calendar_picks_a_day_and_postpone_greys_out_the_past(
     menu_field.get_by_role('button', name='Choose a date').click()
     menu_field.get_by_role('button', name='Previous month').click()
     expect(menu_field.locator('button[data-date]:not([disabled])')).to_have_count(0)
+
+
+def columns_shown(calendar: Locator) -> dict[date, int]:
+    """Every day of the month shown and the column it sits in, 0 (the left one) to 6."""
+    found = calendar.locator('button[data-date]').evaluate_all(
+        """buttons => buttons.map((button) => {
+            const cell = button.parentElement;
+            const cells = Array.from(cell.parentElement.querySelectorAll(':scope > span'));
+            return [button.dataset.date, cells.indexOf(cell) % 7];
+        })"""
+    )
+    return {date.fromisoformat(day): column for day, column in found}
+
+
+def text_color(element: Locator) -> str:
+    return element.evaluate('el => getComputedStyle(el).color')
+
+
+def brightness(color: str) -> float:
+    red, green, blue = (int(part) for part in re.findall(r'\d+', color)[:3])
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+@pytest.mark.parametrize('color_scheme', ['light', 'dark'])
+def test_the_calendar_starts_on_sunday_and_mutes_the_weekend(
+    page: Page, receipts_server: ReceiptsServer, color_scheme
+):
+    page.emulate_media(color_scheme=color_scheme)
+    receipts_server.login(page)
+    # 14 November 2026 is a Saturday; that November starts on a Sunday, that August on a Saturday.
+    page.goto(f'{receipts_server.url}/receipts/?date_range=custom&date_from=2026-11-14')
+    field = page.locator('#date_from').locator('xpath=ancestor::div[@data-field-wrap][1]')
+    field.get_by_role('button', name='Choose a date').click()
+    calendar = field.get_by_role('dialog')
+    expect(calendar.get_by_text('November 2026')).to_be_visible()
+
+    headings = calendar.locator('.grid').first.locator('span')
+    expect(headings).to_have_text(['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'])
+
+    def day(iso: str) -> Locator:
+        return calendar.locator(f'button[data-date="{iso}"]')
+
+    def check_columns(days: int) -> dict[date, int]:
+        shown = columns_shown(calendar)
+        assert len(shown) == days
+        # Sunday is the first column, so every day sits under its own heading.
+        assert shown == {d: d.isoweekday() % 7 for d in shown}
+        return shown
+
+    assert check_columns(30)[date(2026, 11, 1)] == 0  # no blank cell before a Sunday
+
+    # Weekdays share one colour; Saturdays, Sundays and their headings are de-emphasised: paler
+    # than the weekdays on the light card, dimmer on the dark one.
+    weekday = text_color(day('2026-11-10'))
+    expect(day('2026-11-08')).not_to_have_css('color', weekday)
+    weekend = text_color(day('2026-11-08'))
+    if color_scheme == 'light':
+        assert brightness(weekend) > brightness(weekday)
+    else:
+        assert brightness(weekend) < brightness(weekday)
+    for iso in ('2026-11-07', '2026-11-15', '2026-11-28'):
+        expect(day(iso)).to_have_css('color', weekend)
+    for iso in ('2026-11-09', '2026-11-13'):
+        expect(day(iso)).to_have_css('color', weekday)
+    expect(headings.nth(0)).to_have_css('color', weekend)
+    expect(headings.nth(6)).to_have_css('color', weekend)
+    expect(headings.nth(1)).not_to_have_css('color', weekend)
+
+    # The chosen day looks chosen although it is a Saturday.
+    expect(day('2026-11-14')).to_have_class(re.compile(r'\bbg-primary\b'))
+    expect(day('2026-11-14')).not_to_have_css('color', weekend)
+
+    # On the hover fill the muted colour would be too pale: the day goes to full strength.
+    day('2026-11-08').hover()
+    expect(day('2026-11-08')).to_have_css('color', weekday)
+
+    for _ in range(3):
+        calendar.get_by_role('button', name='Previous month').click()
+    expect(calendar.get_by_text('August 2026')).to_be_visible()
+    assert check_columns(31)[date(2026, 8, 1)] == 6  # six blank cells before a Saturday
+
+
+def test_an_unavailable_weekend_day_looks_like_any_unavailable_day(
+    page: Page, receipts_server: ReceiptsServer
+):
+    number = make_task(receipts_server, 'greyed weekend', days=1, at=None)
+    receipts_server.login(page)
+    page.goto(f'{receipts_server.url}/todo/all/')
+    row = page.locator(f'#task-{number}')
+    row.get_by_role('button', name=re.compile('^Postpone')).click()
+    field = row.locator('[data-field-wrap]').first
+    field.get_by_role('button', name='Choose a date').click()
+    # Last month is over, so every day of it is unavailable.
+    field.get_by_role('button', name='Previous month').click()
+    days = field.locator('button[data-date]')
+    expect(days.first).to_be_disabled()
+
+    colors = days.evaluate_all('buttons => buttons.map((b) => getComputedStyle(b).color)')
+    assert len(colors) >= 28
+    assert len(set(colors)) == 1, set(colors)
 
 
 def test_postpone_needs_a_valid_date_and_escape_closes_only_the_calendar(

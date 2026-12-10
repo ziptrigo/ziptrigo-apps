@@ -3,9 +3,11 @@
 import re
 from datetime import date, datetime, time
 from html import unescape
+from pathlib import Path
 
 import pytest
 from django import forms
+from django.contrib.staticfiles import finders
 from django.template.loader import render_to_string
 
 from apps.core import datetime_format as df
@@ -120,6 +122,28 @@ def test_date_widget_in_a_form():
     html = str(F()['when'])
 
     assert 'name="when"' in html
+
+
+def test_the_calendar_starts_its_weeks_on_sunday():
+    path = finders.find('core/js/date_picker.js')
+    assert path is not None
+    script = Path(path).read_text()
+
+    assert "['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']" in script
+    # `getDay()` already counts from Sunday, so it is the number of blank cells as it is.
+    assert 'const lead = new Date(this.year, this.month, 1).getDay();' in script
+
+
+def test_the_calendar_mutes_the_weekend_headings_and_days():
+    html = render_to_string('core/components/date_picker.html', {'name': 'd'})
+
+    assert "d.weekend ? 'text-gray-500 dark:text-gray-400'" in html
+    classes = dict(re.findall(r"'([^']+)': (cell && [^\n]+?),?\n", html))
+    muted = next(names for names in classes if names.startswith('text-gray-500'))
+    # Only a day that is neither chosen nor unavailable: those two keep their own look.
+    assert classes[muted] == 'cell && cell.weekend && !cell.selected && !cell.disabled'
+    # The muted gray is too pale on the hover fill, so hovering brings the day to full strength.
+    assert 'hover:text-sage-800 dark:hover:text-sage-100' in muted
 
 
 # --- the time field ---

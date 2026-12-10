@@ -246,9 +246,12 @@ def label_chip(label: Label) -> SafeString:
 
 @register.simple_tag
 def repeat_choices() -> dict[str, list[tuple]]:
-    """The weekdays (RRULE code, name) and months (number, name) the Repeat control lists."""
+    """The weekdays (RRULE code, name) and months (number, name) the Repeat control lists. The
+    weekdays start on Sunday, like the date field's calendar (issue #414). Only the list shown: a
+    rule still writes its `BYDAY` Monday first."""
+    weekdays = list(WEEKDAY_NAMES.items())  # Monday to Sunday
     return {
-        'weekdays': list(WEEKDAY_NAMES.items()),
+        'weekdays': weekdays[-1:] + weekdays[:-1],
         'months': list(enumerate(MONTH_NAMES, start=1)),
     }
 

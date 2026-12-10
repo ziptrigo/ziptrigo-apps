@@ -1,6 +1,7 @@
 """Repeating tasks (issue #179): the rule subset, its description, the next date, what completing an
 occurrence creates and bills, stopping, the form and the pages."""
 
+import re
 from datetime import date, time
 
 import pytest
@@ -933,6 +934,17 @@ class TestSettingTheRule:
 
 
 class TestPages:
+    def test_the_repeat_control_lists_the_weekdays_sunday_first(self, web):
+        page = web.get(reverse('todo:all')).content.decode()
+
+        sunday_first = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA']
+        assert re.findall(r"toggleDay\('([A-Z]{2})'\)", page) == sunday_first
+        # The "a weekday of the month" list too.
+        nth = page.split('x-model="nthDay"')[1].split('</select>')[0]
+        assert re.findall(r'<option value="([A-Z]{2})">', nth) == sunday_first
+        # Only the list shown: a rule is still written Monday first.
+        assert parse_rule('FREQ=WEEKLY;BYDAY=SU,MO', TODAY) == 'FREQ=WEEKLY;BYDAY=MO,SU'
+
     def test_the_form_round_trips_a_rule_and_mode(self, web, funded_user, wednesday):
         response = web.post(
             reverse('todo:create'),
