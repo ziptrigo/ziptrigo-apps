@@ -2488,10 +2488,12 @@ like SECRET, PASSWORD, TOKEN or KEY (so `*_ACCESS_KEY_ID` too) or starts with `A
 except a few harmless names and duration-named ones (`*_TTL_HOURS`, `*_SECONDS`), showing at most
 the last 4 characters of a long value; a password inside any URL value (`DATABASE_URL`,
 `CACHE_URL`) is masked whatever the name (E2E run #152 found both shown in clear).
-`core/templates/admin/login.html` overrides jazzmin's login template to add the hidden `next`
-field Django's own has (without it a login from a bare `/admin/login/` went to
-`LOGIN_REDIRECT_URL`'s default `/accounts/profile/`, a 404) and keep the email after a failed
-login; keep it in step with jazzmin's when upgrading.
+The login page is jazzmin's own. Since 4.0 it has the hidden `next` field (without one a login from
+a bare `/admin/login/` goes to `LOGIN_REDIRECT_URL`'s default `/accounts/profile/`, a 404) and keeps
+the email after a failed login; the project's override that added both is gone, and
+`test_admin_login.py` fails if an upgrade drops either. `related_modal_active` is off: jazzmin's
+modal loads the related object's page in an iframe, which `X_FRAME_OPTIONS`' default `DENY` blocks,
+so Django's own popup window is used.
 The manual credit adjustment tool lives on `CreditTransactionAdmin` (`/admin/billing/credittransaction/adjust/`).
 The ledger is read-only in the admin (no add/change/delete, so no `delete_selected`; the same for
 `CreditAccountAdmin`), because the balance only changes through `apps.billing.services`. The tool
@@ -2513,12 +2515,13 @@ user with transfers can't be deleted from the admin.
 The user admin builds on Django's `UserAdmin` with email-based forms (`apps/accounts/forms/admin.py`),
 so passwords are only ever set through hashed password fields; its add page has its own
 `admin/accounts/user/add_form.html` (jazzmin's says "enter a username"). Jazzmin's top menu links to
-the site and to the admin tools page, the latter only for superusers: jazzmin can only test
-permissions, so the link asks for `core.superuser_only`, which exists nowhere and so only a
+the site and to the admin tools page, the latter only for superusers: the link asks for the
+permission `core.superuser_only`, which exists nowhere and so only a
 superuser has (`test_admin_tools.py` fails if it is ever created); the dashboard's "Admin Tools" box is also superuser-only, and a staff user who opens
-the page anyway gets a 403 that shows none of the tools. The light/dark toggle
-(`core/js/admin_theme_toggle.js`) sets jazzmin 3's `data-bs-theme` and stores it under jazzmin's
-own `jazzmin-theme-mode` key, which jazzmin's early script reads before the page paints.
+the page anyway gets a 403 that shows none of the tools. Below 1400 px wide jazzmin folds those links
+into a "⋮" menu. The light/dark toggle (`core/js/admin_theme_toggle.js`) sets `data-bs-theme` and
+stores it under AdminLTE's `lte-theme` key, which jazzmin's `colour-mode.js` reads before the page
+paints.
 **Admin actions leave History** (`apps.core.admin_log.log_change` / `log_addition`, one `LogEntry`
 per object): Django logs only change-form saves, so the moderation actions (take down, block
 sender/domain, deactivate owner, release hold, dismiss) and the feedback status actions log what

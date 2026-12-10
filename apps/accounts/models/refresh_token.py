@@ -27,6 +27,7 @@ class RefreshToken(models.Model):
     user = models.ForeignKey(
         'accounts.User', on_delete=models.CASCADE, related_name='refresh_tokens'
     )
+    user_id: uuid.UUID
     family = cast(uuid.UUID, models.UUIDField(db_index=True))
     created_at = cast(datetime, models.DateTimeField(auto_now_add=True))
     expires_at = cast(datetime, models.DateTimeField(db_index=True))

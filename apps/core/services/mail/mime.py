@@ -82,9 +82,9 @@ from email import policy
 
 # Not in typeshed (they are public module-level names of the stdlib parser, just undeclared).
 from email.feedparser import (
-    BufferedSubFile,  # ty: ignore[import-not-found]
-    NeedMoreData,  # ty: ignore[import-not-found]
-    headerRE,  # ty: ignore[import-not-found]
+    BufferedSubFile,  # ty: ignore[missing-module-member]
+    NeedMoreData,  # ty: ignore[missing-module-member]
+    headerRE,  # ty: ignore[missing-module-member]
 )
 from email.message import EmailMessage, Message
 from email.parser import BytesFeedParser

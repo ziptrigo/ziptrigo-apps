@@ -31,7 +31,7 @@ AT_MISSING_MESSAGE = (
 def grid(
     request,
     tab_id: UUID,
-    day_text: Annotated[str, Query(alias='date')] = '',  # ty: ignore[call-non-callable]
+    day_text: Annotated[str, Query(alias='date')] = '',  # ty: ignore[not-callable]
 ):
     """The grid of a tab for `date` (`YYYY-MM-DD`; default: today on the home row's clock; a date
     more than ten years away is a 400): one tile per hour of **the home row's** calendar day, in
@@ -100,7 +100,8 @@ def _moment(at: str, home_zone, now: datetime) -> datetime:
     naive = timezone.is_naive(parsed)
     reference = now.astimezone(home_zone).replace(tzinfo=None) if naive else now
     try:
-        distance = abs(parsed - reference)
+        # Both naive or both aware, as `reference` follows `parsed`; `ty` can't see that.
+        distance = abs(parsed - reference)  # ty: ignore[unsupported-operator]
     except OverflowError:
         raise HttpError(400, AT_RANGE_MESSAGE) from None
     if distance > timedelta(days=MAX_DATE_DISTANCE_DAYS):

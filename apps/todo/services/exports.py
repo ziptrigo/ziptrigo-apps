@@ -358,7 +358,7 @@ def _write_export(user: User, export_range: ExportRange, prepared: Prepared) -> 
 
 def _bounds_of(export: TodoExport) -> tuple[datetime | None, datetime | None]:
     filters = export.filters or {}
-    return tuple(  # ty: ignore[invalid-return-type]
+    return tuple(  # ty: ignore[invalid-explicit-return]
         datetime.fromisoformat(value) if value else None
         for value in (filters.get('start'), filters.get('end'))
     )

@@ -10,7 +10,7 @@ dependencies = [
     'authlib>=1.6,<2.0',
     'boto3>=1.34,<2.0',
     'dj-database-url>=3.1,<4.0',
-    'django-jazzmin>=3.0,<4.0',
+    'django-jazzmin>=4.1,<5.0',
     'django-ninja-extra>=0.30,<1.0',
     'django-ninja-jwt>=5.4,<6.0',
     'django-ninja>=1.5,<2.0',
@@ -18,7 +18,7 @@ dependencies = [
     'django>=6.1,<6.2',
     # Country of a click from a MaxMind GeoLite2-Country database (`GEOIP_PATH`; issue #162).
     'geoip2>=5.0,<6.0',
-    'gunicorn>=26.2,<27.0',
+    'gunicorn>=27.0,<28.0',
     # JOSE library (Authlib's own); verifies Google ID tokens for `POST /api/auth/google`.
     'joserfc>=1.0,<2.0',
     # Bare-URL detection for markdown-it's `linkify` option (`apps.core.markdown`, issue #176).
@@ -45,7 +45,7 @@ dependencies = [
     # Notes, issue #260); `./manage.py build_highlight_css` writes the matching stylesheet.
     'pygments>=2.19,<3.0',
     # PDF text extraction (`pypdf`) and page rendering for scanned PDFs (`pypdfium2`) for receipts.
-    'pypdf>=6.20,<7.0',
+    'pypdf>=7.3,<8.0',
     'pypdfium2>=5.0,<6.0',
     'pyjwt[crypto]>=2.10,<3.0',
     # Web Push (issue #239): encrypts a payload for a browser's push subscription and signs the
@@ -59,7 +59,7 @@ dependencies = [
     # pattern that backtracks badly can't hang a web worker (`apps.todo.services.search`, #181).
     'regex>=2025.1,<2027.0',
     # PDF writer for the Receipts report download (issue #351, `apps.receipts.services.report_files`).
-    'reportlab>=4.2,<5.0',
+    'reportlab>=5.1,<6.0',
     'requests>=2.32,<3.0',
     'segno>=1.6,<2.0',
     # User-agent parsing (device, browser, OS, crawler detection) for short link analytics

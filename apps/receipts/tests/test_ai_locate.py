@@ -288,10 +288,11 @@ class TestTheClient:
         assert ai.crop_model() == 'reader'
 
     def test_an_error_of_the_sdk_is_none(self, monkeypatch, settings):
+        import httpx2
         import openai
 
         def create(**kwargs):
-            raise openai.APIConnectionError(request=SimpleNamespace())  # ty: ignore[invalid-argument-type]
+            raise openai.APIConnectionError(request=httpx2.Request('POST', 'https://x.test'))
 
         client, _ = self.make(monkeypatch, settings, create)
 

@@ -139,7 +139,7 @@ browser in this run would be locked out of sending.
 
 | # | Action | Expected result |
 |---|---|---|
-| 1 | Log in as `qa.admin@example.com` / `QaE2e-Passw0rd!`. | Lands on `/admin/`. Tab title "Dashboard \| ZipTrigo Admin". The navbar shows "Site" and "Admin Tools" links and a user icon menu; the left sidebar shows "ZipTrigo" and `qa.admin@example.com`. |
+| 1 | Log in as `qa.admin@example.com` / `QaE2e-Passw0rd!`. | Lands on `/admin/`. Tab title "Dashboard \| ZipTrigo Admin". The navbar shows "Site" and "Admin Tools" links (in a window narrower than 1400 px they are inside the "⋮" button, accessible name "Menu"; wherever a later step says a link is "in the navbar", look there too) and the user menu at the top right (a user icon, with `qa.admin@example.com` beside it from 1200 px); the left sidebar shows "ZipTrigo". |
 | 2 | Read the main area. | Groups and models, each with links: **Accounts**: Users (Add, Change). **Billing**: Billing settings (Change), Credit accounts (View), Credit transactions (View), Promo codes (Add, Change), Promo redemptions (View), Welcome credits (View). **Core**: Core settings (Change), Email verifications (View), Notifications (View), Rate limit counters (View), Scheduled jobs (View). **Feedback**: Feedback (Change). **File transfer**: Abuse reports (View), Blocked senders (Add, Change), Download events (View), File transfer settings (Change), Transfers (View). **QR codes**: QR Codes (Add, Change). **Receipts**: Inbound emails (View), Inbound messages (View), Receipts (View), Receipts accounts (View), Receipts settings (Change), Vendors (View). **Short URLs**: Blocked domains (Add, Change), Daily link stats (View), Link reports (View), Short links (View), Short URL settings (Change). **To-do**: Attachments, Comments, Inbound emails, Inbound messages, Labels, Recurrences, Reminder deliveries, Reminders, Saved filters, Tasks, To-do accounts (all View) and To-do settings (Change). |
 | 3 | Check the group headings' wording. | Each heading is readable ("File transfer", "QR codes", "Short URLs", "To-do"). Record as a UX issue any heading that shows a raw app label such as "File_Transfer" or "Qr_Code". |
 | 4 | Check the "Core settings", "Billing settings", "File transfer settings", "Receipts settings", "Short URL settings", "To-do settings" and "Notes settings" rows. | Each offers only "Change", never "Add", even on a fresh server where the row does not exist yet (opening the page creates it): the pages are singletons (see ADM-17 to ADM-20). |
@@ -156,10 +156,11 @@ browser in this run would be locked out of sending.
 | 1 | Click "Site" in the navbar. | Opens `/` (the site's landing page) in the same tab, with `qa.admin` logged in on the site too. Go back to `/admin/`. |
 | 2 | Click "Admin Tools" in the navbar. | Opens `/admin/tools/` (page heading "Admin Tools"). Go back. |
 | 3 | Click "Open Admin Tools" on the dashboard. | Also opens `/admin/tools/`. Go back. |
-| 4 | Open the user icon menu (top right). | It shows "Account", "Change password", "Log out" and "See Profile". |
+| 4 | Open the user menu (top right). | It shows `qa.admin`'s name and email, "Change password", "See Profile" and a "Log out" button. |
 | 5 | Click "See Profile". | Opens the change form of `qa.admin@example.com` (`/admin/accounts/user/<id>/change/`). Go back. |
 | 6 | Open the menu again and click "Change password". | Opens `/admin/password_change/` with old/new password fields. **Do not submit it.** Go back to `/admin/`. |
 | 7 | In the navbar search box (placeholder "Search Users..."), type `qa.broke` and press Enter. | Opens the Users list filtered to `qa.broke@example.com` only. |
+| 8 | Go to `/admin/qr_code/qrcode/add/` and click the green "+" next to "Created by". | A separate browser window opens with the "Add user" form (not a box inside the page, and not a blank one). Close it without saving, and leave the QR code form without saving. |
 
 ### ADM-06 Light/dark theme toggle
 
@@ -168,15 +169,15 @@ browser in this run would be locked out of sending.
 
 | # | Action | Expected result |
 |---|---|---|
-| 1 | Look at the navbar, just left of the user icon menu. | A toggle link with a sun icon (accessible name "Dark mode", `aria-pressed="false"`, tooltip "Light mode (click to switch to dark)"). The page is light. |
+| 1 | Look at the navbar, just left of the user menu. | A toggle link with a sun icon (accessible name "Dark mode", `aria-pressed="false"`, tooltip "Light mode (click to switch to dark)"). The page is light. |
 | 2 | Click the toggle. | The admin switches to a dark theme (dark backgrounds, light text everywhere: navbar, sidebar, content, tables; `<html data-bs-theme="dark">`); the icon becomes a moon with tooltip "Dark mode (click to switch to light)" and `aria-pressed="true"`. |
 | 3 | Reload the page, then open `/admin/accounts/user/`. | Both stay dark; text is readable (no dark-on-dark), links and buttons visible. |
 | 4 | Click the toggle again and reload. | Back to light, and it stays light after the reload. |
 
-Note: if there is no toggle at all in step 1, record FAIL (the script looks for the Bootstrap 5
-`#jazzy-navbar ul.navbar-nav.ms-auto` of jazzmin 3) and skip steps 2-4. The choice is stored in
-`localStorage['jazzmin-theme-mode']`, which jazzmin's own early script reads, so there is no flash of
-the other theme on reload.
+Note: if there is no toggle at all in step 1, record FAIL (the script looks for jazzmin's
+`#jazzy-navbar ul.navbar-nav.ms-auto`) and skip steps 2-4. The choice is stored in
+`localStorage['lte-theme']`, which jazzmin's `colour-mode.js` reads in `<head>`, so there is no flash
+of the other theme on reload.
 
 ### ADM-07 Admin Tools: send a test email
 

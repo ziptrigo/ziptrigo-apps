@@ -24,7 +24,7 @@ from .router import router
 #: The years the dashboard's year select accepts (a 422 outside them).
 MIN_YEAR = 2000
 MAX_YEAR = 2100
-Year = Annotated[int | None, Query(ge=MIN_YEAR, le=MAX_YEAR)]  # ty: ignore[call-non-callable]
+Year = Annotated[int | None, Query(ge=MIN_YEAR, le=MAX_YEAR)]  # ty: ignore[not-callable]
 
 
 def _decision_data(row: W9Decision) -> dict:
