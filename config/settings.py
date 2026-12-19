@@ -581,6 +581,11 @@ RATELIMIT_RULES: dict[str, tuple[int, int]] = {
     # `LIKE '%...%'` over the user's open tasks per pause in typing, session-bound and cheap, so
     # this is loose; it only bounds a script. Over it the box just offers nothing, never an error.
     'TODO_BLOCKER_SUGGEST_USER': (120, 60),
+    # The Markdown preview of the description and comment boxes (issue #436), `POST /todo/preview/
+    # description/` and `.../comment/`: one render each time the user chooses Preview (the text is
+    # not fetched while typing), session-bound and cheap, so this is loose and only bounds a script.
+    # Over it the endpoint answers 204 and the pane says the preview is busy.
+    'TODO_PREVIEW_USER': (120, 60),
     # Retiring the email address and issuing a new one (issue #186), per user.
     'TODO_REGENERATE_USER': (5, 60 * 60),
     # Exports (issue #326), the twin of Receipts' `RECEIPTS_EXPORT_*`, per user. "Download files"

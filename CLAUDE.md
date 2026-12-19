@@ -38,6 +38,9 @@ apps/core/            Site shell: base.html, landing page, the Privacy Policy an
                       and the Alpine components every product
                       shares (`core/js/components.js`: `copyText`, `confirmModal`,
                       `notificationBell`; `core/js/fragment_modal.js`: `fragmentModal`),
+                      the Write / Preview Markdown box every product shares (issue #436:
+                      `{% markdown_field %}`, `core/js/markdown_field.js`, `core/markdown_preview.py`; see
+                      "Markdown" > "Preview in a text box"),
                       and the export engine Receipts, To-do and W-9 Tracker share (issue #326:
                       `core/models/exports.py`, `core/services/exports.py`,
                       `export_names.py`, `export_errors.py`, `core/date_ranges.py`),
@@ -2419,6 +2422,29 @@ such as a title), `plain.py`, `checklist.py`, all re-exported from `__init__.py`
 - **One parser per thread** (`parser.get_parser`, and `get_inline_parser` for one line):
   `linkify-it-py` keeps match state on the instance, so a shared parser is not thread-safe under a
   threaded gunicorn worker.
+- **Preview in a text box** (issue #436; `templatetags/markdown_field.py`, `templates/core/components/markdown_field.html`,
+  `templates/core/partials/markdown_preview.html`, `static/core/js/markdown_field.js`, `markdown_preview.py`; tests
+  `apps/core/tests/test_markdown_field.py`). A product's Markdown textarea gets a **Write / Preview** switch by wrapping it in the
+  block tag `{% load markdown_field %}{% markdown_field preview_url=url param='text' view_label='...' preview_label='...'
+  [submit_shortcut=True] %}<textarea>...</textarea>{% end_markdown_field %}` (whatever sits between the tags, the textarea and its
+  help line, is the Write side) and loading `core/js/markdown_field.js` as a **classic script** before Alpine (so `alpine:init` finds
+  it). The component is `markdownField`, the one File transfer's message box (issue #356) had as `ftMessageField`: **the preview is
+  fetched once each time Preview is chosen, not while typing** (`htmx.ajax` from the textarea; the wrapper's `hx-params` keeps every
+  other field of the form out, only the text, sent as the parameter `param`, and the CSRF token go), over the rate limit the answer is
+  a 204 and the pane says "The preview is busy...", an `HX-Redirect` (a session that ended) is stopped and the pane says so, a refused
+  save that marks the textarea `aria-invalid` while Preview shows goes back to Write, **a `reset` of the form (To-do's Cancel and Escape
+  call `form.reset()`) goes back to Write**, and `submit_shortcut` makes Ctrl/Cmd+Enter submit the form from the textarea and the
+  preview alike. The switch is hidden without JavaScript (the plain textarea works). The pane is `data-markdown-pane`: scripts that make
+  rendered content interactive skip it (To-do's `enableChecklist`). **The component is an Alpine scope of its own, so an `x-ref` on the
+  textarea registers on it, not on the enclosing form's scope: look the textarea up by id instead.** **Each product keeps its own
+  preview endpoint** (its resolver, profile, length rule and rate limit, since `core` imports no product), a `POST` view answering
+  through `apps.core.markdown_preview.markdown_preview(request, allowed=, text=, render=, validate=, css_class=, body_template=)`: 204
+  when `allowed` is false (the caller's `ratelimit.hit_*(...).allowed`), the first message of a `ValidationError` from `validate` as a red
+  `role="alert"` line, "Nothing to preview yet." for a blank text, else `render(text)` (the very code the saved text is shown with, so
+  what is previewed is what is shown) in a div with `css_class` (or the product's own `body_template`, which receives `html`); every
+  answer is `no-store, private`. Users: File transfer's message (`file_transfer:message-preview` and `anon-message-preview`), To-do's
+  description and comments ("To-do" > "Comments and references" > "Preview"). **Notes' editor is not on it**: its preview is live and
+  side by side (`noteEditor`, `NOTES_PREVIEW_USER`, which keeps the last preview over the limit); moving it was judged not worth the risk.
 - **Tests:** `apps/core/tests/test_markdown.py`.
 
 ### Rate limiting
@@ -3823,8 +3849,9 @@ the title (free text; MAIL-12), and the recipient's email starts with `Title: <t
 Not done: editing the title of a *sent* transfer from the dashboard or `PATCH /transfers/{id}` (a request's title is editable).
 Tests: `apps/file_transfer/tests/test_titles.py`, `admin/tests/test_filetransfer.py` and `test_filetransfer_requests.py`; AI cases FT-02, FT-54, FT-71 and MAIL-12, MAIL-27. OpenAPI 2.10.1.
 
-**The message is Markdown** (issue #356; `forms/preview.py`, `views/message_preview.py`, `templatetags/ft_ui.py`, `partials/message_field.html`
-and `message_preview.html`, `static/file_transfer/js/message_field.js` and `css/message.css`; no migration, no model change). The optional
+**The message is Markdown** (issue #356; `views/message_preview.py`, `templatetags/ft_ui.py`, `partials/message_field.html`
+and `static/file_transfer/css/message.css`; no migration, no model change; issue #436 moved the switch and the answer's shape into core,
+see "Markdown" > "Preview in a text box"). The optional
 message of a send and of a request (still at most `MAX_MESSAGE_LENGTH`, 2,000 characters, so far under the Markdown guard) is rendered by
 **one filter**, `{{ text|render_message }}` (`ft_ui`): `apps.core.markdown.render(profile='extended')` with no resolver and no
 `task_url_path` (tables, coloured code, links, checklists; raw HTML is escaped, images never render, nh3-sanitised), falling back to the
@@ -3841,13 +3868,14 @@ confirmed address), reports and takedown exist, and the message stays plain text
 raw/text switch**; `message.css` is a short copy of Notes' `.note-body` (products can't share a stylesheet; scheme variables only, the code
 colours are core's `highlight.css`), loaded through `extra_css` by every page that shows or edits a message. **Sender side:** the logged-in
 send page, the anonymous send page, the Request files page and a request's Settings on the dashboard put the textarea through
-`partials/message_field.html`, the Alpine `ftMessageField` (a classic script loaded before Alpine, so `alpine:init` finds it): a **Write /
+`partials/message_field.html`, which wraps it in core's `{% markdown_field %}` (the Alpine `markdownField`, `core/js/markdown_field.js`, a
+classic script every one of those pages loads before Alpine, so `alpine:init` finds it): a **Write /
 Preview** switch (hidden without JavaScript, where the plain textarea works) and a "Markdown: ..." help line. Choosing Preview posts the text
 once with `htmx.ajax` (not while typing: the textarea is hidden while the preview shows; `hx-params="message,csrfmiddlewaretoken"` on the
-wrapper keeps the rest of the form -- the transfer's password, the recipients -- out of the request) to `POST /transfer/message/preview/`
+wrapper (`param='message'`) keeps the rest of the form -- the transfer's password, the recipients -- out of the request) to `POST /transfer/message/preview/`
 (`file_transfer:message-preview`, `@login_required`, **`FT_PREVIEW_USER`** 120/min per user) or, on the anonymous send page,
 `POST /transfer/send/anon/message/preview/` (`anon-message-preview`, a 404 while anonymous sending is off, **`FT_PREVIEW_ANON_IP`** 60/min
-per IP). Both answer `partials/message_preview.html` (`no-store`; the text is read stripped, as stored; a text over 2,000 characters answers the
+per IP). Both answer through core's `markdown_preview` (`core/partials/markdown_preview.html` with `css_class='ft-message'`, `no-store`; the text is read stripped, as stored; a text over 2,000 characters answers the
 service's `validate_message` wording, "Message must be at most 2000 characters."; an empty one "Nothing to preview yet."), CSRF-protected,
 and **204 over the limit**, which the script turns into "The preview is busy. Switch back and try again in a moment." in the pane rather
 than keep a preview of older text (unlike Notes' live preview, which keeps the last). A session that ended (the `HX-Redirect` answer, caught in
@@ -7004,7 +7032,8 @@ Layout like `receipts`/`short_url`: `models/`, `services/`, `forms/`, `views/`, 
   creation, web and later the API) and `TODO_EDIT_USER` (240 per minute: every other mutation), plus `TODO_COMMENT_USER` (60 per
   minute: adding and editing a comment; deleting and restoring one spend `TODO_EDIT_USER`) and
   `TODO_BLOCKER_SUGGEST_USER` (120 per minute: the "Blocked by" box's suggestions; over it the box offers
-  nothing, never an error; issue #273); the four `TODO_EXPORT_*` rules are under "Exports" below.
+  nothing, never an error; issue #273), `TODO_PREVIEW_USER` (120 per minute: the Markdown preview of the description and comment boxes,
+  204 over it; issue #436); the four `TODO_EXPORT_*` rules are under "Exports" below.
   A form is validated first and the limit charged after, so a refused form spends nothing; over the
   limit `ratelimit.web_response` (retargeted to the control's message slot).
 - **Admin**: `TodoSettingsAdmin` (singleton, superusers), and read-only `TaskAdmin` (search title,
@@ -7875,7 +7904,7 @@ Issue #180 (`models/comment.py`, `models/reference.py`, `services/comments.py`,
   textarea to the saved text) and Delete (the
   page's shared `confirmModal`, a plain POST that redirects back to `#comment-<id>`). A deleted
   comment is a muted "Comment deleted <time>" with Show. The add box is at the bottom;
-  Ctrl+Enter / Cmd+Enter submits it (and the edit box). Refusals go to `#comment-msg` (add,
+  Ctrl+Enter / Cmd+Enter submits it (and the edit box, from the preview too: the shared box's `submit_shortcut`). Refusals go to `#comment-msg` (add,
   delete, restore) or `#comment-msg-<id>` (edit). **Rate limits:** `TODO_COMMENT_USER` (60 per
   minute, add and edit; a refused form spends nothing) and `TODO_EDIT_USER` for delete and
   restore; deleting a comment that is already deleted, or restoring one that isn't, is a no-op that
@@ -7888,6 +7917,23 @@ Issue #180 (`models/comment.py`, `models/reference.py`, `services/comments.py`,
   last, with their add box). `task_row.html` shows a comment icon
   with the count of comments that aren't deleted (`with_comment_counts`, a subquery in
   `views.lists.decorate`; a join would multiply the subtask counts).
+- **Preview** (issue #436; `views/preview.py`, tests `apps/todo/tests/test_markdown_preview.py`, Playwright
+  `tests_e2e/test_todo_markdown_preview.py`, AI case TODO-93). The task page's **description editor** and **every comment form** (the
+  add box and each comment's edit form) are core's Write / Preview box (`{% markdown_field %}`, see "Markdown" > "Preview in a text
+  box"; `todo/js` needs nothing of its own: `todo/layout.html` loads `core/js/markdown_field.js`). Choosing Preview posts the text,
+  as `text` and nothing else but the CSRF token, to `POST /todo/preview/description/` (`todo:description-preview`) or
+  `POST /todo/preview/comment/` (`todo:comment-preview`), `@login_required`, CSRF-protected, 405 for a GET; they answer
+  `core/partials/markdown_preview.html` around `todo/partials/markdown_body.html` (the same wrapper a saved comment is shown in),
+  rendered by **`render_markdown(text, resolver_for_request(request))`**, which is how the saved description and comments are shown, so
+  `#1234` and task URLs link the requester's own non-trashed tasks and nobody else's, checklist boxes stay disabled
+  (`tasks.js` skips `[data-markdown-pane]`) and raw HTML stays escaped. The text is validated like it will be stored (`clean_description`:
+  stripped, 20,000 characters, "Description is too long (at most 20,000 characters)."; `clean_comment_body`: 10,000, "Comment is too
+  long (at most 10,000 characters)."; a blank text is "Nothing to preview yet." rather than the save's "Write a comment."). **Rate limit
+  `TODO_PREVIEW_USER`** (120/min per user, one budget for both endpoints, charged for every request that reaches the view; over it 204 and
+  the pane says the preview is busy). Nothing is stored. **Cancel and Escape of the description and comment edit forms are
+  `todoCancelEdit`** (they reset the form, which takes the box back to Write and clears the refusal in the form's slot; the comment edit
+  form's used to only reset its textarea). The textareas have no `x-ref` any more (the switch is a nested Alpine scope): the Edit buttons
+  focus them by id.
 - **Admin.** Read-only `CommentAdmin` (newest first; task number, user, created, edited, revisions,
   deleted, the body; search over body, task and user) with `CommentRevision` as a read-only inline. A deleted
   comment's body is shown there too.

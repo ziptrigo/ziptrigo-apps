@@ -1,0 +1,30 @@
+{% comment %}A Markdown text box with a Write / Preview switch (issue #436; file transfer's message box of issue #356,
+   generalised). Use it through the block tag, which puts the textarea (and its help text) between the tags:
+     {% load markdown_field %}
+     {% markdown_field preview_url=url param='description' view_label='Description view' preview_label='Description preview' %}
+       <textarea name="description" ...></textarea>
+     {% end_markdown_field %}
+   `preview_url` is where the text is posted to be rendered (each product has its own endpoint, see
+   `apps/core/markdown_preview.py`), as the parameter `param` (default `text`); `hx-params` keeps every other field of
+   the form out of the request. `submit_shortcut` makes Ctrl/Cmd+Enter submit the form, also from the preview.
+   The page must load core/js/markdown_field.js as a classic script (the component is `markdownField`). Without
+   JavaScript the switch stays hidden and the textarea works. The pane is `data-markdown-pane`: nothing in it is
+   interactive.{% endcomment %}
+<div x-data="markdownField" data-preview-url="{{ preview_url }}" data-preview-param="{{ param }}"
+     @htmx:after-request="afterRequest($event)" @htmx:before-on-load="beforeOnLoad($event)" @htmx:after-settle.window="settled($event)"
+     {% if submit_shortcut %}@keydown.ctrl.enter.prevent="submitForm()" @keydown.meta.enter.prevent="submitForm()"{% endif %}
+     hx-params="{{ param }},csrfmiddlewaretoken" hx-disabled-elt="unset" hx-sync="this:replace">
+    <div class="mb-1 flex justify-end" style="display: none" x-show="true">
+        <div role="group" aria-label="{{ view_label }}" class="segmented inline-flex rounded-lg bg-gray-100 dark:bg-gray-800 p-0.5">
+            <button type="button" aria-pressed="true" :aria-pressed="(tab === 'write').toString()" @click="setTab('write')"
+                    class="btn rounded-md px-3 py-1 text-xs font-medium">Write</button>
+            <button type="button" aria-pressed="false" :aria-pressed="(tab === 'preview').toString()" @click="setTab('preview')"
+                    class="btn rounded-md px-3 py-1 text-xs font-medium">Preview</button>
+        </div>
+    </div>
+    <div x-show="tab === 'write'">{{ content }}</div>
+    <div x-show="tab === 'preview'" style="display: none">
+        <div x-ref="pane" data-markdown-pane tabindex="-1" aria-live="polite" aria-label="{{ preview_label }}"
+             class="min-h-[6rem] rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-3 text-sm text-gray-700 dark:text-gray-300"></div>
+    </div>
+</div>

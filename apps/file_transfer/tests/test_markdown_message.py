@@ -267,9 +267,9 @@ class TestSenderForms:
     def test_the_send_page_has_the_preview_switch(self, client, funded_user):
         client.force_login(funded_user)
         html = client.get(reverse('file_transfer:send')).content.decode()
-        assert 'ftMessageField' in html
+        assert 'markdownField' in html
         assert f'data-preview-url="{reverse("file_transfer:message-preview")}"' in html
-        assert 'file_transfer/js/message_field.js' in html
+        assert 'core/js/markdown_field.js' in html
         assert 'Markdown' in html
         # The plain textarea is still there, for no-JavaScript browsers.
         assert 'name="message"' in html
@@ -277,13 +277,13 @@ class TestSenderForms:
     def test_the_anonymous_send_page_uses_the_anonymous_endpoint(self, client, anon_enabled):
         html = client.get(reverse('file_transfer:anon-send')).content.decode()
         assert f'data-preview-url="{reverse("file_transfer:anon-message-preview")}"' in html
-        assert 'ftMessageField' in html
+        assert 'markdownField' in html
 
     def test_the_request_page_has_the_preview_switch(self, client, funded_user):
         client.force_login(funded_user)
         html = client.get(reverse('file_transfer:request-new')).content.decode()
-        assert 'ftMessageField' in html
-        assert 'file_transfer/js/message_field.js' in html
+        assert 'markdownField' in html
+        assert 'core/js/markdown_field.js' in html
 
     def test_the_dashboard_request_settings_have_the_preview_switch(
         self, client, funded_user, make_request
@@ -292,8 +292,8 @@ class TestSenderForms:
         client.force_login(funded_user)
         html = client.get(reverse('file_transfer:dashboard') + '?kind=request').content.decode()
         assert f'id="message-{transfer.id}"' in html
-        assert 'ftMessageField' in html
-        assert 'file_transfer/js/message_field.js' in html
+        assert 'markdownField' in html
+        assert 'core/js/markdown_field.js' in html
 
     def test_the_request_page_and_settings_limit_the_message_box(
         self, client, funded_user, make_request

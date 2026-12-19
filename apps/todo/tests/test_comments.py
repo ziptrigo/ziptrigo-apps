@@ -421,8 +421,11 @@ class TestCommentsBesidePanel:
     def test_the_edit_box_resets_on_cancel(self, web, my_task, comment):
         body = text(web.get(url('task', my_task)))
 
-        assert 'x-ref="edit"' in body
-        assert body.count('$refs.edit.value = $refs.edit.defaultValue') == 2  # Cancel and Escape
+        # Cancel and Escape both go through `todoCancelEdit`, which resets the form (so also the
+        # preview switch, which listens for the form's `reset`) and clears the refusal in its slot.
+        slot = f'#comment-msg-{comment.pk}'
+        assert body.count(f"todoCancelEdit($el, '{slot}')") == 1
+        assert body.count(f"todoCancelEdit($el.form, '{slot}')") == 1
 
 
 class TestAddView:

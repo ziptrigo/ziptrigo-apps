@@ -54,6 +54,7 @@ from .lists import (
     upcoming_page,
 )
 from .parse import parse_view
+from .preview import comment_preview, description_preview
 from .projects import (
     project_archive,
     project_delete,
@@ -113,8 +114,10 @@ __all__ = [
     'comment_deleted_view',
     'comment_edit',
     'comment_history_view',
+    'comment_preview',
     'comment_restore',
     'closed_page',
+    'description_preview',
     'completed_page',
     'export_delete',
     'export_detail',

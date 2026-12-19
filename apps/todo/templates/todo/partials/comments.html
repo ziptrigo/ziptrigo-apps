@@ -1,12 +1,15 @@
-{% load local_time notification_tags %}
+{% load local_time notification_tags markdown_field %}
 {% comment %} The comments section of the task page (`#task-comments`): what every comment action answers. It sits beside `#task-panel`, not in it (a panel action does not re-render it; moving the task to the Trash or
    back adds it to that response out of band, `oob`). Needs `task`, `comments` (each with its rendered `html` and its `files`), `comment_total` (the ones not deleted) and the `comment_files_*` values of `comments_context`.
    A trashed task's comments are read-only: no menu, no add box. A deleted comment is a muted line; "Show" fetches its
    text. The history of an edited comment is fetched into `#comment-history-<id>`. Delete uses the page's confirm modal
-   (a plain POST that redirects back). Ctrl/Cmd+Enter submits a textarea. {% endcomment %}
+   (a plain POST that redirects back). The text boxes are core's `{% markdown_field %}` (a Write / Preview switch, issue #436,
+   the preview rendered by `todo:comment-preview`); Ctrl/Cmd+Enter submits the form from either side. Cancel and Escape reset the
+   form (`todoCancelEdit`), which also takes the box back to Write. {% endcomment %}
 <section id="task-comments" aria-labelledby="comments-title" class="mb-8" hx-target="#task-comments" hx-swap="outerHTML"{% if oob %} hx-swap-oob="true"{% endif %}>
     <h2 id="comments-title" class="pb-2 mb-4 text-xl font-semibold border-b border-sage-200 dark:border-sage-700">Comments{% if comment_total %} <span class="text-sm font-normal text-gray-500 dark:text-gray-400">({{ comment_total }})</span>{% endif %}</h2>
     <div id="comment-msg" class="mb-2 text-sm" aria-live="polite"></div>
+    {% url 'todo:comment-preview' as comment_preview_url %}
 
     {% if comments %}
     <ul class="mb-6 space-y-5">
@@ -70,20 +73,21 @@
                 <form x-show="editing" style="display: none" method="post" action="{% url 'todo:comment-edit' task.number comment.pk %}"
                       hx-post="{% url 'todo:comment-edit' task.number comment.pk %}"
                       hx-disabled-elt="find button[type='submit']"
-                      class="mt-1" @keydown.escape="editing = false; $refs.edit.value = $refs.edit.defaultValue">
+                      class="mt-1" @keydown.escape="editing = false; todoCancelEdit($el, '#comment-msg-{{ comment.pk }}')">
                     {% csrf_token %}
                     <label for="comment-text-{{ comment.pk }}" class="sr-only">Edit comment</label>
-                    <textarea id="comment-text-{{ comment.pk }}" x-ref="edit" name="body" rows="4" maxlength="10000"
-                              @keydown.ctrl.enter.prevent="$el.form.requestSubmit()" @keydown.meta.enter.prevent="$el.form.requestSubmit()"
+                    {% markdown_field preview_url=comment_preview_url param='text' view_label='Comment view' preview_label='Comment preview' submit_shortcut=True %}
+                    <textarea id="comment-text-{{ comment.pk }}" name="body" rows="4" maxlength="10000"
                               class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 font-mono text-sm">{{ comment.body }}</textarea>
                     <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
                         Markdown: <code>**bold**</code>, <code>*italic*</code>, <code>`code`</code>, <code>- lists</code>, <code>&gt; quotes</code>,
                         <code>[links](https://...)</code> and <code>#12</code> to link a task. Up to 10,000 characters.
                     </p>
+                    {% end_markdown_field %}
                     {% include 'todo/partials/comment_files_field.html' with files=comment.files %}
                     <div id="comment-msg-{{ comment.pk }}" class="mt-2 text-sm" aria-live="polite"></div>
                     <div class="mt-3 flex items-center justify-end gap-3">
-                        <button type="button" @click="editing = false; $refs.edit.value = $refs.edit.defaultValue"
+                        <button type="button" @click="editing = false; todoCancelEdit($el.form, '#comment-msg-{{ comment.pk }}')"
                                 class="btn inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700">Cancel</button>
                         <button type="submit"
                                 class="btn inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg text-gray-900 bg-brand-primary disabled:opacity-50 hover:bg-sage-400">Save</button>
@@ -105,13 +109,14 @@
           hx-disabled-elt="find button[type='submit']">
         {% csrf_token %}
         <label for="comment-new" class="block mb-1 text-sm font-medium">Add a comment</label>
+        {% markdown_field preview_url=comment_preview_url param='text' view_label='Comment view' preview_label='Comment preview' submit_shortcut=True %}
         <textarea id="comment-new" name="body" rows="3" maxlength="10000" placeholder="Write a comment. Ctrl+Enter sends it."
-                  @keydown.ctrl.enter.prevent="$el.form.requestSubmit()" @keydown.meta.enter.prevent="$el.form.requestSubmit()"
                   class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm"></textarea>
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
             Markdown: <code>**bold**</code>, <code>*italic*</code>, <code>`code`</code>, <code>- lists</code>, <code>&gt; quotes</code>,
             <code>[links](https://...)</code> and <code>#12</code> to link a task. Up to 10,000 characters.
         </p>
+        {% end_markdown_field %}
         {% include 'todo/partials/comment_files_field.html' with files=None %}
         <div class="mt-3 flex justify-end">
             <button type="submit"

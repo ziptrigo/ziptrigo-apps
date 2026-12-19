@@ -36,6 +36,7 @@
  *  - `[data-scroll-hint]` menus (a phone's horizontal scrollers) say whether there is more to
  *    scroll to (`data-more-right`, which the layout's CSS turns into a fade).
  *  - Checklist boxes get an accessible name from their item's text.
+ *  - The preview pane of a Markdown box (`[data-markdown-pane]`, core's `markdownField`) is never made clickable.
  *
  * The close dialog for a parent with open subtasks (`close_dialog.js`), the state menus and the Postpone
  * menu need no code here: they are Alpine in the templates.
@@ -70,6 +71,8 @@
         if (!url) return;
         section.querySelectorAll('input.task-list-item-checkbox').forEach(function (box) {
             if (box.dataset.todoReady) return;
+            // The editor's preview pane (issue #436) shows the unsaved text: its boxes never post.
+            if (box.closest('[data-markdown-pane]')) return;
             box.dataset.todoReady = '1';
             box.disabled = false;
             box.addEventListener('change', function () {

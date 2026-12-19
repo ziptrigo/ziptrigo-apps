@@ -9,7 +9,6 @@ from .dashboard_actions import (
     TransferSettingsActionForm,
 )
 from .download import DownloadPasswordForm
-from .preview import MessagePreviewForm
 from .report import AbuseReportForm
 from .request import FileRequestForm, RequestSettingsForm
 from .send import SendOptionsForm
@@ -23,7 +22,6 @@ __all__ = [
     'ExpiryActionForm',
     'FileRequestForm',
     'MaxDownloadsActionForm',
-    'MessagePreviewForm',
     'PasswordActionForm',
     'RequestSettingsForm',
     'SendOptionsForm',

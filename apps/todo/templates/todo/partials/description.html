@@ -1,7 +1,9 @@
-{% load todo_ui %}
+{% load todo_ui markdown_field %}
 {% comment %} The task's description: rendered Markdown with an Edit button that switches to a textarea. Checklist boxes
    are rendered disabled; `todo/js/tasks.js` enables them on a task that can be edited and posts the change to
-   `data-checklist-url`, whose answer is this block again. The Markdown hint lists the syntax that is rendered. {% endcomment %}
+   `data-checklist-url`, whose answer is this block again. The Markdown hint lists the syntax that is rendered. The textarea is core's `{% markdown_field %}`
+   (a Write / Preview switch, issue #436; the preview is rendered by `todo:description-preview`); Cancel and Escape reset the form
+   (`todoCancelEdit`), which also takes the box back to Write. {% endcomment %}
 <section id="task-description" aria-labelledby="description-title" class="mb-8"
          x-data="{ editing: false }"
          {% if not task.is_trashed %}data-checklist-url="{% url 'todo:checklist' task.number %}"{% endif %}
@@ -9,7 +11,7 @@
     <div class="mb-2 flex items-center justify-between">
         <h2 id="description-title" class="text-xl font-semibold">Description</h2>
         {% if not task.is_trashed %}
-        <button type="button" x-show="!editing" @click="editing = true; $nextTick(() => $refs.text.focus())"
+        <button type="button" x-show="!editing" @click="editing = true; $nextTick(() => document.getElementById('description-text').focus())"
                 class="btn inline-flex items-center px-3 py-1 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors">
             <i class="fas fa-pen mr-2" aria-hidden="true"></i>Edit
         </button>
@@ -29,13 +31,16 @@
         <input type="hidden" name="part" value="description">
         <input type="hidden" name="ctx" value="page">
         <label for="description-text" class="sr-only">Description</label>
-        <textarea id="description-text" x-ref="text" name="description" rows="8" maxlength="20000"
+        {% url 'todo:description-preview' as preview_url %}
+        {% markdown_field preview_url=preview_url param='text' view_label='Description view' preview_label='Description preview' %}
+        <textarea id="description-text" name="description" rows="8" maxlength="20000"
                   class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 font-mono text-sm">{{ task.description }}</textarea>
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
             Markdown: <code>**bold**</code>, <code>*italic*</code>, <code>`code`</code>, code blocks with three backticks,
             <code># headings</code>, <code>- lists</code>, <code>1. numbered lists</code>, <code>- [ ] checklists</code>,
             <code>&gt; quotes</code>, <code>[links](https://...)</code> and <code>#12</code> to link a task. Up to 20,000 characters.
         </p>
+        {% end_markdown_field %}
         <div class="mt-3 flex items-center justify-end gap-3">
             <button type="button" @click="editing = false; todoCancelEdit($el.form, '#task-msg')"
                     class="btn inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-lg text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700">Cancel</button>

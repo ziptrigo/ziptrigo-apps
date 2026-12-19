@@ -17,6 +17,8 @@ attachments and storage billing (#184), the "Add tasks by email" settings (#186)
   filter), **Trash**;
 - task titles are formatted as inline Markdown wherever they are shown, and notices and emails carry them
   without the marks (TODO-82);
+- the **Write / Preview** switch of the description editor and the comment forms, rendered by the server with the
+  task references the saved text gets (issue #436, TODO-93);
 - the task page `/todo/<number>/`: inline title edit, the Markdown description (checklists, `#1234` references,
   links), Complete, Close as won't do, the state chip, Postpone, Move to trash, Restore, Delete forever, then the details (the "Or type a date" box, due
   date, time, priority, labels, repeat), reminders, subtasks (add, complete, reorder), "Referenced by", then,
@@ -1751,6 +1753,32 @@ image on disk: `python -c "from PIL import Image; import os; Image.frombytes('RG
 |---|---|---|
 | 1 | Search the whole zip of `qa.user`'s export (every `.json`, the workbooks' text and the file names) for `BROKE SECRET`. | Not found anywhere. |
 | 2 | Search it for a reminder's push endpoint, a hash of a password, `session` and a JWT (`eyJ`). | Not found (see the README's "HELD BUT NOT EXPORTED"). |
+
+### TODO-93 Write / Preview on the description and the comment boxes (issue #436)
+
+**Purpose:** the description editor and every comment form (the add box and each comment's edit form) have a **Write / Preview** switch, core's shared component (the same one File transfer's message box uses, FT-73): choosing Preview shows the text rendered the way it will be shown once saved, with `#number` links to your own tasks.
+**Preconditions:** logged in as `qa.user@example.com` with a task `Write report` (`T_REPORT`) with a saved description `Saved *text*`, a second task `Call Ana` (`T_CALL`), one comment on `T_REPORT`, and a trashed task `Old` (`T_OLD`); `qa.broke@example.com` has a task numbered `<BROKE_N>` that `qa.user` does not have. Open the browser's network panel.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Open `/todo/<T_REPORT>/` and click **Edit** next to **Description**. | The textarea (Markdown source) takes the focus. Above it, at the right, a small segmented switch **Write** (pressed) / **Preview**, then the Markdown hint below the textarea. Without the Edit click there is no switch. |
+| 2 | Type `# Plan`, a blank line, `Some **bold** words, see #<T_CALL> and #<BROKE_N> and #<T_OLD>.`, a blank line and `- [ ] one box` / `- [x] two`; click **Preview**. | The pane shows "Rendering..." for a moment, then a rendered heading **Plan**, "bold" in bold, `#<T_CALL>` as an underlined link to `/todo/<T_CALL>/`, `#<BROKE_N>` and `#<T_OLD>` as plain text (not links), and two checkboxes. The textarea is hidden, **Preview** is the pressed button, and the network panel shows exactly one `POST /todo/preview/description/` whose form data is only `text` and `csrfmiddlewaretoken` (no `description`, `part` or `ctx`). Typing in Write sends nothing. |
+| 3 | Click a checkbox in the preview. | Nothing happens (they are disabled); reload the page later: the saved description is unchanged. |
+| 4 | Click **Write**. | The textarea is back with exactly the typed text and has the focus; the pane is hidden. |
+| 5 | Replace the text with `<script>alert(1)</script>` / `<img src=x onerror=alert(2)>` / `[x](javascript:alert(3))` and click **Preview**. | The raw tags are shown as text or not shown; no alert appears; the `javascript:` link is not a link. |
+| 6 | Paste a text of 20,001 characters (script the textarea's `maxlength` away if the browser stops you), click **Preview**. | A red message `Description is too long (at most 20,000 characters).` replaces the rendered text. Click **Save**: the form goes back to **Write**, the textarea has a red border and the same message sits under it and in the page's message line; nothing is saved. |
+| 7 | Type a new text, open **Preview**, then click **Cancel**. Click **Edit** again. | The editor closed; the description is still `Saved *text*`. Reopened, the textarea holds `Saved *text*` and **Write** is pressed (never left on Preview). |
+| 8 | Type something, open **Preview**, press **Escape**, reopen **Edit**. | The same: closed, saved text, on Write. |
+| 9 | Type `Saved **again**` and **Save** (from Write). | The description shows "again" in bold; checklist boxes in the saved description still tick (unchanged). |
+| 10 | In **Add a comment** type `A **comment** about #<T_CALL>`, click **Preview** (network: one `POST /todo/preview/comment/`, form data only `text` and the token), then, with the focus in the preview or on a switch button, press **Ctrl+Enter** (Cmd+Enter on a Mac). | The comment is sent from the preview: it appears in the list with "comment" in bold and the `#<T_CALL>` link; the add box is empty and on **Write**. Ctrl+Enter from the textarea in Write still sends too. |
+| 11 | Open the new comment's menu, **Edit**; change the text to `Edited *text*`; click **Preview**, then **Cancel**, then open **Edit** again. | The preview shows "text" in italics; after Cancel and reopening, the textarea holds the saved comment text, on Write. Sending an empty text and pressing Preview shows "Nothing to preview yet."; Save says "Comment: Write a comment." |
+| 12 | Paste 10,001 characters into the add box and **Preview**. | `Comment is too long (at most 10,000 characters).` in red. |
+| 13 | In the browser console run `for (let i = 0; i < 130; i++) fetch('/todo/preview/comment/', {method: 'POST', headers: {'X-CSRFToken': document.cookie.match(/csrftoken=([^;]+)/)[1]}, body: new URLSearchParams({text: 'x'})}).then(r => console.log(i, r.status))`, then click **Preview** in a comment box within the same minute. | The first 120 requests answer 200 and the rest 204; the pane says "The preview is busy. Switch back and try again in a moment." (nothing is swapped in). A minute later Preview works again. Nothing else on the page is rate limited by it (Save still works). |
+| 14 | Open the page in a second tab, log out there, return to the first tab (the editor still open with text typed) and click **Preview**. | The pane says "Your session has ended. Sign in again to preview." and the page is not replaced; the typed text is still in the textarea (Write). |
+| 15 | Open `/todo/<T_OLD>/` (trashed). | No description editor and no comment forms, so no switch (read-only). Restore it and the switches are back. |
+| 16 | Turn JavaScript off and reload a task page. | No switch; the plain textareas work and the forms save as before. |
+| 17 | Switch the account to dark mode and a phone-sized window; repeat step 2. | The switch, the pane (border, background, text, links) are readable in both and nothing scrolls sideways. |
+| 18 | Log in as `qa.broke` and run step 2's `POST /todo/preview/description/` by script with `text=#<T_CALL>` (qa.user's number that qa.broke lacks). | Rendered as plain text, never a link to qa.user's task; and a GET of the URL is a 405. |
 
 ## Out of scope
 

@@ -7,40 +7,47 @@ per IP, and only while anonymous sending is on, like the page itself). Over the 
 204, which the page turns into "The preview is busy..." in its pane (the script fetches the
 preview once each time Preview is chosen). The text is rendered by the same filter the
 recipient's page uses (`ft_ui.render_message`), so what is previewed is what is shown. Nothing is
-stored or logged.
+stored or logged. The component and the shape of the answer are core's (issue #436: `markdownField`,
+`apps.core.markdown_preview`); what is File transfer's is the limit, the length rule and the filter.
 """
 
 from django.contrib.auth.decorators import login_required
 from django.http import Http404, HttpRequest, HttpResponse
-from django.shortcuts import render
 from django.views.decorators.http import require_POST
 
 from apps.accounts.http import AuthenticatedHttpRequest
 from apps.core import ratelimit
+from apps.core.markdown_preview import markdown_preview
 
-from ..forms import MessagePreviewForm
 from ..models import FileTransferSettings
+from ..services import limits
+from ..templatetags.ft_ui import render_message
 
 
-def _preview(request: HttpRequest) -> HttpResponse:
-    form = MessagePreviewForm(request.POST)
-    context = {'message': ''}
-    if form.is_valid():
-        context['message'] = form.cleaned_data['message']
-    else:
-        context['error'] = ' '.join(form.errors.get('message', ['Could not read the message.']))
-    response = render(request, 'file_transfer/partials/message_preview.html', context)
-    response['Cache-Control'] = 'no-store, private'
-    return response
+def _validate(message: str) -> str:
+    """The message as the send and request forms read it (stripped, as stored), refused with the
+    service's own wording over the limit, so the preview never renders more than a transfer holds."""
+    message = message.strip()
+    limits.validate_message(message)
+    return message
+
+
+def _preview(request: HttpRequest, *, allowed: bool) -> HttpResponse:
+    return markdown_preview(
+        request,
+        allowed=allowed,
+        text=str(request.POST.get('message', '')),
+        render=render_message,
+        validate=_validate,
+        css_class='ft-message',
+    )
 
 
 @login_required
 @require_POST
 def message_preview(request: AuthenticatedHttpRequest) -> HttpResponse:
     """The preview for a signed-in sender (send page, request page, a request's settings)."""
-    if not ratelimit.hit_user(request.user, 'FT_PREVIEW_USER').allowed:
-        return HttpResponse(status=204)
-    return _preview(request)
+    return _preview(request, allowed=ratelimit.hit_user(request.user, 'FT_PREVIEW_USER').allowed)
 
 
 @require_POST
@@ -49,6 +56,4 @@ def anon_message_preview(request: HttpRequest) -> HttpResponse:
     anonymous sending is off, like the page."""
     if not FileTransferSettings.load().anonymous_enabled:
         raise Http404
-    if not ratelimit.hit_ip(request, 'FT_PREVIEW_ANON_IP').allowed:
-        return HttpResponse(status=204)
-    return _preview(request)
+    return _preview(request, allowed=ratelimit.hit_ip(request, 'FT_PREVIEW_ANON_IP').allowed)

@@ -1,0 +1,4 @@
+{% comment %}What a Markdown preview endpoint answers (issue #436; `apps.core.markdown_preview.markdown_preview`): what is wrong
+   with the text (`error`), "Nothing to preview yet." (`empty`) or the rendered HTML (`html`, already sanitised by
+   `apps.core.markdown`) in a div with `css_class`. A product that styles the body itself gives `body_template`, an
+   include that receives `html`.{% endcomment %}{% if error %}<p class="text-sm text-red-700 dark:text-red-300" role="alert">{{ error }}</p>{% elif empty %}<p class="text-sm text-gray-500 dark:text-gray-400">Nothing to preview yet.</p>{% elif body_template %}{% include body_template %}{% else %}<div class="{{ css_class }}">{{ html }}</div>{% endif %}
