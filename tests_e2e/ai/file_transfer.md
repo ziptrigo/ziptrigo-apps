@@ -1520,7 +1520,7 @@ window for the recipient; a real phone, or DevTools' phone mode, for step 8.
 | 3 | Click a photo. | A black full-screen view, "1 of 4" and the file name; the address ends in `?photo=...`. The left and right arrow keys and the round buttons change the photo and the address, and go round at the ends. |
 | 4 | Click **Photo info** on the phone or camera photo. | Taken, Camera, Lens, Exposure, Size and File, as far as the photo has them; no place anywhere. |
 | 5 | Double-click the photo, drag it, double-click again. | It zooms in, moves with the pointer, and goes back. |
-| 6 | Click **Play slideshow**; wait; click **Pause slideshow**. | The photo changes every 5 seconds, then stops. |
+| 6 | Click **Play slideshow**; wait; click **Pause slideshow**. | The photo changes every 5 seconds, then stops. Zooming in while it plays stops it too. |
 | 7 | Click **Copy link to this photo**, press Escape, then paste the address in a new tab. | "Link to this photo copied"; Escape returns to the grid with the focus on that photo; the new tab opens the same photo. The browser's Back button also closes the full-screen view. |
 | 8 | On the phone: open a photo, swipe, pinch, double-tap, then press Back. | The photo changes with a swipe, zooms with a pinch or a double tap, and Back returns to the grid. No sideways scrolling. |
 | 9 | Open the second link; view the page's source. | "Photo album", "This photo album is password protected. Enter the password to see the photos." No photo, no file name, no number of photos, in the page or its source. |

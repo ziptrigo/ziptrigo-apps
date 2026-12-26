@@ -390,8 +390,7 @@ def test_touch(page: Page, receipts_server: ReceiptsServer, albums_on, browser: 
     touch([(170, 420), (220, 420)], [(145, 420), (245, 420)], [(120, 420), (270, 420)])
     expect(photo).to_have_attribute('style', re.compile(r'scale\(3\)'))
     _expect_photo(phone, 'c.jpg', '1 of 3')
-    # A zoomed photo moves only as far as its edges: a landscape one that still fits in height,
-    # not up or down at all.
+    # A zoomed photo moves only as far as its own edges, not the screen's.
     touch([(200, 300)], [(200, 500)], [(200, 700)])
     phone.wait_for_timeout(350)
     box, stage = photo.bounding_box(), _viewer(phone).locator('.photo-stage').bounding_box()

@@ -3934,7 +3934,11 @@ long version), `services/album_render.py`, `models/album_photo.py`, migration `0
   every file of an album, its sender included. Dates are the camera's own clock in the public wording; nothing says a photo has a place.
 - *Full screen.* `?photo=<file id>` opens a photo, goes through the password form, and follows the photo shown; opening from the grid adds a history
   step, so Back closes it. An unknown id, or a photo with no preview, opens the grid. The thumbnail shows until the low-res copy has loaded, which the
-  slideshow (5 seconds) waits for. The viewer handles touch itself (swipe, pinch, double tap), so its stage has `touch-action: none`.
+  slideshow (5 seconds) waits for; zooming in stops the slideshow. A copy is loaded, and the address changed, only once a visitor stays on a photo (a
+  held arrow key passes many), and is asked for again after 9 minutes, before the browser forgets its redirect. The viewer handles touch itself
+  (swipe, pinch, double tap), so its stage has `touch-action: none`; a zoomed photo moves as far as its own drawn edges.
+- *Unlocking* a transfer or album already unlocked in this session (another tab) goes to the page without checking what was typed. The page's scripts
+  take its address from `data-base`: a wrong password is answered at `/t/<slug>/unlock/`.
 - *Still to come:* downloads, zips (`AlbumZip`, its purge job,
   `DownloadEvent.photo_count`), counting and low-res only in PR 4; the email cover, API and CLI, data export, Costs wording, Privacy Policy and
   website, then switching it on, in PR 5.
