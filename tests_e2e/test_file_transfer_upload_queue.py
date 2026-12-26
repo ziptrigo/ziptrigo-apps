@@ -104,6 +104,40 @@ def test_a_rate_limit_is_waited_out_and_a_failure_retried_without_a_duplicate(
     assert "[('file0.txt', True), ('second.txt', True)]" in _rows_on_server(receipts_server, page)
 
 
+def test_a_file_whose_last_answer_was_lost_is_marked_done(
+    page: Page, receipts_server: ReceiptsServer, tmp_path
+):
+    receipts_server.login(page)
+    page.goto(f'{receipts_server.url}/transfer/send/')
+
+    def lose_the_answer(route: Route) -> None:
+        assert route.fetch().ok
+        route.abort()
+
+    page.route('**/complete/', lose_the_answer)
+    path = _files(tmp_path, 1)
+    page.set_input_files('#file-input', path)
+    row = page.locator('#file-list li')
+    expect(row).to_contain_text('Paused')
+
+    page.set_input_files('#file-input', path)
+    expect(row.locator('.fa-check')).to_be_visible()
+    expect(row.get_by_role('alert')).to_have_count(0)
+    expect(page.locator('#send-submit-btn')).to_be_enabled()
+
+
+def test_an_ended_session_is_not_called_a_network_error(
+    page: Page, receipts_server: ReceiptsServer, tmp_path
+):
+    receipts_server.login(page)
+    page.goto(f'{receipts_server.url}/transfer/send/')
+    page.context.clear_cookies(name='sessionid')
+    page.set_input_files('#file-input', _files(tmp_path, 1))
+    row = page.locator('#file-list li')
+    expect(row.get_by_role('alert')).to_contain_text('your session has ended')
+    expect(row.get_by_role('button', name='Retry')).to_be_visible()
+
+
 @pytest.fixture
 def anonymous_on(receipts_server: ReceiptsServer) -> Iterator[None]:
     switch = (

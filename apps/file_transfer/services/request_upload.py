@@ -149,17 +149,9 @@ def presign_parts(
 def resume_file(
     transfer: Transfer, file: TransferFile, *, storage: S3Storage | None = None
 ) -> tuple[TransferFile, list[dict], bool]:
-    """What S3 already has of an interrupted upload: `(file, parts, restarted)`, restarting the
-    upload transparently when S3 no longer knows it. Refused once the request is done."""
+    """`uploads.resume_upload`, refused once the request is done."""
     require_accepting(transfer)
-    if not file.upload_id and not file.uploaded:
-        # A completion that found the wrong size deleted the object and cleared the upload id:
-        # start the file over rather than leave it with no way to continue.
-        return uploads.restart_upload(file, storage=storage), [], True
-    try:
-        return file, uploads.list_uploaded_parts(file, storage=storage), False
-    except uploads.UploadExpired:
-        return uploads.restart_upload(file, storage=storage), [], True
+    return uploads.resume_upload(file, storage=storage)
 
 
 def complete_file(

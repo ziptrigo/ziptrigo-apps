@@ -83,6 +83,7 @@ from .uploads import (
     remove_file,
     rename_file,
     restart_upload,
+    resume_upload,
 )
 from .zip import ensure_zip_build_started
 
@@ -158,6 +159,7 @@ __all__ = [
     'resend_recipient_email',
     'resolve_expiry',
     'restart_upload',
+    'resume_upload',
     'set_cookie',
     'set_album',
     'set_details',

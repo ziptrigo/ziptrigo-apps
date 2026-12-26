@@ -42,7 +42,7 @@ from ..forms import AnonymousSendOptionsForm, ConfirmCodeForm, add_service_error
 from ..models import FileTransferSettings, Transfer, TransferStatus
 from ..services.blocklist import is_blocked
 from ..services.storage import PART_SIZE_BYTES
-from .uploads import parse_parts
+from .uploads import parse_parts, resume_json
 
 
 class AnonymousHttpRequest(HttpRequest):
@@ -530,29 +530,9 @@ def resume_file(request: AnonymousHttpRequest, draft_id: str, file_id: str) -> H
     file = get_object_or_404(transfer.files, id=file_id)
 
     try:
-        parts = services.list_uploaded_parts(file)
-        restarted = False
-    except services.UploadExpired:
-        file = services.restart_upload(file)
-        parts = []
-        restarted = True
+        file, parts, restarted = services.resume_upload(file)
     except ValidationError as exc:
         return _finish(request, JsonResponse({'error': exc.messages[0]}, status=422), cookie_id)
 
-    response = JsonResponse(
-        {
-            'restarted': restarted,
-            'part_size_bytes': file.part_size_bytes,
-            'part_count': services.part_count_for(file),
-            'uploaded_parts': [
-                {
-                    'part_number': p['PartNumber'],
-                    'etag': p['ETag'],
-                    'size': p['Size'],
-                    'checksum_sha256': p.get('ChecksumSHA256', ''),
-                }
-                for p in parts
-            ],
-        }
-    )
+    response = JsonResponse(resume_json(file, parts, restarted))
     return _finish(request, response, cookie_id)

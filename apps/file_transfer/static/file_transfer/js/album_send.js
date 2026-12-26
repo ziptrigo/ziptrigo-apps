@@ -26,6 +26,8 @@ function initAlbumSend(options) {
     const POLL_GIVE_UP_MS = 30 * 60 * 1000;
     // Longer than `initSortableList` waits after the last arrow key before it reports the move.
     const KEY_MOVE_MS = 1500;
+    const THUMB_RETRY_MS = 3000;
+    const TILE_MESSAGE = 'absolute inset-0 flex flex-col items-center justify-center px-1 pt-8 pb-6 text-center text-xs text-gray-500 dark:text-gray-400';
     const CARD = 'group relative rounded-lg overflow-hidden bg-gray-100 dark:bg-gray-700 aspect-square';
     const COVER_RING = ['ring-2', 'ring-sage-300', 'ring-offset-2', 'ring-offset-white', 'dark:ring-offset-gray-800'];
     const TILE_BUTTON = 'absolute z-10 flex h-7 w-7 items-center justify-center rounded-md bg-black/60 text-xs text-white hover:bg-black/80';
@@ -313,6 +315,17 @@ function initAlbumSend(options) {
         return { li: li, picture: picture, handle: handle, star: star, label: label, shown: '' };
     }
 
+    // A photo that can't be shown: its name, and why.
+    function namedMessage(photoName, why) {
+        const message = element('span', TILE_MESSAGE);
+        const name = element('span', 'w-full truncate');
+        name.textContent = photoName;
+        const reason = element('span', 'font-medium');
+        reason.textContent = why;
+        message.append(name, reason);
+        return message;
+    }
+
     function drawPicture(tile, photo) {
         const signature = JSON.stringify([photo.state, photo.name]);
         if (tile.shown === signature) return;
@@ -320,28 +333,35 @@ function initAlbumSend(options) {
         tile.picture.textContent = '';
         if (photo.state === 'ready') {
             const img = element('img', 'h-full w-full object-cover');
-            img.src = '/transfer/send/' + encodeURIComponent(options.draftId)
+            const address = '/transfer/send/' + encodeURIComponent(options.draftId)
                 + '/album/thumb/' + encodeURIComponent(photo.id) + '/';
+            let tries = 0;
+            // Asked for once more after a while, then named instead of left as a broken image.
+            img.addEventListener('error', function () {
+                tries += 1;
+                if (tries > 1) {
+                    if (img.isConnected) img.replaceWith(namedMessage(photo.name, 'Not loaded'));
+                    return;
+                }
+                window.setTimeout(function () { img.src = address + '?again=1'; }, THUMB_RETRY_MS);
+            });
+            img.src = address;
             img.alt = photo.name;
             img.loading = 'lazy';
             img.draggable = false;
             tile.picture.appendChild(img);
             return;
         }
-        const message = element('span', 'absolute inset-0 flex flex-col items-center justify-center px-1 pt-8 pb-6 text-center text-xs text-gray-500 dark:text-gray-400');
         if (photo.state === 'preparing') {
+            const message = element('span', TILE_MESSAGE);
             message.innerHTML = '<i class="fas fa-circle-notch fa-spin" aria-hidden="true"></i>';
             const said = element('span', 'sr-only');
             said.textContent = 'Preparing ' + photo.name;
             message.appendChild(said);
+            tile.picture.appendChild(message);
         } else {
-            const name = element('span', 'w-full truncate');
-            name.textContent = photo.name;
-            const none = element('span', 'font-medium');
-            none.textContent = 'No preview';
-            message.append(name, none);
+            tile.picture.appendChild(namedMessage(photo.name, 'No preview'));
         }
-        tile.picture.appendChild(message);
     }
 
     function drawTile(tile, photo) {
@@ -576,7 +596,7 @@ function initAlbumSend(options) {
         dragging = true;
         dropMove = false;
     });
-    ['pointerup', 'dragend', 'drop', 'touchend'].forEach(function (name) {
+    ['pointerup', 'dragend', 'drop', 'touchend', 'touchcancel'].forEach(function (name) {
         document.addEventListener(name, function () {
             // After SortableJS has reported the move.
             window.setTimeout(function () { dragging = false; }, 0);

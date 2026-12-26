@@ -197,6 +197,38 @@ class TestResumeFile:
         assert file.upload_id != old_upload_id
         assert file.upload_id in fake_storage.active_uploads
 
+    def test_a_finished_file_says_so(self, client, draft_transfer, fake_storage):
+        # The answer to its completion never reached the page.
+        from ..services import uploads
+
+        client.force_login(draft_transfer.owner)
+        file = uploads.add_file(draft_transfer, 'a.bin', 10, storage=fake_storage)
+        file.uploaded, file.upload_id, file.photo_type = True, '', 'image/jpeg'
+        file.save()
+
+        url = reverse('file_transfer:send-resume-file', args=[draft_transfer.id, file.id])
+        body = client.post(url).json()
+
+        assert (body['uploaded'], body['is_photo'], body['uploaded_parts']) == (True, True, [])
+        file.refresh_from_db()
+        assert (file.uploaded, file.upload_id) == (True, '')
+
+    def test_a_file_of_the_wrong_size_starts_over(self, client, draft_transfer, fake_storage):
+        # Completing it deleted the object and cleared the upload id.
+        from ..services import uploads
+
+        client.force_login(draft_transfer.owner)
+        file = uploads.add_file(draft_transfer, 'a.bin', 10, storage=fake_storage)
+        file.upload_id = ''
+        file.save()
+
+        url = reverse('file_transfer:send-resume-file', args=[draft_transfer.id, file.id])
+        body = client.post(url).json()
+
+        assert (body['uploaded'], body['restarted']) == (False, True)
+        file.refresh_from_db()
+        assert file.upload_id in fake_storage.active_uploads
+
     def test_404s_for_removed_file(self, client, draft_transfer, fake_storage):
         client.force_login(draft_transfer.owner)
         url = reverse('file_transfer:send-resume-file', args=[draft_transfer.id, draft_transfer.id])

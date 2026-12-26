@@ -421,6 +421,12 @@ function initFileTransferUpload(options) {
                 headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrftoken },
                 body: body === undefined ? undefined : JSON.stringify(body),
             });
+            // A session that ended is answered by the login page, a success that isn't JSON.
+            if (response.redirected) {
+                return new Response(JSON.stringify({
+                    error: 'your session has ended. Sign in again, then reload this page.',
+                }), { status: 401 });
+            }
             if (response.status !== 429 || attempt >= MAX_RATE_LIMIT_RETRIES) return response;
             const asked = parseInt(response.headers.get('Retry-After'), 10) || 5;
             entry.waiting = true;
@@ -450,7 +456,7 @@ function initFileTransferUpload(options) {
         if (!response.ok) {
             const why = await refusal(response);
             if (entry.removed) return;
-            if (response.status === 429 || response.status >= 500) {
+            if ([401, 429].includes(response.status) || response.status >= 500) {
                 fail(entry, 'Could not add ' + entry.name + ': ' + why);
                 return;
             }
@@ -479,6 +485,11 @@ function initFileTransferUpload(options) {
             return;
         }
         const data = await response.json();
+        if (data.uploaded) {
+            // It had finished: only the answer to its completion was lost.
+            finished(entry, data.is_photo);
+            return;
+        }
         // Empty when the upload had expired and the server restarted it from scratch
         // (`data.restarted`) -- handled the same way as a resume with nothing done yet. Each
         // already-uploaded part's checksum (`checksum_sha256`) must be carried through to the
@@ -560,7 +571,11 @@ function initFileTransferUpload(options) {
             return;
         }
         const done = await completeResp.json().catch(function () { return {}; });
-        entry.isPhoto = !!done.is_photo;
+        finished(entry, done.is_photo);
+    }
+
+    function finished(entry, isPhoto) {
+        entry.isPhoto = !!isPhoto;
         entry.uploaded = true;
         entry.error = '';
         entry.progress = 100;

@@ -256,6 +256,24 @@ def test_a_hung_save_times_out_and_a_hung_read_holds_nothing(
     page.wait_for_url('**/transfer/sent/**')
 
 
+def test_a_thumbnail_that_fails_is_asked_for_again_then_named(
+    page: Page, receipts_server: ReceiptsServer, albums_on, tmp_path
+):
+    # The first request fails; then, after the reload, the second one too.
+    page.route('**/album/thumb/**', lambda route: route.abort())
+    page.route('**/album/thumb/**again=1', lambda route: route.continue_())
+    _album(page, receipts_server, tmp_path)
+    grid = page.locator('#album-grid')
+    page.wait_for_function(
+        "Array.from(document.querySelectorAll('#album-grid img')).every((i) => i.naturalWidth)",
+        timeout=10_000,
+    )
+    page.route('**/album/thumb/**again=1', lambda route: route.abort())
+    page.reload()
+    expect(grid.locator('img')).to_have_count(0, timeout=10_000)
+    expect(grid).to_contain_text('a.jpgNot loaded')
+
+
 def test_an_order_chosen_right_after_an_arrow_key_wins(
     page: Page, receipts_server: ReceiptsServer, albums_on, tmp_path
 ):
