@@ -39,12 +39,27 @@
             </div>
             {% include 'core/partials/paste_hint.html' with id='paste-hint' %}
         </div>
+        {% if settings.albums_enabled %}
+        <p id="upload-error" role="alert" class="mt-3 text-sm text-red-600 dark:text-red-400"></p>
+        <details id="file-list-box" class="mt-4 text-sm" open hidden>
+            <summary id="file-summary" class="cursor-pointer text-gray-700 dark:text-gray-300"></summary>
+            <ul id="file-list" class="mt-2 space-y-2"></ul>
+        </details>
+        {% include 'file_transfer/partials/album_toggle.html' %}
+        {% else %}
         <ul id="file-list" class="mt-4 space-y-2"></ul>
+        {% endif %}
     </div>
+
+    {% if settings.albums_enabled %}{% include 'file_transfer/partials/album_section.html' %}{% endif %}
 
     <form id="send-form" hx-post="{% url 'file_transfer:send-submit' draft_id %}" hx-target="#send-errors"
           hx-swap="innerHTML" class="bg-white dark:bg-gray-800 shadow-sm rounded-xl p-6 space-y-4 border border-gray-200 dark:border-gray-700">
         {% csrf_token %}
+        {% if settings.albums_enabled %}
+        <input type="hidden" name="album" id="send-album" value="{% if album_state.album %}1{% endif %}">
+        <input type="hidden" name="album_quality" id="send-album-quality" value="{{ album_state.quality }}">
+        {% endif %}
         <div>
             <label for="{{ form.title.id_for_label }}" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Title (optional)</label>
             {{ form.title }}
@@ -71,6 +86,7 @@
             <div>
                 <label for="{{ form.max_downloads.id_for_label }}" class="block text-sm font-medium text-gray-700 dark:text-gray-300">Max downloads</label>
                 {{ form.max_downloads }}
+                {% if settings.albums_enabled %}<p id="max-downloads-help" class="text-xs text-gray-500 dark:text-gray-400 mt-1"></p>{% endif %}
             </div>
         </div>
         <div class="grid grid-cols-2 gap-4">
@@ -87,13 +103,18 @@
 
         <button type="submit" id="send-submit-btn" disabled
                 class="btn inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg text-gray-900 bg-brand-primary disabled:opacity-50 disabled:cursor-not-allowed hover:bg-sage-400">
-            <i class="fas fa-paper-plane mr-2"></i>Send
+            <i class="fas fa-paper-plane mr-2" aria-hidden="true"></i><span id="send-label">Send</span>
         </button>
         <p id="send-hint" class="text-xs text-gray-500 dark:text-gray-400">Add at least one file that has finished uploading.</p>
     </form>
 </div>
 
 {{ existing_files|json_script:"existing-files-data" }}
+{% if settings.albums_enabled %}
+{{ album_state|json_script:"album-state-data" }}
+{% include 'core/partials/sortable_script.html' %}
+<script src="{% static 'file_transfer/js/album_send.js' %}"></script>
+{% endif %}
 <script src="{% static 'core/js/markdown_field.js' %}"></script>
 <script src="{% static 'core/js/drop_zone.js' %}"></script>
 <script src="{% static 'core/js/clipboard_paste.js' %}"></script>
@@ -111,7 +132,18 @@ document.addEventListener('DOMContentLoaded', function () {
     const csrftoken = getCookie('csrftoken');
     const existingFiles = JSON.parse(document.getElementById('existing-files-data').textContent);
 
-    const upload = initFileTransferUpload({
+    // The photo album (issue #491), only while albums are switched on. Made first: the upload
+    // script reports the draft's files to it as it starts.
+    let upload = null;
+    const album = typeof initAlbumSend === 'function' ? initAlbumSend({
+        base: '/transfer/send/' + draftId + '/album/',
+        draftId: draftId,
+        csrftoken: csrftoken,
+        state: JSON.parse(document.getElementById('album-state-data').textContent),
+        removeFiles: function (ids) { return upload.removeFiles(ids); },
+    }) : null;
+
+    upload = initFileTransferUpload({
         base: '/transfer/send/' + draftId,
         fileListEl: fileListEl,
         submitBtn: submitBtn,
@@ -119,6 +151,9 @@ document.addEventListener('DOMContentLoaded', function () {
         csrftoken: csrftoken,
         existingFiles: existingFiles,
         canRename: true,
+        onChange: album && album.filesChanged,
+        beforeSubmit: album && album.beforeSubmit,
+        onWaiting: album && album.waiting,
         // Resumable uploads (spec section 2): remember this draft in the URL the moment its
         // first file lands, so a plain page reload's `send_page` GET picks it (and its files)
         // back up via `?resume=` instead of `get_or_create_draft` starting a fresh, empty one.

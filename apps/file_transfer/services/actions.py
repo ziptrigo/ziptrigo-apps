@@ -21,7 +21,7 @@ from ..models import (
     TransferRecipient,
     TransferStatus,
 )
-from . import limits
+from . import album_choices, limits
 from .blocklist import check_not_blocked
 from .emails import send_transfer_notification
 from .expiry_choices import resolve_expiry
@@ -169,6 +169,8 @@ def set_max_downloads(transfer: Transfer, max_downloads: int | None) -> Transfer
     _require_not_held(transfer)
     if max_downloads is not None and max_downloads < 1:
         raise ValidationError('Max downloads must be at least 1.')
+    if max_downloads is not None and not album_choices.allows_originals(transfer):
+        raise ValidationError(album_choices.NOTHING_TO_LIMIT_MESSAGE)
     Transfer.objects.filter(pk=transfer.pk).update(max_downloads=max_downloads)
     transfer.max_downloads = max_downloads
     return transfer

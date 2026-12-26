@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Photo album - ZipTrigo (mock)</title>
+    <link rel="icon" type="image/png" href="../../../apps/core/static/core/images/logo_32x32.png">
+    <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+    <script src="../reference/assets/reference.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <link rel="stylesheet" href="../../../apps/core/static/core/css/site.css">
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"></script>
+</head>
+<!--
+  MOCK for review (issue #491), not wired to anything. Photo albums in File transfer:
+    1. Send page: the "Photo album" box, its suggestion, the warning about files that aren't photos,
+       order (moving a photo makes it Manual), cover, what recipients can download.
+    2. Album: the public page (/t/<slug>/), with the grid, selection, downloads and the full-screen
+       viewer (slideshow, info, link to one photo).
+    3. Low res only: the same page when the sender keeps the originals back.
+    4. Password: nothing of the album shows before it is entered, not even how many photos there are.
+    5. Email: the recipient's email with the cover.
+    6. Phone: screens 1 and 2 in a phone-sized frame.
+  Decisions shown here come from the issue: low res is free and silent, high res counts as one download
+  per action, and the originals zip says when it holds files the album doesn't show.
+-->
+<body class="min-h-screen flex flex-col bg-white text-gray-900 dark:bg-gray-900 dark:text-gray-100 font-sans">
+
+    <!-- Mock switcher (not part of the design) -->
+    <div id="mock-bar" class="bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-100 text-sm">
+        <div class="container mx-auto px-4 py-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span class="font-semibold"><i class="fas fa-flask mr-1" aria-hidden="true"></i>Mock</span>
+            <button type="button" data-screen="send" class="screen-btn">1. Send page</button>
+            <button type="button" data-screen="album" class="screen-btn">2. Album</button>
+            <button type="button" data-screen="low" class="screen-btn">3. Low res only</button>
+            <button type="button" data-screen="locked" class="screen-btn">4. Password</button>
+            <button type="button" data-screen="email" class="screen-btn">5. Email</button>
+            <button type="button" data-screen="phone" class="screen-btn">6. Phone</button>
+            <button id="theme-toggle" type="button" class="ml-auto rounded-lg p-1 hover:bg-amber-200 dark:hover:bg-amber-900" aria-label="Toggle theme" title="Toggle theme">
+                <img id="theme-icon" alt="" class="h-5 w-5"
+                     src="../../../apps/core/static/core/images/theme-system_128x128.png"
+                     data-system="../../../apps/core/static/core/images/theme-system_128x128.png"
+                     data-light="../../../apps/core/static/core/images/theme-light_128x128.png"
+                     data-dark="../../../apps/core/static/core/images/theme-dark_128x128.png">
+            </button>
+        </div>
+    </div>
+
+    <!-- ============================================================ -->
+    <!-- SCREEN 1: the send page                                       -->
+    <!-- ============================================================ -->
+    <main id="screen-send" class="screen hidden flex-grow" x-data="sendPage">
+        <header class="bg-gray-100 dark:bg-gray-800 shadow-sm border-b border-gray-200 dark:border-gray-700">
+            <div class="container mx-auto px-4 py-4 text-lg font-semibold">
+                <img src="../../../apps/core/static/core/images/logo_32x32.png" alt="" class="inline h-6 w-6 mr-1 align-text-bottom">ZipTrigo
+            </div>
+        </header>
+        <div class="container mx-auto px-4 py-8 max-w-3xl">
+            <div class="mock-note mb-6">
+                <span class="font-semibold">Try:</span>
+                <button type="button" class="underline" @click="scenario('photos')">only photos</button>
+                <button type="button" class="underline" @click="scenario('mixed')">photos and other files</button>
+                <button type="button" class="underline" @click="scenario('busy')">some still processing</button>
+            </div>
+
+            <h1 class="text-3xl font-semibold tracking-tight mb-2">Send files</h1>
+            <p class="text-sm text-gray-500 dark:text-gray-400 mb-6">Your balance: 240 credits. Sending needs at least 1.</p>
+
+            <section class="card p-6 mb-6">
+                <p class="field-label mb-2">Files</p>
+                <div class="flex flex-col sm:flex-row items-center justify-center gap-3 text-center rounded-xl border-2 border-dashed border-gray-300 dark:border-gray-600 px-4 py-6">
+                    <i class="fas fa-cloud-upload-alt text-2xl text-gray-400 dark:text-gray-500" aria-hidden="true"></i>
+                    <p class="text-sm text-gray-700 dark:text-gray-300">Drag &amp; drop files or folders here, or</p>
+                    <button type="button" class="btn btn-gray"><i class="fas fa-file mr-1" aria-hidden="true"></i>Choose files</button>
+                    <button type="button" class="btn btn-gray"><i class="fas fa-folder-open mr-1" aria-hidden="true"></i>Add folder</button>
+                </div>
+                <details class="mt-4 text-sm">
+                    <summary class="cursor-pointer text-gray-700 dark:text-gray-300"><span x-text="fileSummary"></span></summary>
+                    <ul class="mt-2 divide-y divide-gray-200 dark:divide-gray-700">
+                        <template x-for="f in allFiles" :key="f.name">
+                            <li class="flex items-center gap-3 py-2">
+                                <i class="fas w-5 text-center text-gray-400" :class="f.src ? 'fa-file-image' : f.icon" aria-hidden="true"></i>
+                                <span class="min-w-0 flex-1 truncate" x-text="f.name"></span>
+                                <span class="text-xs tabular-nums text-gray-500 dark:text-gray-400" x-text="mb(f.high)"></span>
+                                <i class="fas fa-check text-green-700 dark:text-green-400" aria-hidden="true"></i><span class="sr-only">Uploaded</span>
+                            </li>
+                        </template>
+                    </ul>
+                </details>
+
+                <!-- The suggestion: every file is a photo and the box is not ticked -->
+                <div x-show="!album && !others.length && !dismissed" class="hint mt-4 flex flex-wrap items-center gap-3">
+                    <p class="min-w-0 flex-1 basis-64"><i class="fas fa-images mr-1.5" aria-hidden="true"></i><span x-text="`All ${photos.length} files are photos. Send them as a photo album?`"></span></p>
+                    <button type="button" class="btn btn-outline" @click="toggleAlbum(true)">Make it an album</button>
+                    <button type="button" class="btn px-2 py-1.5 text-sm hover:underline" @click="dismissed = true">No, thanks</button>
+                </div>
+
+                <div class="mt-4 border-t border-gray-200 dark:border-gray-700 pt-4">
+                    <label class="flex items-start gap-3">
+                        <input type="checkbox" class="check mt-0.5" :checked="album" @change="toggleAlbum($event.target.checked)" aria-describedby="album-help">
+                        <span><span class="text-sm font-medium">Photo album</span>
+                            <span id="album-help" class="block text-xs text-gray-500 dark:text-gray-400">Recipients browse the photos full screen and choose which ones to download.</span></span>
+                    </label>
+                </div>
+            </section>
+
+            <!-- Everything below appears while the box is ticked -->
+            <section x-show="album" class="card p-6 mb-6 space-y-6" aria-label="Photo album">
+                <div x-show="others.length" role="alert" class="warn">
+                    <p class="font-medium"><i class="fas fa-triangle-exclamation mr-1.5" aria-hidden="true"></i><span x-text="`${others.length} files are not photos and won't be shown in the album.`"></span></p>
+                    <p class="mt-1" x-text="quality === 'both' ? 'They are only included when someone downloads all the originals.' : 'With low res only, they won\'t be sent to recipients.'"></p>
+                    <ul class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs"><template x-for="f in others" :key="f.name"><li><i class="fas mr-1" :class="f.icon" aria-hidden="true"></i><span x-text="f.name"></span></li></template></ul>
+                    <button type="button" class="btn mt-3 btn-gray" @click="others = []">Remove these files</button>
+                </div>
+
+                <div>
+                    <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+                        <p class="text-sm font-semibold"><span x-text="photos.length"></span> photos
+                            <span x-show="busyCount" class="ml-2 font-normal text-gray-500 dark:text-gray-400"><i class="fas fa-circle-notch fa-spin mr-1" aria-hidden="true"></i><span x-text="`Preparing ${busyCount}. You can send now.`"></span></span></p>
+                        <div class="flex items-center gap-2 text-sm">
+                            <span id="order-label" class="sr-only sm:not-sr-only text-gray-500 dark:text-gray-400">Order</span>
+                            <div role="group" aria-labelledby="order-label" class="seg">
+                                <template x-for="o in orders" :key="o.id"><button type="button" @click="setOrder(o.id)" :aria-pressed="order === o.id" x-text="o.label"></button></template>
+                            </div>
+                        </div>
+                    </div>
+                    <ul class="grid grid-cols-3 sm:grid-cols-5 gap-2 max-h-[30rem] overflow-y-auto p-1" id="arrange">
+                        <template x-for="(p, i) in photos" :key="p.id">
+                            <li class="group relative rounded-lg overflow-hidden bg-gray-100 dark:bg-gray-700 aspect-square" draggable="true"
+                                @dragstart="drag = i; $event.dataTransfer.effectAllowed = 'move'" @dragover.prevent @drop.prevent="move(drag, i)"
+                                :class="p.id === cover && 'ring-2 ring-sage-300 ring-offset-2 ring-offset-white dark:ring-offset-gray-800'">
+                                <img x-show="!p.busy" :src="p.src" :alt="p.name" class="h-full w-full object-cover" draggable="false">
+                                <span x-show="p.busy" class="absolute inset-0 flex items-center justify-center text-gray-400"><i class="fas fa-circle-notch fa-spin" aria-hidden="true"></i><span class="sr-only">Preparing</span></span>
+                                <span role="button" tabindex="0" class="tile-btn left-1 top-1 cursor-move" :data-handle="p.id" :aria-label="`Move ${p.name}. Use the arrow keys.`" title="Drag to move"
+                                      @keydown.left.prevent="nudge(i, -1)" @keydown.right.prevent="nudge(i, 1)"><i class="fas fa-grip-vertical" aria-hidden="true"></i></span>
+                                <button type="button" class="tile-btn right-1 top-1" @click="cover = p.id" :aria-pressed="p.id === cover" :aria-label="`Use ${p.name} as the cover`" title="Use as cover"><i class="fa-star" :class="p.id === cover ? 'fas' : 'far'" aria-hidden="true"></i></button>
+                                <span x-show="p.id === cover" class="absolute inset-x-0 bottom-0 bg-black/65 text-white text-xs text-center py-1">Cover</span>
+                            </li>
+                        </template>
+                    </ul>
+                    <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">Drag photos to reorder them, or use the arrow keys on a handle. The star picks the cover.</p>
+                    <p class="sr-only" role="status" x-text="spoken"></p>
+                </div>
+
+                <fieldset>
+                    <legend class="field-label mb-2">Recipients can download</legend>
+                    <div class="grid sm:grid-cols-2 gap-3">
+                        <label class="option" :class="quality === 'both' && 'option-on'"><input type="radio" name="quality" value="both" x-model="quality" class="mt-0.5">
+                            <span><span class="text-sm font-medium">Low and high res</span><span class="block text-xs text-gray-500 dark:text-gray-400">Smaller copies, or your original files.</span></span></label>
+                        <label class="option" :class="quality === 'low' && 'option-on'"><input type="radio" name="quality" value="low" x-model="quality" class="mt-0.5">
+                            <span><span class="text-sm font-medium">Low res only</span><span class="block text-xs text-gray-500 dark:text-gray-400">Up to 1600 pixels. The originals stay with you.</span></span></label>
+                    </div>
+                    <p x-show="quality === 'both'" class="hint mt-3"><i class="fas fa-location-dot mr-1.5" aria-hidden="true"></i>12 photos contain the place where they were taken. Anyone who downloads the originals can see it. Low res copies never include it.</p>
+                </fieldset>
+            </section>
+
+            <section class="card p-6 space-y-4">
+                <div><label class="field-label" for="m-title">Title (optional)</label><input id="m-title" class="field" value="A week in the Algarve"></div>
+                <div><label class="field-label" for="m-to">Recipients (optional)</label><input id="m-to" class="field" value="maria@example.com, tom@example.com"></div>
+                <div class="grid sm:grid-cols-2 gap-4">
+                    <div><label class="field-label" for="m-exp">Expiry</label><select id="m-exp" class="field"><option>30 days</option></select></div>
+                    <div><label class="field-label" for="m-max">Max downloads</label>
+                        <input id="m-max" class="field disabled:opacity-50" placeholder="No limit" :disabled="album && quality === 'low'" aria-describedby="m-max-help">
+                        <p id="m-max-help" x-show="album" class="mt-1 text-xs text-gray-500 dark:text-gray-400" x-text="quality === 'low' ? 'Low res downloads are not counted, so there is nothing to limit.' : 'Only high res downloads count. A zip counts as one.'"></p></div>
+                </div>
+                <p class="text-xs text-gray-500 dark:text-gray-400">Message and password as today.</p>
+                <button type="button" class="btn btn-primary px-4 py-2"><i class="fas fa-paper-plane mr-2" aria-hidden="true"></i><span x-text="album ? 'Send album' : 'Send'"></span></button>
+            </section>
+        </div>
+    </main>
+
+    <!-- ============================================================ -->
+    <!-- SCREENS 2 and 3: the album (one template, two settings)       -->
+    <!-- ============================================================ -->
+    <main id="screen-album" class="screen hidden flex-grow" data-album="both"></main>
+    <main id="screen-low" class="screen hidden flex-grow" data-album="low"></main>
+
+    <template id="album-tpl">
+        <div x-data="albumPage" @keydown.window="keys($event)">
+            <div class="container mx-auto px-4 py-6 max-w-6xl pb-32">
+                <!-- Cover -->
+                <section class="relative overflow-hidden rounded-xl bg-gray-900 text-white">
+                    <img :src="cover.src" alt="" class="absolute inset-0 h-full w-full object-cover">
+                    <div class="relative flex min-h-[15rem] sm:min-h-[20rem] flex-col justify-end bg-gradient-to-t from-black/80 via-black/40 to-transparent p-5 sm:p-8">
+                        <h1 class="text-3xl sm:text-4xl font-semibold tracking-tight">A week in the Algarve</h1>
+                        <p class="mt-2 text-sm text-white/90"><span x-text="photos.length"></span> photos &middot; Expires Jan 25, 2027</p>
+                    </div>
+                </section>
+                <p class="mt-5 max-w-2xl text-gray-700 dark:text-gray-300">Here are the photos from the trip. Take whichever ones you like, and send me yours!</p>
+                <p x-show="lowOnly" class="mt-2 text-sm text-gray-500 dark:text-gray-400">The sender shares these photos in low res only.</p>
+
+                <!-- Toolbar -->
+                <div class="mt-6 mb-3 flex flex-wrap items-center gap-2">
+                    <button type="button" class="btn btn-gray" @click="allSelected ? clear() : selectAll()"><i class="fas mr-1" :class="allSelected ? 'fa-xmark' : 'fa-check-double'" aria-hidden="true"></i><span x-text="allSelected ? 'Clear selection' : 'Select all'"></span></button>
+                    <label class="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">Sort
+                        <select class="rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 px-2 py-1.5 text-sm" x-model="sort" @change="applySort()">
+                            <option value="sender">Sender's order</option><option value="taken">Date taken</option><option value="name">File name</option></select></label>
+                    <button type="button" class="btn btn-gray"><i class="fas fa-qrcode mr-1" aria-hidden="true"></i>QR code</button>
+                    <div class="relative ml-auto" @click.outside="menu = false" @keydown.escape.stop="menu = false">
+                        <template x-if="lowOnly"><button type="button" class="btn btn-primary" @click="zip('low', photos, true)"><i class="fas fa-download mr-1" aria-hidden="true"></i>Download all (<span x-text="mb(total('low', photos))"></span>)</button></template>
+                        <template x-if="!lowOnly"><button type="button" class="btn btn-primary" @click="menu = !menu" :aria-expanded="menu"><i class="fas fa-download mr-1" aria-hidden="true"></i>Download all<i class="fas fa-chevron-down ml-2 text-xs" aria-hidden="true"></i></button></template>
+                        <div x-show="menu" style="display:none" class="absolute right-0 z-20 mt-2 w-72 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-1 shadow-lg">
+                            <button type="button" class="menu-row" @click="zip('low', photos, true)"><span class="font-medium">Low res</span> <span class="tabular-nums text-gray-500 dark:text-gray-400" x-text="mb(total('low', photos))"></span>
+                                <span class="block text-xs text-gray-500 dark:text-gray-400">Up to 1600 pixels, good for screens and sharing</span></button>
+                            <button type="button" class="menu-row" @click="zip('high', photos, true)"><span class="font-medium">High res</span> <span class="tabular-nums text-gray-500 dark:text-gray-400" x-text="mb(total('high', photos) + 51.6)"></span>
+                                <span class="block text-xs text-gray-500 dark:text-gray-400">The original files. Includes 3 other files.</span></button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Grid: rows keep each photo's proportions -->
+                <ul class="photo-grid" :class="selected.size && 'selecting'">
+                    <template x-for="(p, i) in photos" :key="p.id">
+                        <li class="tile" :style="`--r:${p.w / p.h}`" :class="selected.has(p.id) && 'is-selected'">
+                            <template x-if="p.state === 'ready'"><button type="button" class="block h-full w-full" @click="tap($event, i)" :data-photo="p.id" :aria-label="`Open ${p.name}`"><img :src="p.src" alt="" loading="lazy" class="h-full w-full object-cover"></button></template>
+                            <template x-if="p.state === 'busy'"><span class="tile-msg"><i class="fas fa-circle-notch fa-spin mb-2" aria-hidden="true"></i>Preparing</span></template>
+                            <template x-if="p.state === 'none'"><span class="tile-msg"><i class="fas fa-image mb-2" aria-hidden="true"></i><span class="max-w-full truncate px-2" x-text="p.name"></span>No preview</span></template>
+                            <label x-show="p.state === 'ready' || (p.state === 'none' && !lowOnly)" class="pick"><input type="checkbox" class="check" :checked="selected.has(p.id)" @click="pick($event, i)" :aria-label="`Select ${p.name}`"></label>
+                        </li>
+                    </template>
+                    <li class="filler" aria-hidden="true"></li>
+                </ul>
+                <button type="button" class="mt-8 text-xs text-gray-500 dark:text-gray-400 hover:underline"><i class="fas fa-flag mr-1" aria-hidden="true"></i>Report this transfer</button>
+            </div>
+
+            <!-- Selection bar, and the zip's progress -->
+            <div x-show="selected.size || job" style="display:none" class="fixed inset-x-0 bottom-0 z-30 p-3 sm:p-5 pointer-events-none">
+                <div class="pointer-events-auto mx-auto max-w-3xl rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-2xl px-4 py-3">
+                    <div x-show="job" class="flex flex-wrap items-center gap-3" role="status">
+                        <p class="min-w-0 flex-1 text-sm"><i class="fas mr-2" :class="job?.ready ? 'fa-check text-green-700 dark:text-green-400' : 'fa-circle-notch fa-spin'" aria-hidden="true"></i><span x-text="job?.text"></span></p>
+                        <button x-show="job?.ready" type="button" class="btn btn-primary" @click="job = null; clear()"><i class="fas fa-download mr-1" aria-hidden="true"></i>Download</button>
+                        <button type="button" class="btn btn-gray" @click="job = null" x-text="job?.ready ? 'Close' : 'Cancel'"></button>
+                    </div>
+                    <div x-show="!job" class="flex flex-wrap items-center gap-2">
+                        <p class="mr-auto w-full sm:w-auto text-sm font-semibold"><span x-text="selected.size"></span> selected</p>
+                        <button type="button" class="btn px-3 py-1.5 text-sm hover:underline" @click="clear()">Clear</button>
+                        <button type="button" class="btn flex-1 sm:flex-none" :class="lowOnly ? 'btn-primary' : 'btn-outline'" @click="zip('low', chosen)">Low res <span class="tabular-nums opacity-80" x-text="mb(total('low', chosen))"></span></button>
+                        <button x-show="!lowOnly" type="button" class="btn btn-primary flex-1 sm:flex-none" @click="zip('high', chosen)">High res <span class="tabular-nums" x-text="mb(total('high', chosen))"></span></button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Full screen: always dark, whatever the theme, so the photo is what you see -->
+            <div x-show="open !== null" style="display:none" x-ref="viewer" role="dialog" aria-modal="true" aria-label="Photo viewer" class="fixed inset-0 z-50 flex flex-col bg-black text-white" @keydown.tab="trap($event)">
+                <div class="flex items-center gap-1 px-2 sm:px-4 py-2">
+                    <p class="mr-auto min-w-0 truncate pl-1 text-sm"><span class="tabular-nums" x-text="position"></span> <span class="ml-2 text-white/70 hidden sm:inline" x-text="current?.name"></span></p>
+                    <button type="button" class="v-btn" @click="togglePlay()" :aria-label="playing ? 'Pause slideshow' : 'Play slideshow'" :title="playing ? 'Pause slideshow' : 'Play slideshow'"><i class="fas" :class="playing ? 'fa-pause' : 'fa-play'" aria-hidden="true"></i></button>
+                    <button type="button" class="v-btn" @click="info = !info" :aria-expanded="info" aria-label="Photo info" title="Photo info"><i class="fas fa-circle-info" aria-hidden="true"></i></button>
+                    <button type="button" class="v-btn" @click="copy()" aria-label="Copy link to this photo" title="Copy link to this photo"><i class="fas" :class="copied ? 'fa-check' : 'fa-link'" aria-hidden="true"></i></button>
+                    <div class="relative" @click.outside="vmenu = false">
+                        <button type="button" class="v-btn" @click="vmenu = !vmenu" :aria-expanded="vmenu" aria-label="Download this photo" title="Download this photo"><i class="fas fa-download" aria-hidden="true"></i></button>
+                        <div x-show="vmenu" class="absolute right-0 z-10 mt-1 w-60 rounded-xl bg-gray-800 border border-gray-700 p-1 text-sm">
+                            <button type="button" class="v-row sm:hidden" @click="save()"><i class="fas fa-images w-5" aria-hidden="true"></i> Save to Photos</button>
+                            <button type="button" class="v-row" @click="vmenu = false; say('Low res downloaded')">Low res <span class="text-white/70 tabular-nums" x-text="mb(current?.low)"></span></button>
+                            <button x-show="!lowOnly" type="button" class="v-row" @click="vmenu = false; say('Original downloaded')">High res <span class="text-white/70 tabular-nums" x-text="mb(current?.high)"></span></button>
+                        </div>
+                    </div>
+                    <button type="button" class="v-btn" x-ref="close" @click="shut()" aria-label="Close" title="Close (Esc)"><i class="fas fa-xmark text-lg" aria-hidden="true"></i></button>
+                </div>
+                <div class="relative flex min-h-0 flex-1 flex-col sm:flex-row">
+                    <div class="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden" @touchstart.passive="tx = $event.touches[0].clientX" @touchend="swipe($event)">
+                        <img :src="current?.src" :alt="current?.name" class="max-h-full max-w-full object-contain transition-transform duration-200 motion-reduce:transition-none" :class="zoomed ? 'scale-[2] cursor-zoom-out' : 'cursor-zoom-in'" @dblclick="zoomed = !zoomed">
+                        <button type="button" class="v-nav left-3" @click="step(-1)" aria-label="Previous photo"><i class="fas fa-chevron-left" aria-hidden="true"></i></button>
+                        <button type="button" class="v-nav right-3" @click="step(1)" aria-label="Next photo"><i class="fas fa-chevron-right" aria-hidden="true"></i></button>
+                        <p x-show="toast" x-text="toast" role="status" class="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-lg bg-gray-800 px-3 py-2 text-sm"></p>
+                    </div>
+                    <aside x-show="info" aria-label="Photo info" class="shrink-0 border-t sm:border-t-0 sm:border-l border-gray-700 bg-gray-900 p-5 text-sm sm:w-72">
+                        <dl class="grid grid-cols-2 sm:grid-cols-1 gap-x-4 gap-y-3">
+                            <div><dt class="v-dt">Taken</dt><dd x-text="current?.when"></dd></div>
+                            <div><dt class="v-dt">Camera</dt><dd x-text="current?.camera"></dd></div>
+                            <div><dt class="v-dt">Exposure</dt><dd x-text="current?.exposure"></dd></div>
+                            <div><dt class="v-dt">Size</dt><dd class="tabular-nums" x-text="`${current?.w} × ${current?.h}, ${mb(current?.high)}`"></dd></div>
+                            <div class="col-span-2 sm:col-span-1"><dt class="v-dt">File</dt><dd class="break-all" x-text="current?.name"></dd></div>
+                        </dl>
+                    </aside>
+                </div>
+                <p class="sr-only" aria-live="polite" x-text="open !== null ? `Photo ${position}, ${current?.name}` : ''"></p>
+            </div>
+        </div>
+    </template>
+
+    <!-- ============================================================ -->
+    <!-- SCREEN 4: password                                            -->
+    <!-- ============================================================ -->
+    <main id="screen-locked" class="screen hidden flex-grow">
+        <div class="container mx-auto px-4 py-16 max-w-md">
+            <form class="card p-6" onsubmit="return false">
+                <i class="fas fa-lock text-2xl text-gray-400" aria-hidden="true"></i>
+                <h1 class="mt-3 text-2xl font-semibold tracking-tight">A week in the Algarve</h1>
+                <label class="mt-3 mb-1 field-label" for="m-pass">This photo album is password protected. Enter the password to see the photos.</label>
+                <input id="m-pass" type="password" class="field">
+                <button type="submit" class="btn btn-primary mt-4 px-4 py-2">Open album</button>
+            </form>
+        </div>
+    </main>
+
+    <!-- ============================================================ -->
+    <!-- SCREEN 5: the recipient's email (always light, like other emails) -->
+    <!-- ============================================================ -->
+    <main id="screen-email" class="screen hidden flex-grow bg-gray-100 dark:bg-gray-950">
+        <div class="container mx-auto px-4 py-8 max-w-2xl">
+            <p class="text-sm text-gray-600 dark:text-gray-300 mb-3"><span class="font-semibold">Subject:</span> A week in the Algarve</p>
+            <div class="rounded-xl bg-white text-gray-900 border border-gray-200 p-6 sm:p-8 space-y-4">
+                <img id="email-cover" alt="" class="w-full rounded-lg">
+                <p class="text-xl font-semibold">A week in the Algarve</p>
+                <p>You have received a photo album with 24 photos.</p>
+                <p class="text-gray-700">Here are the photos from the trip. Take whichever ones you like, and send me yours!</p>
+                <p><a href="#album" data-screen="album" class="btn inline-block rounded-lg bg-[#8fa89e] px-5 py-2.5 font-medium text-gray-900">View the album</a></p>
+                <p class="text-sm text-gray-500">This link expires on Jan 25, 2027, 11:59 PM UTC.</p>
+            </div>
+            <p class="mt-3 text-sm text-gray-600 dark:text-gray-300">With a password, the email has no picture.</p>
+        </div>
+    </main>
+
+    <!-- ============================================================ -->
+    <!-- SCREEN 6: phone frames                                        -->
+    <!-- ============================================================ -->
+    <main id="screen-phone" class="screen hidden flex-grow bg-gray-100 dark:bg-gray-950">
+        <div class="container mx-auto px-4 py-8 flex flex-wrap justify-center gap-8" id="phones"></div>
+    </main>
+
+    <style type="text/tailwindcss">
+        .dark { color-scheme: dark; }
+        input[type=checkbox], input[type=radio] { accent-color: #8fa89e; }
+        .screen-btn { @apply underline underline-offset-2; }
+        .screen-btn[aria-current] { @apply font-semibold no-underline; }
+        .mock-note { @apply flex flex-wrap gap-3 rounded-lg bg-amber-50 text-amber-900 dark:bg-amber-900/30 dark:text-amber-100 px-3 py-2 text-sm; }
+        .card { @apply bg-white dark:bg-gray-800 shadow-sm rounded-xl border border-gray-200 dark:border-gray-700; }
+        .field-label { @apply block text-sm font-medium text-gray-700 dark:text-gray-300; }
+        .field { @apply mt-1 w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2 text-sm; }
+        .check { @apply h-4 w-4 rounded; }
+        .btn-primary { @apply rounded-lg bg-brand-primary px-3 py-1.5 text-sm font-medium text-gray-900 hover:bg-sage-400 whitespace-nowrap; }
+        .btn-gray { @apply rounded-lg bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 px-3 py-1.5 text-sm whitespace-nowrap; }
+        .btn-outline { @apply rounded-lg border border-sage-300 text-sage-800 bg-white hover:bg-sage-50 dark:bg-gray-800 dark:text-sage-100 dark:border-sage-600 dark:hover:bg-gray-700 px-3 py-1.5 text-sm whitespace-nowrap; }
+        .hint { @apply text-sm rounded-lg px-3 py-2 bg-sage-50 text-sage-800 border border-sage-200 dark:bg-sage-900/40 dark:text-sage-100 dark:border-sage-700; }
+        .warn { @apply text-sm rounded-xl border border-amber-600/30 dark:border-amber-400/30 bg-amber-50 dark:bg-amber-400/5 px-4 py-3 text-amber-800 dark:text-amber-300; }
+        .seg { @apply inline-flex rounded-lg bg-gray-100 dark:bg-gray-900 p-0.5; }
+        .seg button { @apply whitespace-nowrap rounded-md px-2.5 py-1 text-sm text-gray-600 dark:text-gray-300; }
+        .seg button[aria-pressed="true"] { @apply bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 shadow-sm font-medium; }
+        .option { @apply flex items-start gap-3 rounded-lg border border-gray-300 dark:border-gray-600 p-3 cursor-pointer; }
+        .option-on { @apply border-sage-400 bg-sage-50 dark:bg-sage-900/40; }
+        .tile-btn { @apply absolute z-10 flex h-7 w-7 items-center justify-center rounded-md bg-black/60 text-xs text-white hover:bg-black/80; }
+        .menu-row { @apply block w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700; }
+        .photo-grid { --h: 220px; @apply flex flex-wrap gap-1.5; }
+        .tile { flex: var(--r) 1 calc(var(--r) * var(--h)); aspect-ratio: var(--r); max-width: calc(var(--r) * var(--h) * 1.6); @apply relative overflow-hidden rounded-md bg-gray-100 dark:bg-gray-800; }
+        .filler { flex: 999 1 0; }
+        .tile-msg { @apply absolute inset-0 flex flex-col items-center justify-center text-xs text-gray-500 dark:text-gray-400; }
+        .tile.is-selected { @apply ring-4 ring-inset ring-sage-300; }
+        .tile.is-selected img { @apply scale-95 rounded; }
+        .pick { @apply absolute left-0 top-0 flex h-11 w-11 items-center justify-center cursor-pointer; }
+        .pick input { @apply h-5 w-5 shadow; }
+        @media (hover: hover) { .pick { opacity: 0; } .tile:hover .pick, .pick:focus-within, .selecting .pick { opacity: 1; } }
+        .v-btn { @apply flex h-11 w-11 items-center justify-center rounded-lg text-white hover:bg-white/15; }
+        .v-nav { @apply absolute top-1/2 hidden sm:flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full bg-black/50 text-white hover:bg-black/80; }
+        .v-row { @apply block w-full rounded-lg px-3 py-2.5 text-left hover:bg-white/10; }
+        .v-dt { @apply text-xs text-white/60; }
+        @media (max-width: 639px) { .photo-grid { --h: 118px; } .tile { max-width: none; } }
+    </style>
+
+    <script>
+        // -- Made-up photos: little landscapes, drawn as SVG -------------------------------------
+        const SKIES = [['#7fb3d5', '#fdebd0'], ['#f5b041', '#922b21'], ['#5dade2', '#d6eaf8'], ['#34495e', '#e59866'], ['#85c1e9', '#fef9e7'], ['#af7ac5', '#f5cba7']];
+        const LAND = [['#1f618d', '#154360'], ['#b7950b', '#7d6608'], ['#1e8449', '#145a32'], ['#a04000', '#6e2c00'], ['#2e86c1', '#d4ac0d'], ['#4a235a', '#1b2631']];
+        const SIZES = [[4032, 3024], [3024, 4032], [4032, 3024], [4032, 2268], [3024, 3024], [6000, 4000]];
+        function drawing(n, w, h) {
+            const W = 1200, H = Math.round(1200 * h / w), [a, b] = SKIES[n % 6], [c, d] = LAND[(n * 5 + 1) % 6];
+            const y = H * (0.5 + (n % 4) * 0.06), s = W * (0.2 + (n * 37 % 60) / 100);
+            return 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="${W}" height="${H}" fill="url(#g)"/><circle cx="${s}" cy="${y * 0.62}" r="${W * 0.06}" fill="#fff" opacity=".85"/><path d="M0 ${y} Q${W * .25} ${y - H * .2} ${W * .5} ${y} T${W} ${y - H * .06} V${H} H0Z" fill="${c}"/><path d="M0 ${y + H * .18} Q${W * .35} ${y + H * .04} ${W * .65} ${y + H * .2} T${W} ${y + H * .12} V${H} H0Z" fill="${d}"/></svg>`);
+        }
+        const makePhotos = () => Array.from({ length: 24 }, (_, i) => {
+            const [w, h] = SIZES[(i * 7 + (i >> 2)) % 6], pro = w === 6000, day = 14 + Math.floor(i / 6), hour = 9 + (i * 2) % 10;
+            return { id: i + 1, w, h, src: drawing(i, w, h), state: 'ready', name: pro ? `DSC_0${412 - i}.JPG` : `IMG_${2310 + i * 3}.HEIC`,
+                high: pro ? 11.4 + i % 3 : 2.1 + (i % 5) * 0.6, low: 0.3 + (i % 4) * 0.07, t: day * 100 + hour,
+                when: `Jun ${day}, 2026, ${hour > 12 ? hour - 12 : hour}:${String(10 + i).padStart(2, '0')} ${hour > 11 ? 'PM' : 'AM'}`,
+                camera: pro ? 'NIKON Z 6, 24-70 mm f/4' : 'iPhone 16 Pro', exposure: pro ? '1/500 s, f/8, ISO 100' : '1/1200 s, f/1.8, ISO 64' };
+        });
+        const OTHERS = [{ name: 'beach.mp4', high: 48, icon: 'fa-file-video' }, { name: 'itinerary.pdf', high: 0.4, icon: 'fa-file-pdf' }, { name: 'route.gpx', high: 3.2, icon: 'fa-file' }];
+        const mb = (n) => (n === undefined ? '' : n < 1 ? `${Math.round(n * 1000)} KB` : `${n.toFixed(1)} MB`);
+        const by = { taken: (a, b) => a.t - b.t || a.id - b.id, name: (a, b) => a.name.localeCompare(b.name) };
+
+        document.addEventListener('alpine:init', () => {
+            Alpine.data('sendPage', () => ({
+                mb, photos: makePhotos().sort(by.taken), others: [], album: false, dismissed: false, quality: 'both', order: 'taken', cover: 1, drag: null, spoken: '',
+                orders: [{ id: 'taken', label: 'Date taken' }, { id: 'name', label: 'File name' }, { id: 'manual', label: 'Manual' }],
+                get allFiles() { return [...this.photos, ...this.others]; },
+                get fileSummary() { return this.others.length ? `${this.allFiles.length} files: ${this.photos.length} photos and ${this.others.length} others` : `${this.photos.length} files`; },
+                get busyCount() { return this.photos.filter((p) => p.busy).length; },
+                scenario(name) {
+                    this.photos = makePhotos().sort(by.taken); this.order = 'taken'; this.dismissed = false; this.quality = 'both';
+                    this.others = name === 'mixed' ? [...OTHERS] : []; this.album = name !== 'photos';
+                    if (name === 'busy') { this.photos.slice(14).forEach((p) => (p.busy = true)); }
+                },
+                toggleAlbum(on) { this.album = on; },
+                setOrder(id) { this.order = id; if (by[id]) this.photos = [...this.photos].sort(by[id]); },
+                move(from, to) {
+                    if (from === null || from === to || to < 0 || to >= this.photos.length) return;
+                    const list = [...this.photos]; const [p] = list.splice(from, 1); list.splice(to, 0, p);
+                    this.photos = list; this.order = 'manual'; this.drag = null;
+                    this.spoken = `${p.name} moved to ${to + 1} of ${list.length}. The order is now manual.`;
+                },
+                nudge(i, by) { const id = this.photos[i].id; this.move(i, i + by); this.$nextTick(() => document.querySelector(`[data-handle="${id}"]`)?.focus()); },
+            }));
+
+            Alpine.data('albumPage', () => ({
+                mb, lowOnly: false, photos: [], cover: {}, selected: new Set(), last: null, sort: 'sender', menu: false, job: null,
+                open: null, info: false, vmenu: false, playing: false, zoomed: false, copied: false, toast: '', timer: null, tx: 0,
+                init() {
+                    this.lowOnly = this.$root.parentElement.dataset.album === 'low';
+                    this.photos = makePhotos(); this.cover = this.photos[1 + 8];
+                    this.photos[13].state = 'none'; this.photos[20].state = 'busy';
+                },
+                get visible() { return this.$root.offsetParent !== null || this.open !== null; },
+                get ready() { return this.photos.filter((p) => p.state === 'ready'); },
+                get pickable() { return this.photos.filter((p) => p.state === 'ready' || (p.state === 'none' && !this.lowOnly)); },
+                get chosen() { return this.photos.filter((p) => this.selected.has(p.id)); },
+                get allSelected() { return this.selected.size === this.pickable.length; },
+                get current() { return this.photos.find((p) => p.id === this.open); },
+                get position() { return `${this.ready.findIndex((p) => p.id === this.open) + 1} of ${this.ready.length}`; },
+                total(q, list) { return list.reduce((sum, p) => sum + p[q], 0); },
+                applySort() { this.photos = [...this.photos].sort(by[this.sort] || ((a, b) => a.id - b.id)); this.last = null; },
+                selectAll() { this.selected = new Set(this.pickable.map((p) => p.id)); },
+                clear() { this.selected = new Set(); this.last = null; },
+                pick(e, i) {
+                    const on = e.target.checked, next = new Set(this.selected), from = e.shiftKey && this.last !== null ? this.last : i;
+                    for (let n = Math.min(from, i); n <= Math.max(from, i); n++) { const p = this.photos[n]; if (this.pickable.includes(p)) on ? next.add(p.id) : next.delete(p.id); }
+                    this.selected = next; this.last = i;
+                },
+                tap(e, i) {  // while selecting, a tap on a photo selects it
+                    if (!this.selected.size) return this.show(this.photos[i].id);
+                    this.pick({ target: { checked: !this.selected.has(this.photos[i].id) }, shiftKey: e.shiftKey }, i);
+                },
+                zip(q, list, all) {
+                    this.menu = false; const label = q === 'low' ? 'low res' : 'high res';
+                    if (list.length === 1) { this.job = { ready: true, text: `${list[0].name}, ${label}, ${mb(list[0][q])}` }; return; }
+                    const size = mb(this.total(q, list) + (all && q === 'high' ? 51.6 : 0)), job = { ready: false, text: `Preparing ${list.length} photos in ${label}...` };
+                    this.job = job;
+                    setTimeout(() => { if (this.job?.text === job.text) this.job = { ready: true, text: `Your zip is ready: ${list.length} photos, ${size}` }; }, 1800);
+                },
+                show(id) { this.open = id; this.zoomed = false; document.body.style.overflow = 'hidden'; setTimeout(() => this.$refs.close.focus(), 30); },  // after Alpine has shown it
+                shut() {
+                    const id = this.open; this.stop(); this.open = null; this.vmenu = false; document.body.style.overflow = '';
+                    this.$nextTick(() => this.$root.querySelector(`[data-photo="${id}"]`)?.focus());
+                },
+                step(d) { const r = this.ready, i = r.findIndex((p) => p.id === this.open); this.open = r[(i + d + r.length) % r.length].id; this.zoomed = false; if (this.playing) this.play(); },
+                play() { clearTimeout(this.timer); this.playing = true; this.timer = setTimeout(() => this.step(1), 5000); },
+                stop() { clearTimeout(this.timer); this.playing = false; },
+                togglePlay() { this.playing ? this.stop() : this.play(); },
+                copy() { this.copied = true; this.say('Link to this photo copied'); setTimeout(() => (this.copied = false), 1500); },
+                save() { this.vmenu = false; this.say('Preparing the photo...'); setTimeout(() => this.say('Ready: the phone\'s share sheet opens here'), 1200); },
+                say(text) { this.toast = text; clearTimeout(this.toastTimer); this.toastTimer = setTimeout(() => (this.toast = ''), 2200); },
+                swipe(e) { if (this.zoomed) return; const d = e.changedTouches[0].clientX - this.tx; if (Math.abs(d) > 50) this.step(d < 0 ? 1 : -1); },
+                keys(e) {
+                    if (this.open === null) return;
+                    if (e.key === 'Escape') this.vmenu ? (this.vmenu = false) : this.shut();
+                    if (e.key === 'ArrowLeft') this.step(-1);
+                    if (e.key === 'ArrowRight') this.step(1);
+                },
+                trap(e) {
+                    const items = [...this.$refs.viewer.querySelectorAll('button')].filter((b) => b.offsetParent !== null), first = items[0], end = items[items.length - 1];
+                    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); end.focus(); } else if (!e.shiftKey && document.activeElement === end) { e.preventDefault(); first.focus(); }
+                },
+            }));
+        });
+
+        // -- The mock's own plumbing ------------------------------------------------------------
+        document.querySelectorAll('[data-album]').forEach((el) => el.appendChild(document.getElementById('album-tpl').content.cloneNode(true)));
+        document.getElementById('email-cover').src = drawing(9, 16, 9);
+        const SCREENS = ['send', 'album', 'low', 'locked', 'email', 'phone'];
+        const framed = new URLSearchParams(location.search).has('framed');
+        if (framed) document.getElementById('mock-bar').remove();
+        function showScreen(name) {
+            document.querySelectorAll('.screen').forEach((el) => el.classList.toggle('hidden', el.id !== 'screen-' + name));
+            document.querySelectorAll('.screen-btn').forEach((el) => el.dataset.screen === name ? el.setAttribute('aria-current', 'page') : el.removeAttribute('aria-current'));
+            const phones = document.getElementById('phones');
+            phones.replaceChildren();
+            if (name === 'phone') ['send', 'album'].forEach((screen) => {
+                const frame = document.createElement('iframe');
+                frame.src = `${location.pathname}?framed=1#${screen}`; frame.title = `Phone: ${screen}`;
+                frame.className = 'h-[780px] w-[390px] max-w-full rounded-[2rem] border-8 border-gray-800 bg-white';
+                phones.appendChild(frame);
+            });
+            window.scrollTo(0, 0);
+        }
+        document.querySelectorAll('[data-screen]').forEach((el) => el.addEventListener('click', (e) => { e.preventDefault(); showScreen(el.dataset.screen); history.replaceState(null, '', '#' + el.dataset.screen); }));
+        showScreen(SCREENS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'album');
+    </script>
+</body>
+</html>

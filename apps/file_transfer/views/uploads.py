@@ -133,7 +133,7 @@ def complete_file(request: AuthenticatedHttpRequest, draft_id: str, file_id: str
     except ValidationError as exc:
         return JsonResponse({'error': exc.messages[0]}, status=422)
 
-    return JsonResponse({'ok': True})
+    return JsonResponse({'ok': True, 'is_photo': services.album.is_photo(file)})
 
 
 @login_required
@@ -144,6 +144,27 @@ def remove_file(request: AuthenticatedHttpRequest, draft_id: str, file_id: str) 
     return JsonResponse({'ok': True})
 
 
+def resume_json(file: TransferFile, parts: list[dict], restarted: bool) -> dict:
+    """What the upload script needs to go on with a file (`services.resume_upload`), or to mark it as
+    done; the same for the three pages that upload."""
+    return {
+        'uploaded': file.uploaded,
+        'is_photo': services.album.is_photo(file),
+        'restarted': restarted,
+        'part_size_bytes': file.part_size_bytes,
+        'part_count': services.part_count_for(file),
+        'uploaded_parts': [
+            {
+                'part_number': p['PartNumber'],
+                'etag': p['ETag'],
+                'size': p['Size'],
+                'checksum_sha256': p.get('ChecksumSHA256', ''),
+            }
+            for p in parts
+        ],
+    }
+
+
 @login_required
 @require_POST
 def resume_file(request: AuthenticatedHttpRequest, draft_id: str, file_id: str) -> HttpResponse:
@@ -152,6 +173,7 @@ def resume_file(request: AuthenticatedHttpRequest, draft_id: str, file_id: str) 
     restarts the upload (a fresh upload id, no parts) if S3 no longer recognizes the old one --
     the bucket's lifecycle rule aborts an incomplete multipart upload after a day, so a sender who
     comes back later than that would otherwise get a permanent, unrecoverable error here.
+    `uploaded` is true when the file had finished after all (the answer to its completion was lost).
     """
     limited = ratelimit.hit_user(request.user, 'FT_UPLOAD_USER')
     if not limited.allowed:
@@ -159,31 +181,11 @@ def resume_file(request: AuthenticatedHttpRequest, draft_id: str, file_id: str) 
     file = _file(request, draft_id, file_id)
 
     try:
-        parts = services.list_uploaded_parts(file)
-        restarted = False
-    except services.UploadExpired:
-        file = services.restart_upload(file)
-        parts = []
-        restarted = True
+        file, parts, restarted = services.resume_upload(file)
     except ValidationError as exc:
         return JsonResponse({'error': exc.messages[0]}, status=422)
 
-    return JsonResponse(
-        {
-            'restarted': restarted,
-            'part_size_bytes': file.part_size_bytes,
-            'part_count': services.part_count_for(file),
-            'uploaded_parts': [
-                {
-                    'part_number': p['PartNumber'],
-                    'etag': p['ETag'],
-                    'size': p['Size'],
-                    'checksum_sha256': p.get('ChecksumSHA256', ''),
-                }
-                for p in parts
-            ],
-        }
-    )
+    return JsonResponse(resume_json(file, parts, restarted))
 
 
 @login_required

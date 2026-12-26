@@ -3086,10 +3086,16 @@ its parts never cross an untrusted network hop, so there's nothing for a checksu
   at a time (`PART_URL_BATCH_SIZE`) rather than for the whole file up front, so a later part's URL
   on a slow connection doesn't sit long enough to expire before it's used; the same batching (plus
   streaming the file a part at a time rather than holding it all in memory) applies to the CLI's
-  upload, below. A "paused" (not-yet-finished) row is silently left out of the transfer at send
-  time (`services.send.finalize_send`/`start_confirmation` only count `uploaded=True` files), so
+  upload, below. **At most 3 files upload at once** (the rest are listed as **Waiting** and are not on the server yet, so a
+  reload forgets them: the browser asks before leaving while any is waiting or uploading), and a 429 on add, parts, resume or complete is waited out (`Retry-After`, up to 3 times); a row that
+  still fails has **Retry**, which takes it up with the `File` in memory, never a second row (`test_file_transfer_upload_queue.py`).
+  Resuming goes through `services.uploads.resume_upload` on every page: a file that arrived with the wrong size starts over, and one
+  whose completion's answer was lost answers `uploaded: true`, so its row is marked done.
+  Only finished files are sent
+  (`services.send.finalize_send`/`start_confirmation` only count `uploaded=True` files), so
   the script asks for confirmation before letting the options form's htmx submit through
-  (`htmx:confirm`) whenever one exists. A problem with a file (a network error, a refused part, a failed
+  (`htmx:confirm`) while any file is waiting, uploading, failed or paused; it also waits for removals on their way (a failed one
+  stops the send) and refuses removals once the send has gone. A problem with a file (a network error, a refused part, a failed
   complete) is a `role="alert"` line on its own row, never an `alert()`; a network error also marks
   the row "Paused" and offers a "Choose the file" button to resume (`tests_e2e/test_file_transfer_upload.py`). The logged-in send page additionally has to solve
   identifying the *same draft* again across a reload -- `get_or_create_draft` deliberately never
@@ -3864,8 +3870,8 @@ download (the owner's decision), but it isn't one: no `DownloadEvent`, nothing a
   `apps/core/tests/test_sniff.py`, `tests_e2e/test_file_preview.py` (hint, keys, Markdown, downsized sample, "Preparing preview...", PDF pages,
   View full + one download in the database, the no-CORS fallback), AI cases FT-64, FT-65, FT-67 to FT-69 and ADM-64 (step 7).
 
-**Photo albums** (issue #491; **PR 1 of 5, "Processing": nothing is visible to a user**, and `FileTransferSettings.albums_enabled`
-is **off**). A send (signed in only; never anonymous, never a file request) can be a photo album: `services.album` (its docstring is the
+**Photo albums** (issue #491; **PR 2 of 5: the send page**, `FileTransferSettings.albums_enabled` is **off**, and recipients still see
+the ordinary download page). A send (signed in only; never anonymous, never a file request) can be a photo album: `services.album` (its docstring is the
 long version), `services/album_render.py`, `models/album_photo.py`, migration `0014`.
 - *Data.* `Transfer.is_album` (set on the **draft** with `album.set_album`, refused while the setting is off, once sent, anonymous or a
   request), `album_quality` (`both` | `low`), `album_sort` (`taken` | `name` | `manual`), `cover_file`, `derived_bytes`;
@@ -3900,11 +3906,30 @@ long version), `services/album_render.py`, `models/album_photo.py`, migration `0
 - *Deletion.* Removing a file takes its row and copies; ending a transfer deletes the prefix, marks the rows `deleted` (final: never built
   or queued again; an `unavailable` one keeps its verdict) and zeroes `derived_bytes` (what was read from the photo stays with the record);
   aborting a draft deletes the rows. Admin: read-only `AlbumPhotoAdmin`, no object keys.
-- *Still to come:* the send page (checkbox, warnings, thumbnails, order, cover, quality, location notice, dashboard, refusing an album with no
-  photos) in PR 2; the album page, full screen, photo info and links in PR 3; downloads, zips (`AlbumZip`, its purge job,
+- *Send page* (PR 2; `services/album_choices.py`, `views/album.py`, `static/file_transfer/js/album_send.js`, `partials/album_*.html`; the
+  mock is screen 1 of `docs/ui-design/mocks/photo-album.html`). All of it is absent while the setting is off, and a draft ticked before
+  that is unticked when the page opens. Each choice is saved on the draft as it is made, by JSON endpoints `/transfer/send/<draft>/album/`
+  (`toggle/`, `sort/`, `order/`, `cover/`, `quality/`, a GET of the album, `thumb/<file>/`): owner's draft only (else 404), a refusal is a
+  422 `{"error"}`, every change answers the album. Limits `FT_ALBUM_TOGGLE_USER`, `_EDIT_USER`, `_STATE_USER`, `_THUMB_USER`.
+- *Order and cover.* `album_choices.ordered_photos(transfer, sort=None)` is the one place the order is decided (`taken`: undated last, then
+  name; `name`: ignoring case, numbers as numbers; `manual`: `position`). Choosing Manual writes the order shown into the positions, a
+  moved photo does the same (`set_order`: strangers ignored, unlisted photos after the listed, no ties), a later upload goes last.
+  `cover_photo`: `cover_file` while it is in the album, else the first that can be shown. A `failed` photo is "preparing" until its attempts are spent, then "No preview".
+- *Sending.* The form carries whether the page shows an album and its quality (`SendOptions.album`, `album_quality`; `None`, the JWT API,
+  checks neither): `check_sending` refuses a stale tab, an album while the setting is off and one with no photo. **Low res only stores no
+  `max_downloads`**, and `set_max_downloads` refuses one. The page's script waits for pending saves (not background reads, unless out
+  of sync; "Saving..." on the button; each call gives up after 15 s) and doesn't send if one failed. **A failed "what recipients can
+  download" save** keeps its message by the radios and holds Send until one is chosen again (the one shown counts); other failures
+  keep a message until that choice saves. A sort chosen right after an arrow-key move wins over it (Manual keeps the move). "You can
+  send now" shows only once every file is uploaded, and the location notice says when photos are still being checked.
+  (`resumable_upload.js`'s hooks are `beforeSubmit`, `onChange`, `onWaiting` and `removeFiles`, unused by the anonymous and request pages.)
+- *Dashboard and sent page:* `{{ transfer|album_summary }}` (photos, other files, what recipients can download, both sizes), counted from
+  the prefetched files. `allows_originals(transfer)` says whether a transfer's originals may be had; only max downloads asks it so far.
+- *Still to come:* the album page, full screen, photo info and links in PR 3; downloads, zips (`AlbumZip`, its purge job,
   `DownloadEvent.photo_count`), counting and low-res only in PR 4; the email cover, API and CLI, data export, Costs wording, Privacy Policy and
   website, then switching it on, in PR 5.
-- Tests: `tests/test_album.py`, `test_album_render.py` (images made by `album_images.py`); AI case ADM-86.
+- Tests: `tests/test_album.py`, `test_album_render.py` (images made by `album_images.py`), `test_album_send.py`, the Playwright
+  `tests_e2e/test_photo_album_send.py`; AI cases ADM-86 and FT-77.
 
 **Recipients are optional** (issue #310) for the logged-in send flow: the web form (`Recipients (optional)`, not `required`), `SendOptions.recipients`
 (default empty; `validate_send_options` no longer refuses an empty list), `POST /api/ft/transfers/{id}/send` (`recipients` defaults to `[]`,

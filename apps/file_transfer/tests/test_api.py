@@ -486,6 +486,30 @@ def test_resume_restarts_an_expired_upload(client, draft_transfer, auth_headers,
     assert file.upload_id != old_upload_id
 
 
+@pytest.mark.parametrize('finished', [True, False])
+def test_resume_without_an_upload_in_progress(
+    client, draft_transfer, auth_headers, fake_storage, finished
+):
+    """A finished file is still refused; one whose size was wrong starts over."""
+    added = _post(
+        client,
+        f'/api/ft/transfers/{draft_transfer.id}/files/',
+        {'name': 'a.bin', 'size': 10},
+        auth_headers,
+    ).json()
+    TransferFile.objects.filter(id=added['file_id']).update(upload_id='', uploaded=finished)
+
+    response = _post(
+        client,
+        f'/api/ft/transfers/{draft_transfer.id}/files/{added["file_id"]}/resume/',
+        {},
+        auth_headers,
+    )
+
+    assert response.status_code == (400 if finished else 200)
+    assert finished or response.json()['restarted'] is True
+
+
 def test_remove_file(client, draft_transfer, auth_headers, fake_storage):
     added = _post(
         client,

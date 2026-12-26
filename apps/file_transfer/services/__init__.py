@@ -1,5 +1,6 @@
 from . import (
     album,
+    album_choices,
     anon_limits,
     blocklist,
     limits,
@@ -82,6 +83,7 @@ from .uploads import (
     remove_file,
     rename_file,
     restart_upload,
+    resume_upload,
 )
 from .zip import ensure_zip_build_started
 
@@ -96,6 +98,7 @@ __all__ = [
     'add_file',
     'add_recipients',
     'album',
+    'album_choices',
     'charge_recipient_emails',
     'anon_limits',
     'anonymous_expiry_choices',
@@ -156,6 +159,7 @@ __all__ = [
     'resend_recipient_email',
     'resolve_expiry',
     'restart_upload',
+    'resume_upload',
     'set_cookie',
     'set_album',
     'set_details',

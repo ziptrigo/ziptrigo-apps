@@ -14,6 +14,7 @@ from django.utils.safestring import SafeString, mark_safe
 from apps.core.markdown import render
 
 from ..models import Transfer, UploadAudience
+from ..services import album_choices
 from ..services.limits import MAX_MESSAGE_LENGTH, TITLE_MAX_LENGTH
 
 logger = logging.getLogger(__name__)
@@ -39,6 +40,12 @@ def gb_input(num_bytes: int | None) -> str:
         return ''
     gb = math.ceil(num_bytes / 1024**3 * 100) / 100
     return f'{gb:.2f}'.rstrip('0').rstrip('.')
+
+
+@register.filter
+def album_summary(transfer: Transfer) -> album_choices.AlbumSummary | None:
+    """What a sent photo album holds (issue #491); `None` for any other transfer."""
+    return album_choices.summary(transfer)
 
 
 @register.simple_tag

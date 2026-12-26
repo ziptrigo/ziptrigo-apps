@@ -36,6 +36,9 @@
                 ({{ transfer.downloads_remaining }} left){% endif %}
                 &middot; Credits charged: {{ transfer.credits_charged }}
             </p>
+            {% with album=transfer|album_summary %}{% if album %}
+            {% include 'file_transfer/partials/album_summary.html' with sizes=transfer.is_ended|yesno:',1' %}
+            {% endif %}{% endwith %}
         </div>
 
         {% if not transfer.is_ended %}
@@ -155,11 +158,17 @@
                 {% include 'core/components/date_picker.html' with name='expiry_date' value=transfer.expires_at|date:'Y-m-d' min=today_iso %}
             </div>
             </div>
+            {% if transfer.is_album and transfer.album_quality == 'low' %}
+            <p class="text-xs text-gray-500 dark:text-gray-400" data-no-max-downloads>
+                Max downloads: low res downloads are not counted, so there is nothing to limit.
+            </p>
+            {% else %}
             <label class="block text-xs text-gray-500 dark:text-gray-400">
                 Max downloads (blank = uncapped)
                 <input type="number" min="1" name="max_downloads" value="{{ transfer.max_downloads|default_if_none:'' }}"
                        class="mt-1 block w-full text-sm rounded-lg border-gray-300 dark:bg-gray-700 dark:border-gray-600">
             </label>
+            {% endif %}
             <div class="text-xs text-gray-500 dark:text-gray-400">
                 <label for="password-{{ transfer.id }}" class="block mb-1">Password ({% if transfer.password_hash %}set{% else %}none{% endif %}; leave blank to keep it unchanged)</label>
                 {% include 'file_transfer/partials/password_field.html' with field=None uid=transfer.id %}

@@ -46,6 +46,10 @@ class SendOptionsForm(StyledFormMixin, forms.Form):
     max_downloads = forms.IntegerField(required=False, min_value=1)
     password = forms.CharField(required=False, widget=forms.PasswordInput(render_value=True))
     notify_on_download = forms.BooleanField(required=False, initial=True)
+    # The photo album the page shows (issue #491), in hidden inputs its script keeps: the choices
+    # themselves are saved on the draft as they are made.
+    album = forms.BooleanField(required=False)
+    album_quality = forms.CharField(required=False)
 
     def clean_recipients(self) -> list[str]:
         return parse_email_list(self.cleaned_data['recipients'])
@@ -71,4 +75,6 @@ class SendOptionsForm(StyledFormMixin, forms.Form):
             max_downloads=data.get('max_downloads'),
             password=data.get('password', ''),
             notify_on_download=data.get('notify_on_download', True),
+            album=data.get('album', False),
+            album_quality=data.get('album_quality') or None,
         )

@@ -368,6 +368,27 @@ def restart_upload(file: TransferFile, *, storage: S3Storage | None = None) -> T
     return file
 
 
+def resume_upload(
+    file: TransferFile, *, storage: S3Storage | None = None
+) -> tuple[TransferFile, list[dict], bool]:
+    """Where an interrupted upload stands: `(file, parts, restarted)`, the parts S3 already has.
+    One that can't go on (S3 forgot it, or the file arrived with the wrong size, which cleared its
+    upload id) is started over. The file may turn out to be `uploaded`: the answer to its completion
+    was lost, or another tab finished it; there is nothing to send then.
+
+    Raises:
+        ValidationError: S3 could not be asked, see `list_uploaded_parts`.
+    """
+    if file.uploaded:
+        return file, [], False
+    if not file.upload_id:
+        return restart_upload(file, storage=storage), [], True
+    try:
+        return file, list_uploaded_parts(file, storage=storage), False
+    except UploadExpired:
+        return restart_upload(file, storage=storage), [], True
+
+
 def remove_file(file: TransferFile, *, storage: S3Storage | None = None) -> None:
     """Remove a file from a draft transfer: abort its multipart upload (if still in progress),
     delete its object from S3 (if the upload had completed), then drop the row."""

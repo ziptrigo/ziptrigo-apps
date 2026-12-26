@@ -23,6 +23,7 @@ from ..forms import SendOptionsForm, add_service_errors
 from ..models import FileTransferSettings, Transfer, TransferStatus
 from ..services.blocklist import is_blocked
 from ..services.storage import PART_SIZE_BYTES
+from .album import state_json
 
 
 def _files_for_hydration(transfer: Transfer) -> list[dict]:
@@ -35,6 +36,7 @@ def _files_for_hydration(transfer: Transfer) -> list[dict]:
             'size': file.size,
             'uploaded': file.uploaded,
             'client_last_modified': file.client_last_modified,
+            'is_photo': services.album.is_photo(file),
         }
         for file in transfer.files.all()
     ]
@@ -74,9 +76,14 @@ def send_page(request: AuthenticatedHttpRequest) -> HttpResponse:
             draft = None
     if draft is None:
         draft = services.get_or_create_draft(request.user)
+    settings_row = FileTransferSettings.load()
+    if draft.is_album and not settings_row.albums_enabled:
+        # Ticked before albums were switched off: the page has no box to untick.
+        services.set_album(draft, False)
     context = {
         'draft_id': str(draft.id),
-        'settings': FileTransferSettings.load(),
+        'settings': settings_row,
+        'album_state': state_json(draft) if settings_row.albums_enabled else None,
         'form': SendOptionsForm(),
         'part_size_bytes': PART_SIZE_BYTES,
         'balance': get_balance(request.user),

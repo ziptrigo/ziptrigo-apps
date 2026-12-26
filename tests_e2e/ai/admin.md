@@ -1434,14 +1434,14 @@ settings page covers To-do too (issue #403).
 
 ### ADM-86 Photo albums: the switch, album photos and their job
 
-**Purpose:** staff can switch photo albums on and see what was made of each photo, read-only and without storage keys (issue #491, PR 1: processing only, nothing on the site shows an album yet).
+**Purpose:** staff can switch photo albums on and see what was made of each photo, read-only and without storage keys (issue #491; the send page is FT-77, and recipients see no album yet).
 **Preconditions:** Session A (`qa.admin`), Session B (`qa.user`); the real services (not `--fakes`); a JPEG photo and a text file on the testing machine.
 
 | # | Action | Expected result |
 |---|---|---|
-| 1 | `/admin/file_transfer/filetransfersettings/1/change/`. | "Albums enabled" is unticked, with "Whether signed-in senders can send a transfer as a photo album. Off stops new ones; albums already made are unaffected." Tick it; Save. |
-| 2 | Session B: `/transfer/send/`, choose the photo and the text file; wait until both show as uploaded. **Don't** click Send. | The page is as before: nothing about albums. |
-| 3 | (shell step) `python tests_e2e/ai/manage.py shell -c "from apps.file_transfer.models import Transfer; from apps.file_transfer.services import set_album; set_album(Transfer.objects.filter(owner__email='qa.user@example.com', status='draft').latest('created_at'), True)"` | No output, no error. |
+| 1 | `/admin/file_transfer/filetransfersettings/1/change/`. | "Albums enabled" is unticked, with "Photo albums aren't finished: keep this off. Recipients still get the ordinary download page, and "low res only" is not enforced. When on, signed-in senders can send a transfer as a photo album." Tick it; Save. |
+| 2 | Session B: `/transfer/send/`, choose the photo and the text file; wait until both show as uploaded. **Don't** click Send. | A **Photo album** box, unticked. |
+| 3 | Tick **Photo album**. | The photo's thumbnail appears once prepared, and the text file is warned about (FT-77). |
 | 4 | `/admin/file_transfer/albumphoto/`. | One row (the photo, not the text file): File, Transfer (a link), Status **Ready**, Attempts 1, Has location, Thumb bytes and Low bytes above 0. Filters by Status and Has location; search by file name. No "Add" button, no actions. |
 | 5 | Open the row. | Read-only (no Save or Delete): Width and Height of the original, Taken at (empty, or the photo's own date and time as `YYYY-MM-DDTHH:MM:SS`), Info (camera, lens, exposure; no serial number, no coordinates), Queued at empty. No object key and no `.webp` anywhere on the page. |
 | 6 | Open the transfer by the link. | **Is album** ticked, **Album quality** Low and high res, **Album sort** Date taken, **Derived bytes** the sum of Thumb bytes and Low bytes; the Transfer files inline shows **Photo type** `image/jpeg` for the photo and empty for the text file. |

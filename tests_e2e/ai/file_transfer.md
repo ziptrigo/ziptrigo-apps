@@ -44,6 +44,9 @@ The `apps/file_transfer` web UI, against the real local S3 (Floci) and real emai
 - the transfers, requests and download log in "Download your data" (metadata only, no files: FT-74);
 - the sender **viewing the recipients' page** from the dashboard and the sent page, uncounted (issue #437: FT-75);
 - **editing** a sent transfer's title and message, and the password box's show / hide eye (FT-76);
+- **photo albums** on the send page: the suggestion, the warnings, order, cover, what recipients can download, sending and the
+  dashboard row (issue #491: FT-77; switched off by default);
+- **many files at once**: three upload at a time and Send asks about unfinished ones (FT-78);
 - access control (logged out, another user's transfer), phone width and dark mode.
 
 Out of scope here (see the end of the file): rate limits, the admin moderation tools (takedown,
@@ -1465,6 +1468,42 @@ Some **bold** text, a [link](https://example.com) and <script>document.title='PW
 | 10 | Disable the transfer, then edit its title. | Saved (a disabled transfer can be edited). A transfer on hold for abuse review, or ended, has no **Manage** button. |
 | 11 | With the form open, hold the transfer from another window (ADM-24), then **Save changes**. | The row is redrawn with "This transfer is on hold pending review and cannot be changed right now." and no **Manage**; nothing changed. |
 | 12 | With the sender on the block list (ADM-25), edit the title of an active send, and the title of a request in its **Settings**. | "Sorry, you can't send transfers at this time" both times; nothing changed. Saving the request's settings with its title and message untouched works. |
+
+### FT-77 Photo albums on the send page
+
+**Purpose:** a sender can make a send a photo album, arrange it and send it (issue #491). Recipients still get the ordinary
+download page: the album page isn't built yet.
+**Preconditions:** Session A (`qa.admin`), Session B (`qa.user`, with credits); three small JPEG photos named `b.jpg`, `a.jpg`,
+`c.jpg` with no date taken, and a text file `notes.txt`, on the testing machine. At the end, untick "Albums enabled" again.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Session B: `/transfer/send/`. | No **Photo album** box anywhere (the setting is off). |
+| 2 | Session A: `/admin/file_transfer/filetransfersettings/1/change/`, tick "Albums enabled", Save. Session B: reload, add the three photos. | A **Photo album** box, unticked. A line: "All 3 files are photos. Send them as a photo album?" with **Make it an album** and **No, thanks**. |
+| 3 | Click **Make it an album**. | The box is ticked and focused, the file list closes to "3 files". Below: "3 photos", **Order** (Date taken selected), thumbnails `a`, `b`, `c` each with a handle and a star, `a` marked **Cover**; "Recipients can download" (Low and high res selected). The button reads **Send album**; under Max downloads: "Only high res downloads count. A zip counts as one." |
+| 4 | Add `notes.txt`. | An amber box: "1 file is not a photo and won't be shown in the album." "It is only included when someone downloads all the originals.", `notes.txt`, **Remove these files**. |
+| 5 | Pick **Low res only**. | The box now says "With low res only, it won't be sent to recipients." Max downloads is disabled, "Low res downloads are not counted, so there is nothing to limit." |
+| 6 | Tab to the handle of `a.jpg` and press the Right arrow. | `a` moves after `b`, the handle keeps the focus, **Manual** is selected. |
+| 7 | Click the star of `c.jpg`, then reload the page. | Ticked, Manual, order `b`, `a`, `c`, `c` marked Cover, Low res only: all kept. |
+| 8 | Drag `c`'s thumbnail onto `b`'s. | `c` moves first; still Manual. |
+| 9 | Click **Remove these files**, then add `notes.txt` again. | The box goes and comes back. |
+| 10 | In a second tab open the same address (`?resume=...`), pick **Low and high res** there, then click **Send album** in the first tab. | A red box: "The photo album choices changed in another tab. Reload the page and try again." Nothing is sent. |
+| 11 | Reload the first tab, pick **Low res only**, click **Send album**. | The sent page shows "Photo album · 3 photos · 1 other file · Recipients can download low res only", "Files: ... · Photo copies: ...". |
+| 12 | `/transfer/`, **Manage** on the row. | The row shows the same summary. Instead of the Max downloads box: "Max downloads: low res downloads are not counted, so there is nothing to limit." **Save** still changes the expiry. |
+| 13 | New send: add only `notes.txt`, tick **Photo album**, click **Send album**. | "There are no photos to show. Add some, or untick Photo album." and, in the red box, "There are no photos in this album. Add some, or untick Photo album to send these files." Nothing is sent. |
+| 14 | New send: add two photos, click **No, thanks**, reload. | The suggestion stays away; the box still works. |
+| 15 | Tick **Photo album**, set DevTools to Offline, pick **Low res only**, go online, click **Send album**. | Under the radios: "Your choice of what recipients can download wasn't saved. Choose again before sending." Nothing is sent. Click the radio shown: the message goes and **Send album** works. |
+
+### FT-78 Many files at once, and sending before they finish
+
+**Purpose:** a large selection uploads a few files at a time, and nothing unfinished is left out without asking.
+**Preconditions:** Session B (`qa.user`); ten files of a few MB each; DevTools network throttling (slow) available.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | `/transfer/send/`, throttle the network, add all ten files. | Three rows show progress, the other seven **Waiting**. A waiting row can be removed (bin) and never appears on the server. |
+| 2 | When one file has finished, click **Send**, then **Cancel** in the dialog. | "Some files haven't finished uploading and will be left out of this transfer. Send anyway?" Nothing is sent. |
+| 3 | Remove the throttle and wait. | Every row ends with a green check; no row says **Failed**, and no name appears twice. |
 
 ## Out of scope
 

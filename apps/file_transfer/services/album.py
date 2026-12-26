@@ -152,6 +152,11 @@ def thumb_key(transfer_id: object, file_id: object) -> str:
     return f'{photo_prefix(transfer_id, file_id)}thumb.webp'
 
 
+def is_photo(file: TransferFile) -> bool:
+    """Whether an album shows this file: what its first bytes say, never its name."""
+    return file.photo_type in PHOTO_TYPES
+
+
 # -- Rows and billing (the caller holds the transfer's row lock) ----------------------------------
 
 

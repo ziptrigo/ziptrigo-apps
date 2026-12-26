@@ -1,0 +1,20 @@
+{% comment %}The send page's "Photo album" box and its suggestion (issue #491), in the Files card. `album_send.js`
+   works them; without it the box stays disabled.{% endcomment %}
+<div id="album-suggestion" hidden>
+    <div class="mt-4 flex flex-wrap items-center gap-3 rounded-lg border border-sage-200 dark:border-sage-700 bg-sage-50 dark:bg-sage-900/40 px-3 py-2 text-sm text-sage-800 dark:text-sage-100">
+        <p class="min-w-0 flex-1 basis-64"><i class="fas fa-images mr-1.5" aria-hidden="true"></i><span id="album-suggestion-text"></span></p>
+        <button type="button" id="album-suggestion-accept"
+                class="btn rounded-lg border border-sage-300 dark:border-sage-600 bg-white dark:bg-gray-800 hover:bg-sage-50 dark:hover:bg-gray-700 px-3 py-1.5 text-sm text-sage-800 dark:text-sage-100 whitespace-nowrap">Make it an album</button>
+        <button type="button" id="album-suggestion-dismiss" class="btn rounded-lg px-2 py-1.5 text-sm hover:underline">No, thanks</button>
+    </div>
+</div>
+<div class="mt-4 border-t border-gray-200 dark:border-gray-700 pt-4">
+    <label class="flex items-start gap-3">
+        <input type="checkbox" id="album-on" class="mt-0.5 h-4 w-4 rounded" aria-describedby="album-help" disabled>
+        <span>
+            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Photo album</span>
+            <span id="album-help" class="block text-xs text-gray-500 dark:text-gray-400">Recipients browse the photos full screen and choose which ones to download.</span>
+        </span>
+    </label>
+    <p id="album-error" role="alert" class="mt-2 text-sm text-red-600 dark:text-red-400"></p>
+</div>

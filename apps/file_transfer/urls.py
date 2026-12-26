@@ -38,6 +38,18 @@ urlpatterns = [
         views.resume_file,
         name='send-resume-file',
     ),
+    # The draft's photo album (issue #491): the sender's choices, saved as they are made.
+    path('send/<uuid:draft_id>/album/', views.album_state, name='send-album'),
+    path('send/<uuid:draft_id>/album/toggle/', views.album_toggle, name='send-album-toggle'),
+    path('send/<uuid:draft_id>/album/sort/', views.album_sort, name='send-album-sort'),
+    path('send/<uuid:draft_id>/album/order/', views.album_order, name='send-album-order'),
+    path('send/<uuid:draft_id>/album/cover/', views.album_cover, name='send-album-cover'),
+    path('send/<uuid:draft_id>/album/quality/', views.album_quality, name='send-album-quality'),
+    path(
+        'send/<uuid:draft_id>/album/thumb/<uuid:file_id>/',
+        views.album_thumbnail,
+        name='send-album-thumb',
+    ),
     # The Markdown message's live preview (issue #356).
     path('message/preview/', views.message_preview, name='message-preview'),
     path('send/<uuid:draft_id>/submit/', views.send_submit, name='send-submit'),

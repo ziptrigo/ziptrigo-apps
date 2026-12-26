@@ -101,14 +101,11 @@ def resume_file(request, transfer_id: UUID, file_id: UUID):
     file = _file(request, transfer_id, file_id)
 
     try:
-        parts = services.list_uploaded_parts(file)
-        restarted = False
-    except services.UploadExpired:
-        file = services.restart_upload(file)
-        parts = []
-        restarted = True
+        file, parts, restarted = services.resume_upload(file)
     except ValidationError as exc:
         raise HttpError(400, exc.messages[0])
+    if file.uploaded:
+        raise HttpError(400, 'File has no upload in progress.')
 
     return {
         'restarted': restarted,

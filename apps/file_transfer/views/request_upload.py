@@ -27,7 +27,7 @@ from ..services.blocklist import BlockedSenderError
 from ..services.request_access import Access, check_access
 from ..services.request_uploader import Uploader, identify, remember_name
 from .types import PublicHttpRequest
-from .uploads import parse_parts
+from .uploads import parse_parts, resume_json
 
 
 def _json_body(request: PublicHttpRequest) -> dict:
@@ -171,22 +171,7 @@ def resume_file(request: PublicHttpRequest, slug: str, file_id: str) -> HttpResp
     except ValidationError as exc:
         return _refused(exc)
 
-    return JsonResponse(
-        {
-            'restarted': restarted,
-            'part_size_bytes': file.part_size_bytes,
-            'part_count': services.part_count_for(file),
-            'uploaded_parts': [
-                {
-                    'part_number': p['PartNumber'],
-                    'etag': p['ETag'],
-                    'size': p['Size'],
-                    'checksum_sha256': p.get('ChecksumSHA256', ''),
-                }
-                for p in parts
-            ],
-        }
-    )
+    return JsonResponse(resume_json(file, parts, restarted))
 
 
 @require_POST

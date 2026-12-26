@@ -12,7 +12,7 @@ from django.utils import timezone
 from apps.billing.services import InsufficientCreditsError, get_balance
 
 from ..models import FileTransferSettings, Transfer, TransferRecipient, TransferStatus
-from . import album, limits
+from . import album, album_choices, limits
 from .blocklist import check_not_blocked
 from .emails import send_sender_copy, send_transfer_notification
 from .expiry_choices import resolve_expiry
@@ -32,6 +32,10 @@ class SendOptions:
     max_downloads: int | None = None
     password: str = ''
     notify_on_download: bool = True
+    #: Whether the page sending shows a photo album, and what it shows recipients may download:
+    #: a draft that says otherwise is refused (a stale tab). `None` checks neither.
+    album: bool | None = None
+    album_quality: str | None = None
 
 
 def validate_send_options(options: SendOptions, settings_row: FileTransferSettings) -> list[str]:
@@ -57,8 +61,9 @@ def finalize_send(transfer: Transfer, options: SendOptions, *, ip: str | None = 
     recipients: the sender still gets their own copy, with the link).
 
     Raises:
-        ValidationError: an option is invalid, no files have finished uploading, or the owner's
-            balance is below the 1-credit minimum.
+        ValidationError: an option is invalid, no files have finished uploading, the owner's
+            balance is below the 1-credit minimum, or it is a photo album that
+            `album_choices.check_sending` refuses.
         blocklist.BlockedSenderError: the owner's email (or, if the caller passes `ip`, the
             client IP) is on the block list (issue #59) -- a belt-and-suspenders re-check
             alongside `views.send.send_page`'s own check at draft creation, in case the owner was
@@ -99,6 +104,16 @@ def finalize_send(transfer: Transfer, options: SendOptions, *, ip: str | None = 
         locked.password_hash = hash_password(options.password) if options.password else ''
         locked.notify_on_download = options.notify_on_download
         files = list(locked.files.filter(uploaded=True))
+        album_choices.check_sending(
+            locked,
+            files,
+            expected=options.album,
+            expected_quality=options.album_quality,
+            enabled=settings_row.albums_enabled,
+        )
+        if not album_choices.allows_originals(locked):
+            # Only high res downloads count, and there are none.
+            locked.max_downloads = None
         locked.size_bytes = sum(f.size for f in files)
         if locked.is_album:
             # The album holds the very files `size_bytes` counts (issue #491).

@@ -1,0 +1,11 @@
+{% comment %}What a sent photo album holds (issue #491): `album` is `transfer|album_summary`, `sizes` whether to show
+   what is stored (not once the transfer has ended).{% endcomment %}
+<div class="text-xs text-gray-500 dark:text-gray-400 mt-1" data-album-summary>
+    <p>
+        <i class="fas fa-images mr-1" aria-hidden="true"></i>Photo album
+        &middot; {{ album.photos }} photo{{ album.photos|pluralize }}{% if album.others %}
+        &middot; {{ album.others }} other file{{ album.others|pluralize }}{% endif %}
+        &middot; Recipients can download {% if album.low_only %}low res only{% else %}low and high res{% endif %}
+    </p>
+    {% if sizes %}<p class="mt-0.5">Files: {{ album.files_bytes|filesizeformat }} &middot; Photo copies: {{ album.copies_bytes|filesizeformat }}</p>{% endif %}
+</div>

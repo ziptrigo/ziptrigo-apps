@@ -804,6 +804,17 @@ RATELIMIT_RULES: dict[str, tuple[int, int]] = {
     # handful of addresses per transfer. How many go to *one* address is bounded separately, by
     # the resend cooldown (`services.actions.RESEND_COOLDOWN`).
     'FT_RECIPIENT_EMAIL_USER': (30, 60 * 60),
+    # -- file_transfer: a draft's photo album (issue #491), all per user --
+    # Ticking and unticking the box. Strict: unticking and ticking again gives the photos whose
+    # copies failed a new set of builds, and nobody changes their mind more often than this.
+    'FT_ALBUM_TOGGLE_USER': (12, 10 * 60),
+    # The order, the cover and what recipients can download. A burst of arrow keys is one call.
+    'FT_ALBUM_EDIT_USER': (120, 60),
+    # What the page asks while photos are prepared and after each batch of uploads; it backs off
+    # from every 2 seconds, so a few tabs fit.
+    'FT_ALBUM_STATE_USER': (120, 60),
+    # Loose: the grid holds up to a hundred thumbnails, and reloads ask for them again.
+    'FT_ALBUM_THUMB_USER': (600, 60),
     # -- file_transfer: public download page (`/t/<slug>/`) --
     'FT_DOWNLOAD_IP': (120, 60),
     # File previews (issue #311, `/t/<slug>/preview/<file id>/`), per IP, charged like the
