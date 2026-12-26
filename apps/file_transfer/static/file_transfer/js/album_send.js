@@ -215,7 +215,7 @@ function initAlbumSend(options) {
         const read = new Set(photos.map(function (p) { return p.id; }));
         files.forEach(function (f) {
             if (f.uploaded && f.isPhoto && !read.has(f.id)) {
-                photos.push({ id: f.id, name: f.name, state: 'preparing', thumb: null });
+                photos.push({ id: f.id, name: f.name, state: 'preparing' });
             }
         });
         return photos;
@@ -314,13 +314,14 @@ function initAlbumSend(options) {
     }
 
     function drawPicture(tile, photo) {
-        const signature = JSON.stringify([photo.state, photo.thumb, photo.name]);
+        const signature = JSON.stringify([photo.state, photo.name]);
         if (tile.shown === signature) return;
         tile.shown = signature;
         tile.picture.textContent = '';
         if (photo.state === 'ready') {
             const img = element('img', 'h-full w-full object-cover');
-            img.src = photo.thumb;
+            img.src = '/transfer/send/' + encodeURIComponent(options.draftId)
+                + '/album/thumb/' + encodeURIComponent(photo.id) + '/';
             img.alt = photo.name;
             img.loading = 'lazy';
             img.draggable = false;

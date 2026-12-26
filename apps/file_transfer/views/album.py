@@ -13,7 +13,6 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404
-from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 
 from apps.accounts.http import AuthenticatedHttpRequest
@@ -49,9 +48,6 @@ def state_json(draft: Transfer) -> dict:
                 'id': str(tile.file_id),
                 'name': tile.name,
                 'state': tile.state,
-                'thumb': reverse('file_transfer:send-album-thumb', args=[draft.id, tile.file_id])
-                if tile.state == 'ready'
-                else None,
             }
             for tile in state.photos
         ],

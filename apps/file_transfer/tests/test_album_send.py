@@ -305,8 +305,6 @@ class TestEndpoints:
         assert data['cover'] == str(second.pk)
         data = _post(web, 'send-album-quality', draft, {'quality': 'low'}).json()
         assert data['quality'] == 'low'
-        assert data['photos'][0]['thumb'] == _url('send-album-thumb', draft.pk, first.pk)
-        assert data['photos'][1]['thumb'] is None
 
         assert web.get(_url('send-album', draft.pk)).json() == data
         data = _post(web, 'send-album-toggle', draft, {'on': False}).json()
