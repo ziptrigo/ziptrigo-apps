@@ -178,6 +178,15 @@ class TestPassword:
         assert right['Location'] == _page(sent_album, photo)
         assert client.get(_copies(sent_album)[1]).status_code == 302
 
+    def test_a_visitor_already_let_in_is_not_checked_again(self, client, sent_album):
+        # The password was entered in another tab.
+        _lock(sent_album)
+        photo = _photo(sent_album, 'a-dunes.jpg').pk
+        action = f'{reverse("t:unlock", args=[sent_album.slug])}?photo={photo}'
+        client.post(action, {'password': 'sesame'})
+        again = client.post(action, {'password': 'wrong'})
+        assert (again.status_code, again['Location']) == (302, _page(sent_album, photo))
+
     @pytest.mark.parametrize('photo', ['', 'x', '"><script>', '//evil.example'])
     def test_a_photo_that_is_no_id_is_dropped(self, client, sent_album, photo):
         _lock(sent_album)
@@ -211,6 +220,12 @@ class TestState:
         assert [p['id'] for p in body['photos']] == [beach, dunes]
         assert body['orders'] == {'taken': [beach, dunes], 'name': [dunes, beach]}
         assert body['cover'] == beach
+
+    def test_a_cover_that_cant_be_shown_gives_way(self, client, sent_album):
+        bad = _file(sent_album, 'bad.jpg', status=AlbumPhotoStatus.UNAVAILABLE)
+        Transfer.objects.filter(pk=sent_album.pk).update(cover_file=bad)
+        body, photos = self._photos(client, sent_album)
+        assert body['cover'] == photos['b-beach.jpg']['id']
 
     def test_states(self, client, sent_album):
         _file(sent_album, 'wait.jpg', status=AlbumPhotoStatus.PENDING)

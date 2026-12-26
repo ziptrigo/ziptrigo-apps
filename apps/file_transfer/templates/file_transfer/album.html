@@ -34,7 +34,7 @@
 {{ album|json_script:"album-data" }}
 <script src="{% static 'file_transfer/js/album_viewer.js' %}"></script>
 <script src="{% static 'file_transfer/js/album.js' %}"></script>
-<div x-data="photoAlbum" data-photo="{{ asked_photo }}" @keydown.window="keys($event)">
+<div x-data="photoAlbum" data-base="{% url 't:download' transfer.slug %}" data-photo="{{ asked_photo }}" @keydown.window="keys($event)">
     <div class="container mx-auto px-4 py-6 max-w-6xl" :inert="open !== null">
         {% include 'file_transfer/partials/owner_banner.html' %}
         <section class="relative overflow-hidden rounded-xl bg-gray-900 text-white">

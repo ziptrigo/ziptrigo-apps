@@ -235,6 +235,14 @@ def unlock(request: PublicHttpRequest, slug: str) -> HttpResponse:
     if transfer is None or not services.is_available(transfer):
         return _unavailable(request)
 
+    photo = _asked_photo(request) if transfer.is_album else ''
+    page = reverse('t:download', args=[slug]) + (f'?photo={photo}' if photo else '')
+    if services.requires_password(transfer) and services.is_unlocked_in_session(
+        request.session, transfer.id, transfer.password_hash
+    ):
+        # Entered in another tab meanwhile: nothing left to check.
+        return redirect(page)
+
     # Per-IP (strict, every attempt counts) and per-transfer (looser, counts only wrong
     # passwords -- issue #53 code review) so brute-forcing one transfer's password is throttled
     # even from many IPs, one IP can't brute-force many transfers unchecked, and a third party who
@@ -260,8 +268,7 @@ def unlock(request: PublicHttpRequest, slug: str) -> HttpResponse:
     form = DownloadPasswordForm(request.POST)
     if form.is_valid() and services.check_password(transfer, form.cleaned_data['password']):
         services.unlock_in_session(request.session, transfer.id, transfer.password_hash)
-        photo = _asked_photo(request) if transfer.is_album else ''
-        return redirect(reverse('t:download', args=[slug]) + (f'?photo={photo}' if photo else ''))
+        return redirect(page)
 
     # Record this as a failed attempt against the looser per-transfer ceiling *after* the check
     # above -- never before it, and never for a right password (see the comment above `hit_ip`).

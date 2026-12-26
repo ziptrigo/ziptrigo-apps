@@ -11,11 +11,13 @@ document.addEventListener('alpine:init', function () {
     const POLL_MOST_MS = 30000;
     // Asking gives up after this long with no photo finished.
     const POLL_GIVE_UP_MS = 30 * 60 * 1000;
-    const RETRY_MS = 3000;
+    // The waits before a thumbnail that failed is asked for again.
+    const RETRY_MS = [3000, 15000];
 
     Alpine.data('photoAlbum', function () {
         const data = JSON.parse(document.getElementById('album-data').textContent);
-        const base = window.location.pathname;
+        let base = '';
+        let retries = 0;
         let pollTimer = null;
         let pollDelay = POLL_FIRST_MS;
         let progressAt = Date.now();
@@ -27,10 +29,20 @@ document.addEventListener('alpine:init', function () {
             notice: '',
 
             init() {
+                // Not the page's address: a wrong password is answered at another one.
+                base = this.$root.dataset.base;
                 this.orders = Object.assign({ sender: data.photos.map((p) => p.id) }, data.orders);
                 document.addEventListener('visibilitychange', () => {
                     if (document.hidden) window.clearTimeout(pollTimer);
-                    else this.poll();
+                    else {
+                        // The time away doesn't count as time without progress.
+                        progressAt = Date.now();
+                        pollDelay = POLL_FIRST_MS;
+                        this.poll();
+                    }
+                });
+                window.addEventListener('online', () => {
+                    this.photos.filter((p) => p.lost).forEach((p) => this.thumbAgain(p));
                 });
                 this.poll();
                 this.startViewer(base, this.$root.dataset.photo);
@@ -54,17 +66,31 @@ document.addEventListener('alpine:init', function () {
                 this.photos = this.photos.slice().sort((a, b) => place.get(a.id) - place.get(b.id));
             },
 
-            // A thumbnail that fails is asked for once more, then the photo's name stands in for it.
+            // A thumbnail that fails is asked for twice more, then the photo's name stands in for it
+            // until the connection is back or the photo loads full screen.
             thumbFailed(photo) {
+                const wait = RETRY_MS[photo.tries || 0];
                 photo.tries = (photo.tries || 0) + 1;
-                if (photo.tries > 1) photo.lost = true;
-                else window.setTimeout(() => { photo.again = '?again=1'; }, RETRY_MS);
+                if (wait) window.setTimeout(() => this.retryThumb(photo), wait);
+                else photo.lost = true;
+            },
+            retryThumb(photo) {
+                retries += 1;
+                photo.again = '?again=' + retries;  // A new address, or the image isn't asked for.
+            },
+            thumbAgain(photo) {
+                photo.tries = 0;
+                photo.lost = false;
+                this.retryThumb(photo);
             },
 
             poll() {
                 window.clearTimeout(pollTimer);
                 if (document.hidden || !this.photos.some((p) => p.state === 'preparing')) return;
-                if (Date.now() - progressAt > POLL_GIVE_UP_MS) return;
+                if (Date.now() - progressAt > POLL_GIVE_UP_MS) {
+                    this.notice = "Some photos aren't ready yet. Reload the page to check again.";
+                    return;
+                }
                 pollTimer = window.setTimeout(() => this.refresh(), pollDelay);
             },
 

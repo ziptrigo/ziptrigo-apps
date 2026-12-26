@@ -1,6 +1,6 @@
 """The photo album page (issue #491) in a real browser: browsing by keyboard, the address following
-the photo, a link to one photo through a password, zoom and swipe, photo info, the slideshow, the
-visitor's own order, and a photo that finishes while the page is open. Runs on the server of
+the photo, a link to one photo through a password, zoom and swipe (mouse and touch), photo info, the
+slideshow, the visitor's own order, copies that fail, and a photo that finishes while the page is open. Runs on the server of
 `receipts_server`, where tasks run inline, so a sent album's photos are ready.
 """
 
@@ -104,7 +104,7 @@ def test_browsing_by_keyboard(
     assert '?photo=' in first
     visitor.keyboard.press('ArrowRight')
     _expect_photo(visitor, 'a.jpg', '2 of 3')
-    assert visitor.url != first
+    expect(visitor).not_to_have_url(first)
     visitor.keyboard.press('ArrowLeft')
     visitor.keyboard.press('ArrowLeft')
     _expect_photo(visitor, 'b.jpg', '3 of 3')
@@ -192,9 +192,14 @@ def test_the_viewer_controls(
     _expect_photo(visitor, 'b.jpg', '3 of 3')
     _expect_photo(visitor, 'c.jpg', '1 of 3')
     viewer.get_by_role('button', name='Pause slideshow').click()
-    stopped = visitor.url
     visitor.wait_for_timeout(900)
-    assert visitor.url == stopped
+    _expect_photo(visitor, 'c.jpg', '1 of 3')
+
+    # Zooming in stops it, and a click on the photo keeps the focus in the viewer.
+    viewer.get_by_role('button', name='Play slideshow').click()
+    visitor.mouse.dblclick(x, y)
+    expect(viewer.get_by_role('button', name='Play slideshow')).to_be_visible()
+    assert visitor.evaluate("document.activeElement.closest('[role=dialog]') !== null")
 
 
 def test_a_photo_link_opens_after_the_password(
@@ -252,3 +257,146 @@ def test_a_photo_that_finishes_meanwhile_and_one_with_no_preview(
     expect(grid.locator('button')).to_have_count(2, timeout=15_000)
     grid.get_by_role('button', name='Open c.jpg').click()
     _expect_photo(visitor, 'c.jpg', '1 of 2')
+
+
+def test_a_held_arrow_key_loads_and_names_only_where_it_stops(
+    page: Page, receipts_server: ReceiptsServer, albums_on, visitor: Page, tmp_path
+):
+    link = _send_album(page, receipts_server, tmp_path)
+    visitor.add_init_script(
+        'window.changes = 0; const set = history.replaceState.bind(history);'
+        'history.replaceState = (...a) => { window.changes += 1; set(...a); };'
+    )
+    visitor.goto(link)
+    visitor.get_by_role('button', name='Open c.jpg').click()
+    _expect_photo(visitor, 'c.jpg', '1 of 3')
+    visitor.evaluate(
+        'for (let i = 0; i < 31; i++) window.dispatchEvent('
+        "new KeyboardEvent('keydown', {key: 'ArrowRight', repeat: true}))"
+    )
+    _expect_photo(visitor, 'a.jpg', '2 of 3')
+    visitor.wait_for_timeout(500)
+    assert visitor.evaluate('window.changes') == 1
+    visitor.reload()
+    _expect_photo(visitor, 'a.jpg', '2 of 3')
+
+
+def test_copies_that_fail(
+    page: Page, receipts_server: ReceiptsServer, albums_on, visitor: Page, tmp_path
+):
+    link = _send_album(page, receipts_server, tmp_path)
+    # Every wait of the page's own passes at once.
+    visitor.add_init_script(
+        'const later = window.setTimeout;'
+        'window.setTimeout = (f, ms, ...a) => later(f, ms === 15000 || ms === 3000 ? 50 : ms, ...a);'
+    )
+    visitor.route('**/album/*/thumb/**', lambda route: route.abort())
+    visitor.goto(link)
+    grid = visitor.locator('#album-grid')
+    expect(grid.locator('img')).to_have_count(0)
+    expect(grid).to_contain_text('a.jpg')
+    # Opening a photo, or the connection coming back, brings its thumbnail back.
+    visitor.unroute('**/album/*/thumb/**')
+    visitor.evaluate("window.dispatchEvent(new Event('online'))")
+    expect(grid.locator('img')).to_have_count(3)
+
+    visitor.get_by_role('button', name='Open c.jpg').click()
+    _expect_photo(visitor, 'c.jpg', '1 of 3')
+    photo = _viewer(visitor).locator('[data-viewer-photo]')
+    photo.dispatch_event('error')  # What a copy that is gone by now does.
+    expect(photo).to_have_attribute('src', re.compile(r'/thumb/$'))
+    visitor.route('**/album/*/low/**', lambda route: route.abort())
+    visitor.keyboard.press('ArrowRight')
+    visitor.keyboard.press('ArrowLeft')
+    message = "The full-size view of this photo couldn't be loaded."
+    expect(_viewer(visitor).get_by_text(message)).to_be_visible()
+
+
+def test_a_wrong_password_after_the_right_one_in_another_tab(
+    page: Page, receipts_server: ReceiptsServer, albums_on, visitor: Page, tmp_path
+):
+    link = _send_album(page, receipts_server, tmp_path, password='sesame')
+    second = visitor.context.new_page()
+    for tab in (visitor, second):
+        tab.goto(link)
+    visitor.fill('[name="password"]', 'sesame')
+    visitor.get_by_role('button', name='Open album').click()
+    expect(visitor.locator('#album-grid button')).to_have_count(3)
+    second.fill('[name="password"]', 'wrong')
+    second.get_by_role('button', name='Open album').click()
+    expect(second).to_have_url(link)
+    second.get_by_role('button', name='Open c.jpg').click()
+    _expect_photo(second, 'c.jpg', '1 of 3')
+
+
+def test_coming_back_to_a_tab_left_for_long(
+    page: Page, receipts_server: ReceiptsServer, albums_on, visitor: Page, tmp_path
+):
+    link = _send_album(page, receipts_server, tmp_path)
+    slug = link.rstrip('/').split('/')[-1]
+    status = (
+        'from apps.file_transfer.models import AlbumPhoto\n'
+        f"AlbumPhoto.objects.filter(file__transfer__slug='{slug}', file__name='a.jpg')"
+        ".update(status='{status}')\n"
+    )
+    hide = (
+        "Object.defineProperty(document, 'hidden', {{value: {hidden}, configurable: true}});"
+        "document.dispatchEvent(new Event('visibilitychange'))"
+    )
+    receipts_server.shell(status.format(status='pending'))
+    visitor.clock.install()
+    visitor.goto(link)
+    visitor.clock.run_for(1000)
+    expect(visitor.locator('#album-grid button')).to_have_count(2)
+    visitor.evaluate(hide.format(hidden='true'))
+    visitor.clock.fast_forward('40:00')
+    receipts_server.shell(status.format(status='ready'))
+    visitor.evaluate(hide.format(hidden='false'))
+    visitor.clock.run_for(4000)
+    expect(visitor.locator('#album-grid button')).to_have_count(3)
+
+
+def test_touch(page: Page, receipts_server: ReceiptsServer, albums_on, browser: Browser, tmp_path):
+    link = _send_album(page, receipts_server, tmp_path)
+    context = browser.new_context(
+        viewport={'width': 390, 'height': 780}, has_touch=True, is_mobile=True
+    )
+    phone = context.new_page()
+    phone.goto(link)
+    assert phone.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+    phone.get_by_role('button', name='Open c.jpg').tap()
+    _expect_photo(phone, 'c.jpg', '1 of 3')
+    photo = _viewer(phone).locator('[data-viewer-photo]')
+    session = context.new_cdp_session(phone)
+
+    def touch(*steps: list[tuple[int, int]]) -> None:
+        """Fingers down at the first step, moved through the others, then lifted."""
+        for number, fingers in enumerate(steps):
+            session.send(
+                'Input.dispatchTouchEvent',
+                {
+                    'type': 'touchMove' if number else 'touchStart',
+                    'touchPoints': [{'x': x, 'y': y, 'id': i} for i, (x, y) in enumerate(fingers)],
+                },
+            )
+        session.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+
+    touch([(300, 420)], [(200, 420)], [(100, 420)])
+    _expect_photo(phone, 'a.jpg', '2 of 3')
+    touch([(100, 420)], [(200, 420)], [(300, 420)])
+    _expect_photo(phone, 'c.jpg', '1 of 3')
+
+    # Two fingers zoom, and lifting them changes nothing else.
+    touch([(170, 420), (220, 420)], [(145, 420), (245, 420)], [(120, 420), (270, 420)])
+    expect(photo).to_have_attribute('style', re.compile(r'scale\(3\)'))
+    _expect_photo(phone, 'c.jpg', '1 of 3')
+    # A zoomed photo moves only as far as its edges: a landscape one that still fits in height,
+    # not up or down at all.
+    touch([(200, 300)], [(200, 500)], [(200, 700)])
+    phone.wait_for_timeout(350)
+    box, stage = photo.bounding_box(), _viewer(phone).locator('.photo-stage').bounding_box()
+    assert box and stage
+    drawn = 390 * 480 / 640 * 3
+    moved = abs((box['y'] + box['height'] / 2) - (stage['y'] + stage['height'] / 2))
+    assert moved <= max(0, (drawn - stage['height']) / 2) + 1
+    context.close()

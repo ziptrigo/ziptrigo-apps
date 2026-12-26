@@ -16,8 +16,14 @@ window.albumViewer = function () {
     const SWIPE_PX = 50;
     const TAP_PX = 10;
     const DOUBLE_TAP_MS = 300;
+    // How long someone stays on a photo before it is loaded, and before the address names it: a
+    // held arrow key passes many, and browsers limit how often a page may change its address.
+    const SETTLE_MS = 150;
+    const ADDRESS_MS = 300;
+    // A copy is asked for again after this: the browser keeps its address for 10 minutes.
+    const KEEP_MS = 9 * 60 * 1000;
 
-    // The low-res copies loaded, or on their way: id -> promise of whether it worked.
+    // The low-res copies loaded, or on their way: id -> {at, worked, promise of whether it worked}.
     const loads = new Map();
     // The fingers (or the mouse button) down on the photo.
     const pointers = new Map();
@@ -26,6 +32,8 @@ window.albumViewer = function () {
     let lastTap = null;
     let slideTimer = null;
     let toastTimer = null;
+    let settleTimer = null;
+    let addressTimer = null;
     let copiedTimer = null;
     // Opened from the grid in this page: closing goes back in the history.
     let pushed = false;
@@ -41,6 +49,8 @@ window.albumViewer = function () {
         playing: false,
         copied: false,
         toast: '',
+        // What a screen reader hears.
+        said: '',
         zoom: 1,
         panX: 0,
         panY: 0,
@@ -88,23 +98,26 @@ window.albumViewer = function () {
             pushed = true;
             this.show(photo.id);
         },
+        // The address of the photo shown, once someone stays on it.
+        nameInAddress(id) {
+            window.clearTimeout(addressTimer);
+            addressTimer = window.setTimeout(() => {
+                try {
+                    window.history.replaceState(null, '', base + '?photo=' + encodeURIComponent(id));
+                } catch (e) { /* too often for this browser: the next photo names itself */ }
+            }, ADDRESS_MS);
+        },
 
         show(id) {
             const opening = this.open === null;
             const photo = this.find(id);
             window.clearTimeout(slideTimer);
+            window.clearTimeout(settleTimer);
             this.open = id;
             this.resetZoom();
-            this.src = this.image(photo, 'thumb');
-            this.loading = true;
-            this.load(photo).then((worked) => {
-                if (this.open !== id) return;
-                this.loading = false;
-                if (worked) this.src = this.image(photo, 'low');
-                else this.say("The full-size view of this photo couldn't be loaded.");
-                this.loadNeighbours();
-                this.nextSlide();
-            });
+            this.loading = !this.isLoaded(photo);
+            this.src = this.image(photo, this.loading ? 'thumb' : 'low');
+            settleTimer = window.setTimeout(() => this.settle(photo), opening ? 0 : SETTLE_MS);
             if (!opening) return;
             document.body.style.overflow = 'hidden';
             this.focusClose(20);
@@ -119,19 +132,53 @@ window.albumViewer = function () {
             }
         },
 
-        load(photo) {
-            if (!loads.has(photo.id)) {
-                loads.set(photo.id, new Promise((resolve) => {
-                    const img = new Image();
-                    img.onload = () => resolve(true);
-                    img.onerror = () => {
-                        loads.delete(photo.id);  // Tried again the next time it is shown.
-                        resolve(false);
-                    };
-                    img.src = this.image(photo, 'low');
-                }));
+        // Someone stayed on this photo: load it, and the ones next to it.
+        async settle(photo) {
+            this.said = this.playing ? '' : 'Photo ' + this.position() + ', ' + photo.name;
+            const worked = await this.load(photo);
+            if (this.open !== photo.id) return;
+            if (worked) {
+                this.src = this.image(photo, 'low');
+                if (photo.lost) this.thumbAgain(photo);
+            } else if (this.loading) {
+                this.say("The full-size view of this photo couldn't be loaded.");
             }
-            return loads.get(photo.id);
+            this.loading = false;
+            this.load(this.neighbour(1));
+            this.load(this.neighbour(-1));
+            this.nextSlide();
+        },
+        // The photo on screen failed: a copy that loaded before may be gone by now.
+        photoFailed() {
+            const photo = this.current();
+            if (!photo || this.src !== this.image(photo, 'low')) return;
+            loads.delete(photo.id);
+            this.src = this.image(photo, 'thumb');
+            this.say("The full-size view of this photo couldn't be loaded.");
+        },
+
+        isLoaded(photo) {
+            const load = loads.get(photo.id);
+            return !!load && load.worked && Date.now() - load.at < KEEP_MS;
+        },
+        load(photo) {
+            const known = loads.get(photo.id);
+            if (known && Date.now() - known.at < KEEP_MS) return known.promise;
+            const load = { at: Date.now(), worked: false };
+            load.promise = new Promise((resolve) => {
+                const img = new Image();
+                img.onload = () => {
+                    load.worked = true;
+                    resolve(true);
+                };
+                img.onerror = () => {
+                    loads.delete(photo.id);  // Tried again the next time it is shown.
+                    resolve(false);
+                };
+                img.src = this.image(photo, 'low');
+            });
+            loads.set(photo.id, load);
+            return load.promise;
         },
 
         neighbour(by) {
@@ -139,14 +186,10 @@ window.albumViewer = function () {
             const at = ready.findIndex((p) => p.id === this.open);
             return ready[(at + by + ready.length) % ready.length];
         },
-        loadNeighbours() {
-            this.load(this.neighbour(1));
-            this.load(this.neighbour(-1));
-        },
         step(by) {
             const photo = this.neighbour(by);
-            window.history.replaceState(null, '', base + '?photo=' + encodeURIComponent(photo.id));
             this.show(photo.id);
+            this.nameInAddress(photo.id);
         },
 
         shut() {
@@ -158,9 +201,12 @@ window.albumViewer = function () {
             if (this.open === null) return;
             const id = this.open;
             pushed = false;
+            window.clearTimeout(settleTimer);
+            window.clearTimeout(addressTimer);
             this.pause();
             this.open = null;
             this.info = false;
+            this.said = '';
             pointers.clear();
             document.body.style.overflow = '';
             if (document.fullscreenElement) document.exitFullscreen();
@@ -177,6 +223,7 @@ window.albumViewer = function () {
                 return;
             }
             pushed = true;
+            window.clearTimeout(addressTimer);
             this.show(photo.id);
         },
 
@@ -193,7 +240,8 @@ window.albumViewer = function () {
         },
         nextSlide() {
             window.clearTimeout(slideTimer);
-            if (!this.playing || this.loading || document.hidden) return;
+            // Not under a finger, which is looking at this one.
+            if (!this.playing || this.loading || document.hidden || pointers.size) return;
             slideTimer = window.setTimeout(() => this.step(1), SLIDE_MS);
         },
 
@@ -241,10 +289,11 @@ window.albumViewer = function () {
                 .filter((b) => b.offsetParent !== null);
             const first = buttons[0];
             const last = buttons[buttons.length - 1];
-            if (event.shiftKey && document.activeElement === first) {
+            const focused = document.activeElement;
+            if (event.shiftKey && (focused === first || focused === this.$refs.viewer)) {
                 event.preventDefault();
                 last.focus();
-            } else if (!event.shiftKey && document.activeElement === last) {
+            } else if (!event.shiftKey && focused === last) {
                 event.preventDefault();
                 first.focus();
             }
@@ -260,14 +309,26 @@ window.albumViewer = function () {
         // `at`, from the middle of the photo's area, stays under the finger.
         zoomTo(zoom, at) {
             const next = Math.min(MAX_ZOOM, Math.max(1, zoom));
+            if (next > 1) this.pause();  // Someone is looking closely.
             const ratio = next / this.zoom;
             this.zoom = next;
             this.moveTo(at.x - (at.x - this.panX) * ratio, at.y - (at.y - this.panY) * ratio);
         },
+        // The photo's size on screen before any zoom: whole, and no larger than it is.
+        drawnSize() {
+            const stage = this.$refs.stage;
+            const photo = this.current();
+            const width = photo.width || stage.clientWidth;
+            const height = photo.height || stage.clientHeight;
+            const fit = Math.min(1, stage.clientWidth / width, stage.clientHeight / height);
+            return { width: width * fit, height: height * fit };
+        },
+        // Moves the photo as far as its edges allow; in a direction where all of it shows, not at all.
         moveTo(x, y) {
             const stage = this.$refs.stage;
-            const mostX = (this.zoom - 1) * stage.clientWidth / 2;
-            const mostY = (this.zoom - 1) * stage.clientHeight / 2;
+            const drawn = this.drawnSize();
+            const mostX = Math.max(0, (drawn.width * this.zoom - stage.clientWidth) / 2);
+            const mostY = Math.max(0, (drawn.height * this.zoom - stage.clientHeight) / 2);
             this.panX = Math.min(mostX, Math.max(-mostX, x));
             this.panY = Math.min(mostY, Math.max(-mostY, y));
         },
@@ -281,6 +342,7 @@ window.albumViewer = function () {
         pointerDown(event) {
             if (event.pointerType === 'mouse' && event.button !== 0) return;
             this.$refs.stage.setPointerCapture(event.pointerId);
+            window.clearTimeout(slideTimer);
             pointers.set(event.pointerId, this.pointAt(event));
             const points = Array.from(pointers.values());
             if (points.length === 1) {
@@ -313,6 +375,7 @@ window.albumViewer = function () {
         pointerUp(event) {
             const point = pointers.get(event.pointerId);
             pointers.delete(event.pointerId);
+            if (!pointers.size) this.nextSlide();
             // The finger left after a pinch neither swipes nor taps.
             if (!point || !gesture || gesture.pinched || event.type === 'pointercancel') return;
             const x = point.x - gesture.from.x;

@@ -73,6 +73,9 @@ def state(transfer: Transfer) -> dict:
     choose (as file ids) and the cover."""
     photos = album_choices.ordered_photos(transfer)
     cover = album_choices.cover_photo(transfer, photos)
+    if cover and album_choices.tile_state(cover) == 'none':
+        # The sender's choice can't be shown: the first photo that can stands in for it.
+        cover = next((p for p in photos if album_choices.tile_state(p) != 'none'), None)
     return {
         'photos': [_photo_json(photo) for photo in photos],
         'orders': {

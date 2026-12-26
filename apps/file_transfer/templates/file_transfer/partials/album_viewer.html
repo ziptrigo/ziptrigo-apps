@@ -1,8 +1,8 @@
 {% comment %}One photo of an album, full screen (issue #491), inside `album.html`'s `photoAlbum` component
    (`album_viewer.js`). Black in every theme, so the photo is what you see.{% endcomment %}
 {% with button='flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-white hover:bg-white/15' nav='absolute top-1/2 hidden sm:flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full bg-black/50 text-white hover:bg-black/80' %}
-<div x-show="open !== null" style="display: none" x-ref="viewer" role="dialog" aria-modal="true" aria-label="Photo viewer"
-     class="fixed inset-0 z-50 flex flex-col bg-black text-white" @keydown.tab="trap($event)">
+<div x-show="open !== null" style="display: none" x-ref="viewer" role="dialog" aria-modal="true" aria-label="Photo viewer" tabindex="-1"
+     class="outline-none fixed inset-0 z-50 flex flex-col bg-black text-white" @keydown.tab="trap($event)">
     <div class="flex items-center gap-1 px-2 sm:px-4 py-2">
         <p class="mr-auto min-w-0 truncate pl-1 text-sm"><span class="tabular-nums" data-photo-position x-text="position()"></span> <span class="ml-2 text-white/70 hidden sm:inline" x-text="current()?.name"></span></p>
         <button type="button" class="{{ button }}" @click="togglePlay()" :aria-label="playing ? 'Pause slideshow' : 'Play slideshow'" :title="playing ? 'Pause slideshow' : 'Play slideshow'"><i class="fas" :class="playing ? 'fa-pause' : 'fa-play'" aria-hidden="true"></i></button>
@@ -15,7 +15,7 @@
         <div class="relative min-h-0 flex-1 overflow-hidden select-none">
             <div x-ref="stage" class="photo-stage absolute inset-0 flex items-center justify-center" :class="zoom > 1 ? 'cursor-grab' : 'cursor-zoom-in'"
                  @pointerdown="pointerDown($event)" @pointermove="pointerMove($event)" @pointerup="pointerUp($event)" @pointercancel="pointerUp($event)">
-                <template x-if="open !== null"><img :src="src" :alt="current()?.name" draggable="false" data-viewer-photo
+                <template x-if="open !== null"><img :src="src" :alt="current()?.name" draggable="false" data-viewer-photo @error="photoFailed()"
                      class="h-full w-full object-contain" :style="`transform: translate(${panX}px, ${panY}px) scale(${zoom}); max-width: ${current()?.width || 1600}px; max-height: ${current()?.height || 1600}px`"></template>
             </div>
             <p x-show="loading" class="pointer-events-none absolute left-1/2 top-4 -translate-x-1/2 text-white/80"><i class="fas fa-circle-notch fa-spin" aria-hidden="true"></i><span class="sr-only">Loading</span></p>
@@ -32,6 +32,6 @@
         </aside>
     </div>
     {% comment %}Said for a photo someone went to, not for each one of a slideshow.{% endcomment %}
-    <p class="sr-only" aria-live="polite" x-text="open !== null && !playing ? `Photo ${position()}, ${current()?.name}` : ''"></p>
+    <p class="sr-only" aria-live="polite" x-text="said"></p>
 </div>
 {% endwith %}
