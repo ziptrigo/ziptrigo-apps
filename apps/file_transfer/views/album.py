@@ -179,7 +179,7 @@ def album_thumbnail(request: AuthenticatedHttpRequest, draft_id: str, file_id: s
     draft = _owned_draft(request, draft_id, 'FT_ALBUM_THUMB_USER')
     if isinstance(draft, HttpResponse):
         return draft
-    url = album_choices.thumbnail_url(draft, file_id)
+    url = album_choices.copy_url(draft, file_id, 'thumb')
     if url is None:
         raise Http404
     response = HttpResponseRedirect(url)

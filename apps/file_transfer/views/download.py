@@ -7,6 +7,7 @@ import base64
 import logging
 import re
 from functools import lru_cache
+from uuid import UUID
 
 from django.core.exceptions import ValidationError
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect, JsonResponse
@@ -24,7 +25,7 @@ from apps.core.services.qr_image import render_png
 from .. import services
 from ..forms import AbuseReportForm, DownloadPasswordForm
 from ..models import PreviewStatus, Transfer, TransferFile, ZipStatus
-from ..services import preview, renditions
+from ..services import album_page, preview, renditions
 from ..services.request_access import Access, check_access, is_owner
 from ..services.storage import get_storage
 from ..services.zip import ensure_zip_build_started
@@ -143,25 +144,54 @@ def download_qr_data_uri(transfer: Transfer) -> str:
     return _qr_data_uri_for(transfer.absolute_download_url)
 
 
+def _asked_photo(request: HttpRequest) -> str:
+    """The photo of an album the link names (`?photo=<file id>`, issue #491), or `''`. The password
+    form carries it, so the link still opens the photo afterwards."""
+    try:
+        return str(UUID(request.GET.get('photo', '')))
+    except ValueError:
+        return ''
+
+
 def _context(request: PublicHttpRequest, transfer: Transfer, password_form: DownloadPasswordForm):
-    files = list(transfer.files.filter(uploaded=True).order_by('name'))
     owner = owner_viewing(request, transfer)
     unlocked = (
         owner
         or not services.requires_password(transfer)
         or services.is_unlocked_in_session(request.session, transfer.id, transfer.password_hash)
     )
-    return {
+    context = {
         'owner_viewing': owner,
         'owner_has_password': owner and services.requires_password(transfer),
         'transfer': transfer,
-        'files': files,
         'unlocked': unlocked,
         'password_form': password_form,
         'report_form': AbuseReportForm(),
         'qr_data_uri': download_qr_data_uri(transfer),
+    }
+    if transfer.is_album:
+        # Until the password is entered the page gets nothing about the photos, their names or
+        # how many there are.
+        return context | {
+            'album_title': album_page.title(transfer),
+            'asked_photo': _asked_photo(request),
+            'sort_options': album_page.SORT_OPTIONS,
+            'album': album_page.state(transfer) if unlocked else None,
+        }
+    files = list(transfer.files.filter(uploaded=True).order_by('name'))
+    return context | {
+        'files': files,
         **preview.page_context(transfer, files, unlocked=unlocked),
     }
+
+
+def _render_page(
+    request: PublicHttpRequest, transfer: Transfer, form: DownloadPasswordForm, status: int = 200
+) -> HttpResponse:
+    template = 'album.html' if transfer.is_album else 'download.html'
+    return render(
+        request, f'file_transfer/{template}', _context(request, transfer, form), status=status
+    )
 
 
 @require_GET
@@ -183,9 +213,7 @@ def download_page(request: PublicHttpRequest, slug: str) -> HttpResponse:
 
     if transfer.is_request:
         return request_public.render_request_page(request, transfer)
-    response = render(
-        request, 'file_transfer/download.html', _context(request, transfer, DownloadPasswordForm())
-    )
+    response = _render_page(request, transfer, DownloadPasswordForm())
     return _owner_only(response) if owner_viewing(request, transfer) else response
 
 
@@ -198,9 +226,7 @@ def _render_unlock(
         return request_public.render_request_page(
             request, transfer, password_form=form, status=status
         )
-    return render(
-        request, 'file_transfer/download.html', _context(request, transfer, form), status=status
-    )
+    return _render_page(request, transfer, form, status)
 
 
 @require_POST
@@ -208,6 +234,14 @@ def unlock(request: PublicHttpRequest, slug: str) -> HttpResponse:
     transfer = Transfer.objects.filter(slug=slug).first()
     if transfer is None or not services.is_available(transfer):
         return _unavailable(request)
+
+    photo = _asked_photo(request) if transfer.is_album else ''
+    page = reverse('t:download', args=[slug]) + (f'?photo={photo}' if photo else '')
+    if services.requires_password(transfer) and services.is_unlocked_in_session(
+        request.session, transfer.id, transfer.password_hash
+    ):
+        # Entered in another tab meanwhile: nothing left to check.
+        return redirect(page)
 
     # Per-IP (strict, every attempt counts) and per-transfer (looser, counts only wrong
     # passwords -- issue #53 code review) so brute-forcing one transfer's password is throttled
@@ -234,7 +268,7 @@ def unlock(request: PublicHttpRequest, slug: str) -> HttpResponse:
     form = DownloadPasswordForm(request.POST)
     if form.is_valid() and services.check_password(transfer, form.cleaned_data['password']):
         services.unlock_in_session(request.session, transfer.id, transfer.password_hash)
-        return redirect(reverse('t:download', args=[slug]))
+        return redirect(page)
 
     # Record this as a failed attempt against the looser per-transfer ceiling *after* the check
     # above -- never before it, and never for a right password (see the comment above `hit_ip`).
@@ -292,6 +326,9 @@ def _preview_gate(
         return _preview_headers(HttpResponse(status=403))
     if isinstance(transfer, HttpResponse):
         return _preview_headers(transfer)
+    if transfer.is_album:
+        # An album shows its photos (`views.album_page`) and says nothing of its other files.
+        return _preview_headers(HttpResponse(status=404))
 
     file = get_object_or_404(TransferFile, id=file_id, transfer=transfer, uploaded=True)
     if preview.kind_of(file.preview_type) is None:
@@ -421,6 +458,9 @@ def preview_full(request: PublicHttpRequest, slug: str, file_id: str) -> HttpRes
         return _preview_headers(HttpResponse(status=403))
     if isinstance(transfer, HttpResponse):
         return _preview_headers(transfer)
+    if transfer.is_album:
+        # An album shows its photos (`views.album_page`) and says nothing of its other files.
+        return _preview_headers(HttpResponse(status=404))
 
     file = get_object_or_404(TransferFile, id=file_id, transfer=transfer, uploaded=True)
     kind = preview.kind_of(file.preview_type)

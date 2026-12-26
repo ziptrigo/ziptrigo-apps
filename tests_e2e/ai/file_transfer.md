@@ -47,6 +47,7 @@ The `apps/file_transfer` web UI, against the real local S3 (Floci) and real emai
 - **photo albums** on the send page: the suggestion, the warnings, order, cover, what recipients can download, sending and the
   dashboard row (issue #491: FT-77; switched off by default);
 - **many files at once**: three upload at a time and Send asks about unfinished ones (FT-78);
+- **the photo album page**: the grid, full screen, photo info, slideshow, photo links and the password (FT-79);
 - access control (logged out, another user's transfer), phone width and dark mode.
 
 Out of scope here (see the end of the file): rate limits, the admin moderation tools (takedown,
@@ -1471,8 +1472,7 @@ Some **bold** text, a [link](https://example.com) and <script>document.title='PW
 
 ### FT-77 Photo albums on the send page
 
-**Purpose:** a sender can make a send a photo album, arrange it and send it (issue #491). Recipients still get the ordinary
-download page: the album page isn't built yet.
+**Purpose:** a sender can make a send a photo album, arrange it and send it (issue #491). What recipients see is FT-79.
 **Preconditions:** Session A (`qa.admin`), Session B (`qa.user`, with credits); three small JPEG photos named `b.jpg`, `a.jpg`,
 `c.jpg` with no date taken, and a text file `notes.txt`, on the testing machine. At the end, untick "Albums enabled" again.
 
@@ -1504,6 +1504,28 @@ download page: the album page isn't built yet.
 | 1 | `/transfer/send/`, throttle the network, add all ten files. | Three rows show progress, the other seven **Waiting**. A waiting row can be removed (bin) and never appears on the server. |
 | 2 | When one file has finished, click **Send**, then **Cancel** in the dialog. | "Some files haven't finished uploading and will be left out of this transfer. Send anyway?" Nothing is sent. |
 | 3 | Remove the throttle and wait. | Every row ends with a green check; no row says **Failed**, and no name appears twice. |
+
+### FT-79 The photo album page
+
+**Purpose:** recipients browse an album's photos, full screen too, and see nothing before the password (issue #491). The page has no
+downloads yet.
+**Preconditions:** albums switched on (FT-77, step 2; switch them off at the end). Session B sends an album titled `Algarve` with four photos of
+different shapes, one of them from a phone or camera, plus `notes.txt`; and a second one with the password `sesame` and **no title**. A signed-out
+window for the recipient; a real phone, or DevTools' phone mode, for step 8.
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Signed out: open the first link. | A large cover with "Algarve" and "4 photos", the message, **Sort** (Sender's order), **QR code**, and the photos in rows that keep their shapes. `notes.txt` is nowhere. **Report this transfer** at the end. |
+| 2 | Sort by **File name**, then reload. | The photos change order; after the reload it is the sender's order again. |
+| 3 | Click a photo. | A black full-screen view, "1 of 4" and the file name; the address ends in `?photo=...`. The left and right arrow keys and the round buttons change the photo and the address, and go round at the ends. |
+| 4 | Click **Photo info** on the phone or camera photo. | Taken, Camera, Lens, Exposure, Size and File, as far as the photo has them; no place anywhere. |
+| 5 | Double-click the photo, drag it, double-click again. | It zooms in, moves with the pointer, and goes back. |
+| 6 | Click **Play slideshow**; wait; click **Pause slideshow**. | The photo changes every 5 seconds, then stops. Zooming in while it plays stops it too. |
+| 7 | Click **Copy link to this photo**, press Escape, then paste the address in a new tab. | "Link to this photo copied"; Escape returns to the grid with the focus on that photo; the new tab opens the same photo. The browser's Back button also closes the full-screen view. |
+| 8 | On the phone: open a photo, swipe, pinch, double-tap, then press Back. | The photo changes with a swipe, zooms with a pinch or a double tap, and Back returns to the grid. No sideways scrolling. |
+| 9 | Open the second link; view the page's source. | "Photo album", "This photo album is password protected. Enter the password to see the photos." No photo, no file name, no number of photos, in the page or its source. |
+| 10 | Add `?photo=<a file id from the album>` to that link (from Session B's own view of it), enter a wrong password, then `sesame`. | "Incorrect password.", then the album opens on that photo. |
+| 11 | Session B: click **View page** on the dashboard row of the second album. | The banner "This is the page your recipients see.", no password asked, no **Report this transfer**. |
 
 ## Out of scope
 

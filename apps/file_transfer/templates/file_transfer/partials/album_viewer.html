@@ -1,0 +1,37 @@
+{% comment %}One photo of an album, full screen (issue #491), inside `album.html`'s `photoAlbum` component
+   (`album_viewer.js`). Black in every theme, so the photo is what you see.{% endcomment %}
+{% with button='flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-white hover:bg-white/15' nav='absolute top-1/2 hidden sm:flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full bg-black/50 text-white hover:bg-black/80' %}
+<div x-show="open !== null" style="display: none" x-ref="viewer" role="dialog" aria-modal="true" aria-label="Photo viewer" tabindex="-1"
+     class="outline-none fixed inset-0 z-50 flex flex-col bg-black text-white" @keydown.tab="trap($event)">
+    <div class="flex items-center gap-1 px-2 sm:px-4 py-2">
+        <p class="mr-auto min-w-0 truncate pl-1 text-sm"><span class="tabular-nums" data-photo-position x-text="position()"></span> <span class="ml-2 text-white/70 hidden sm:inline" x-text="current()?.name"></span></p>
+        <button type="button" class="{{ button }}" @click="togglePlay()" :aria-label="playing ? 'Pause slideshow' : 'Play slideshow'" :title="playing ? 'Pause slideshow' : 'Play slideshow'"><i class="fas" :class="playing ? 'fa-pause' : 'fa-play'" aria-hidden="true"></i></button>
+        <button type="button" class="{{ button }}" @click="info = !info" :aria-expanded="info.toString()" aria-controls="photo-info" aria-label="Photo info" title="Photo info"><i class="fas fa-circle-info" aria-hidden="true"></i></button>
+        <button type="button" class="{{ button }}" @click="copyLink()" aria-label="Copy link to this photo" title="Copy link to this photo"><i class="fas" :class="copied ? 'fa-check' : 'fa-link'" aria-hidden="true"></i></button>
+        <button type="button" x-show="canFullscreen" class="{{ button }}" @click="toggleFullscreen()" :aria-label="fullscreen ? 'Leave full screen' : 'Full screen'" :title="fullscreen ? 'Leave full screen' : 'Full screen'"><i class="fas" :class="fullscreen ? 'fa-compress' : 'fa-expand'" aria-hidden="true"></i></button>
+        <button type="button" class="{{ button }}" x-ref="close" @click="shut()" aria-label="Close" title="Close (Esc)"><i class="fas fa-xmark text-lg" aria-hidden="true"></i></button>
+    </div>
+    <div class="flex min-h-0 flex-1 flex-col sm:flex-row">
+        <div class="relative min-h-0 flex-1 overflow-hidden select-none">
+            <div x-ref="stage" class="photo-stage absolute inset-0 flex items-center justify-center" :class="zoom > 1 ? 'cursor-grab' : 'cursor-zoom-in'"
+                 @pointerdown="pointerDown($event)" @pointermove="pointerMove($event)" @pointerup="pointerUp($event)" @pointercancel="pointerUp($event)">
+                <template x-if="open !== null"><img :src="src" :alt="current()?.name" draggable="false" data-viewer-photo @error="photoFailed()"
+                     class="h-full w-full object-contain" :style="`transform: translate(${panX}px, ${panY}px) scale(${zoom}); max-width: ${current()?.width || 1600}px; max-height: ${current()?.height || 1600}px`"></template>
+            </div>
+            <p x-show="loading" class="pointer-events-none absolute left-1/2 top-4 -translate-x-1/2 text-white/80"><i class="fas fa-circle-notch fa-spin" aria-hidden="true"></i><span class="sr-only">Loading</span></p>
+            <button type="button" x-show="ready().length > 1" class="{{ nav }} left-3" @click="step(-1)" aria-label="Previous photo"><i class="fas fa-chevron-left" aria-hidden="true"></i></button>
+            <button type="button" x-show="ready().length > 1" class="{{ nav }} right-3" @click="step(1)" aria-label="Next photo"><i class="fas fa-chevron-right" aria-hidden="true"></i></button>
+            <p x-show="toast" x-text="toast" role="status" class="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-lg bg-gray-800 px-3 py-2 text-sm"></p>
+        </div>
+        <aside id="photo-info" x-show="info" aria-label="Photo info" class="max-h-[45%] sm:max-h-none overflow-y-auto shrink-0 border-t sm:border-t-0 sm:border-l border-gray-700 bg-gray-900 p-5 text-sm sm:w-72">
+            <dl class="grid grid-cols-2 sm:grid-cols-1 gap-x-4 gap-y-3">
+                <template x-for="fact in facts()" :key="fact[0]">
+                    <div><dt class="text-xs text-white/60" x-text="fact[0]"></dt><dd class="break-words" x-text="fact[1]"></dd></div>
+                </template>
+            </dl>
+        </aside>
+    </div>
+    {% comment %}Said for a photo someone went to, not for each one of a slideshow.{% endcomment %}
+    <p class="sr-only" aria-live="polite" x-text="said"></p>
+</div>
+{% endwith %}

@@ -1,0 +1,85 @@
+{% extends 'core/base.html' %}
+{% load ft_ui local_time static %}
+
+{% block title %}{{ album_title }} - ZipTrigo{% endblock %}
+
+{% block extra_head %}<meta name="robots" content="noindex">{% endblock %}
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'file_transfer/css/message.css' %}">
+<link rel="stylesheet" href="{% static 'file_transfer/css/album.css' %}">
+{% endblock %}
+{% block site_header %}{% endblock %}
+{% block before_footer %}{% include 'file_transfer/partials/powered_by.html' %}{% endblock %}
+
+{% comment %}A photo album's page (issue #491; design: docs/ui-design/mocks/photo-album.html). Until the password is
+   entered it holds the title and the form, nothing about the photos: no name, no address, not how many.{% endcomment %}
+{% block content %}
+{% if not unlocked %}
+<div class="container mx-auto px-4 py-16 max-w-md">
+    <form method="post" action="{% url 't:unlock' transfer.slug %}{% if asked_photo %}?photo={{ asked_photo }}{% endif %}"
+          class="bg-white dark:bg-gray-800 shadow-sm rounded-xl p-6 border border-gray-200 dark:border-gray-700">
+        {% csrf_token %}
+        <i class="fas fa-lock text-2xl text-gray-400" aria-hidden="true"></i>
+        <h1 class="mt-3 text-2xl font-semibold tracking-tight break-words text-gray-900 dark:text-gray-100">{{ album_title }}</h1>
+        <label for="{{ password_form.password.id_for_label }}" class="mt-3 mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">This photo album is password protected. Enter the password to see the photos.</label>
+        {{ password_form.password }}
+        {% for error in password_form.password.errors %}
+        <p role="alert" class="mt-2 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+        {% endfor %}
+        <button type="submit" class="btn mt-4 px-4 py-2 rounded-lg text-sm font-medium bg-brand-primary text-gray-900 hover:bg-sage-400">Open album</button>
+    </form>
+    {% include 'file_transfer/partials/report_toggle.html' %}
+</div>
+{% else %}
+{{ album|json_script:"album-data" }}
+<script src="{% static 'file_transfer/js/album_viewer.js' %}"></script>
+<script src="{% static 'file_transfer/js/album.js' %}"></script>
+<div x-data="photoAlbum" data-base="{% url 't:download' transfer.slug %}" data-photo="{{ asked_photo }}" @keydown.window="keys($event)">
+    <div class="container mx-auto px-4 py-6 max-w-6xl" :inert="open !== null">
+        {% include 'file_transfer/partials/owner_banner.html' %}
+        <section class="relative overflow-hidden rounded-xl bg-gray-900 text-white">
+            <template x-if="coverPhoto()"><img :src="image(coverPhoto(), 'low')" alt="" data-album-cover class="absolute inset-0 h-full w-full object-cover"></template>
+            <div class="relative flex min-h-[15rem] sm:min-h-[20rem] flex-col justify-end bg-gradient-to-t from-black/80 via-black/40 to-transparent p-5 sm:p-8">
+                <h1 class="text-3xl sm:text-4xl font-semibold tracking-tight break-words">{{ album_title }}</h1>
+                <p class="mt-2 text-sm text-white/90">{{ album.photos|length }} photo{{ album.photos|length|pluralize }}{% if transfer.expires_at %} &middot; Available until {% local_time transfer.expires_at %}{% endif %}</p>
+            </div>
+        </section>
+        {% if transfer.message %}
+        <div class="ft-message mt-5 max-w-2xl" data-transfer-message>{{ transfer.message|render_message }}</div>
+        {% endif %}
+
+        <div class="mt-6 mb-3 flex flex-wrap items-center gap-2">
+            <div class="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400" @change="sortBy($event.target.value)">
+                <label for="album-sort">Sort</label>
+                {% include 'core/components/select.html' with name='sort' id='album-sort' options=sort_options value='sender' root_class='w-44' compact=True %}
+            </div>
+            {% include 'file_transfer/partials/request_qr.html' with qr_uid='album' qr_uri=qr_data_uri link=transfer.absolute_download_url %}
+        </div>
+        <p role="alert" x-text="notice" class="text-sm text-red-600 dark:text-red-400"></p>
+        <noscript><p class="text-sm text-gray-700 dark:text-gray-300">Turn on JavaScript to see the photos.</p></noscript>
+
+        <ul id="album-grid" class="photo-grid">
+            <template x-for="photo in photos" :key="photo.id">
+                <li class="photo-tile relative overflow-hidden rounded-md bg-gray-100 dark:bg-gray-800" :style="`--r:${ratio(photo)}`">
+                    <template x-if="photo.state === 'ready'">
+                        <button type="button" class="block h-full w-full" :id="'photo-' + photo.id" :aria-label="'Open ' + photo.name" @click="openFromGrid(photo)">
+                            <template x-if="!photo.lost"><img :src="image(photo, 'thumb') + (photo.again || '')" alt="" loading="lazy" @error="thumbFailed(photo)" class="h-full w-full object-cover"></template>
+                            <template x-if="photo.lost"><span class="block truncate px-2 text-xs text-gray-500 dark:text-gray-400" x-text="photo.name"></span></template>
+                        </button>
+                    </template>
+                    <template x-if="photo.state === 'preparing'">
+                        <span class="absolute inset-0 flex flex-col items-center justify-center text-xs text-gray-500 dark:text-gray-400"><i class="fas fa-circle-notch fa-spin mb-2" aria-hidden="true"></i>Preparing</span>
+                    </template>
+                    <template x-if="photo.state === 'none'">
+                        <span class="absolute inset-0 flex flex-col items-center justify-center text-xs text-gray-500 dark:text-gray-400"><i class="fas fa-image mb-2" aria-hidden="true"></i><span class="max-w-full truncate px-2" x-text="photo.name"></span><span>No preview</span></span>
+                    </template>
+                </li>
+            </template>
+            <li class="photo-grid-filler" aria-hidden="true"></li>
+        </ul>
+        {% include 'file_transfer/partials/report_toggle.html' %}
+    </div>
+    {% include 'file_transfer/partials/album_viewer.html' %}
+</div>
+{% endif %}
+{% endblock %}
