@@ -1434,12 +1434,12 @@ settings page covers To-do too (issue #403).
 
 ### ADM-86 Photo albums: the switch, album photos and their job
 
-**Purpose:** staff can switch photo albums on and see what was made of each photo, read-only and without storage keys (issue #491; the send page is FT-77, and recipients see no album yet).
+**Purpose:** staff can switch photo albums on and see what was made of each photo, read-only and without storage keys (issue #491; the send page is FT-77, the album page FT-79).
 **Preconditions:** Session A (`qa.admin`), Session B (`qa.user`); the real services (not `--fakes`); a JPEG photo and a text file on the testing machine.
 
 | # | Action | Expected result |
 |---|---|---|
-| 1 | `/admin/file_transfer/filetransfersettings/1/change/`. | "Albums enabled" is unticked, with "Photo albums aren't finished: keep this off. Recipients still get the ordinary download page, and "low res only" is not enforced. When on, signed-in senders can send a transfer as a photo album." Tick it; Save. |
+| 1 | `/admin/file_transfer/filetransfersettings/1/change/`. | "Albums enabled" is unticked, with "Photo albums aren't finished: keep this off. Recipients can look at the photos but not download them from the page, and "low res only" is not enforced. When on, signed-in senders can send a transfer as a photo album." Tick it; Save. |
 | 2 | Session B: `/transfer/send/`, choose the photo and the text file; wait until both show as uploaded. **Don't** click Send. | A **Photo album** box, unticked. |
 | 3 | Tick **Photo album**. | The photo's thumbnail appears once prepared, and the text file is warned about (FT-77). |
 | 4 | `/admin/file_transfer/albumphoto/`. | One row (the photo, not the text file): File, Transfer (a link), Status **Ready**, Attempts 1, Has location, Thumb bytes and Low bytes above 0. Filters by Status and Has location; search by file name. No "Add" button, no actions. |

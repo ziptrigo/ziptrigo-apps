@@ -11,13 +11,7 @@
 {% block content %}
 {% if previews %}<script src="{% static 'file_transfer/js/preview.js' %}"></script>{% endif %}
 <div class="container mx-auto px-4 py-8 max-w-2xl" x-data="{ reportOpen: false, qrOpen: false }">
-    {% if owner_viewing %}
-    <div role="status" id="owner-banner" data-owner-banner class="text-sm rounded-lg px-3 py-2 mb-4 bg-sage-50 text-sage-800 border border-sage-200 dark:bg-sage-900/40 dark:text-sage-100 dark:border-sage-700">
-        <p><i class="fas fa-eye mr-1.5" aria-hidden="true"></i>This is the page your recipients see. Downloads you make here aren't counted and nobody is notified.</p>
-        {% if owner_has_password %}<p class="mt-1">Recipients are asked for the password first; you aren't.</p>{% endif %}
-        <p class="mt-1"><a href="{% url 'file_transfer:dashboard' %}" class="underline hover:text-sage-900 dark:hover:text-white">Back to your transfers</a></p>
-    </div>
-    {% endif %}
+    {% include 'file_transfer/partials/owner_banner.html' %}
     <div class="bg-white dark:bg-gray-800 shadow-sm rounded-xl p-6 border border-gray-200 dark:border-gray-700">
         <h1 class="text-2xl font-semibold tracking-tight mb-4 text-gray-900 dark:text-gray-100">{{ transfer.display_name }}</h1>
 

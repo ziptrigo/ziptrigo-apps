@@ -1,0 +1,8 @@
+{% comment %}What a sender sees above their recipients' page (issue #437), a download or an album.{% endcomment %}
+{% if owner_viewing %}
+<div role="status" id="owner-banner" data-owner-banner class="text-sm rounded-lg px-3 py-2 mb-4 bg-sage-50 text-sage-800 border border-sage-200 dark:bg-sage-900/40 dark:text-sage-100 dark:border-sage-700">
+    <p><i class="fas fa-eye mr-1.5" aria-hidden="true"></i>This is the page your recipients see. Downloads you make here aren't counted and nobody is notified.</p>
+    {% if owner_has_password %}<p class="mt-1">Recipients are asked for the password first; you aren't.</p>{% endif %}
+    <p class="mt-1"><a href="{% url 'file_transfer:dashboard' %}" class="underline hover:text-sage-900 dark:hover:text-white">Back to your transfers</a></p>
+</div>
+{% endif %}

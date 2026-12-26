@@ -1,0 +1,16 @@
+/* The photo album page (issue #491): what utilities can't say. Rows keep each photo's proportions:
+   `--r` is a photo's width divided by its height, `--h` the height a row starts from. */
+.photo-grid { --h: 220px; display: flex; flex-wrap: wrap; gap: 0.375rem; }
+.photo-tile {
+  flex: var(--r) 1 calc(var(--r) * var(--h));
+  max-width: calc(var(--r) * var(--h) * 1.6);
+  aspect-ratio: var(--r);
+}
+/* Takes what is left of the last row, so its photos don't grow. */
+.photo-grid-filler { flex: 999 1 0; }
+@media (max-width: 639px) {
+  .photo-grid { --h: 118px; }
+  .photo-tile { max-width: none; }
+}
+/* The browser must not scroll or zoom the page under a finger on the photo: the viewer does. */
+.photo-stage { touch-action: none; }

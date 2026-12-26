@@ -105,14 +105,19 @@ def _sort_key(sort: str):
 def ordered_photos(transfer: Transfer, sort: str | None = None) -> list[AlbumPhoto]:
     """The album's photos (with their files), in `sort` or the order the sender chose."""
     photos = AlbumPhoto.objects.filter(file__transfer=transfer).select_related('file')
-    return sorted(photos, key=_sort_key(sort or transfer.album_sort))
+    return sorted_photos(photos, sort or transfer.album_sort)
+
+
+def sorted_photos(photos: Iterable[AlbumPhoto], sort: str) -> list[AlbumPhoto]:
+    """`photos`, loaded with their files, in `sort`."""
+    return sorted(photos, key=_sort_key(sort))
 
 
 def cover_photo(transfer: Transfer, photos: list[AlbumPhoto]) -> AlbumPhoto | None:
     """The photo chosen as the cover while it is still in the album, else the first in order that
     can be shown (or simply the first, when none can)."""
     chosen = next((photo for photo in photos if photo.file_id == transfer.cover_file_id), None)
-    shown = next((photo for photo in photos if _tile_state(photo) != 'none'), None)
+    shown = next((photo for photo in photos if tile_state(photo) != 'none'), None)
     return chosen or shown or (photos[0] if photos else None)
 
 
@@ -193,7 +198,8 @@ def set_quality(transfer: Transfer, quality: str) -> None:
 # -- Reading -------------------------------------------------------------------------------------
 
 
-def _tile_state(photo: AlbumPhoto) -> str:
+def tile_state(photo: AlbumPhoto) -> str:
+    """How the pages show a photo: see `Tile`."""
     if photo.status == AlbumPhotoStatus.READY:
         return 'ready'
     if photo.status in (AlbumPhotoStatus.PENDING, AlbumPhotoStatus.BUILDING):
@@ -209,7 +215,7 @@ def draft_album(transfer: Transfer) -> DraftAlbum:
     upload has just completed) is listed last, as preparing."""
     files = list(transfer.files.filter(uploaded=True).order_by('created_at', 'id'))
     photos = ordered_photos(transfer)
-    tiles = [Tile(photo.file_id, str(photo.file.name), _tile_state(photo)) for photo in photos]
+    tiles = [Tile(photo.file_id, str(photo.file.name), tile_state(photo)) for photo in photos]
     listed = {tile.file_id for tile in tiles}
     tiles += [
         Tile(file.pk, file.name, 'preparing')
@@ -229,18 +235,20 @@ def draft_album(transfer: Transfer) -> DraftAlbum:
     )
 
 
-def thumbnail_url(
-    transfer: Transfer, file_id: object, *, storage: S3Storage | None = None
+def copy_url(
+    transfer: Transfer, file_id: object, size: str, *, storage: S3Storage | None = None
 ) -> str | None:
-    """A short-lived address of a photo's thumbnail, or `None` while there is none."""
+    """A short-lived address of a photo's copy, `size` being `thumb` or `low`; `None` while there is
+    none."""
+    key = {'thumb': album.thumb_key, 'low': album.low_key}[size]
     ready = AlbumPhoto.objects.filter(
         file__transfer=transfer, file_id=file_id, status=AlbumPhotoStatus.READY
     )
     if not ready.exists():
         return None
     return (storage or get_storage()).presigned_get_url(
-        album.thumb_key(transfer.pk, file_id),
-        'thumbnail.webp',
+        key(transfer.pk, file_id),
+        'photo.webp',
         disposition='inline',
         content_type=album.CONTENT_TYPE,
     )

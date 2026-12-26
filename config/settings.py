@@ -823,6 +823,10 @@ RATELIMIT_RULES: dict[str, tuple[int, int]] = {
     # signature, and nothing is counted as a download. A person looking through a transfer of a
     # hundred photos stays well inside it; a script does not.
     'FT_PREVIEW_IP': (240, 60),
+    # The photo album page (issue #491), per IP, charged before anything is looked up: the photos
+    # and what the page asks while some are prepared. One visit is up to a hundred thumbnails and
+    # as many low-res copies, and a family or an office may share an address.
+    'FT_ALBUM_VIEW_IP': (1200, 60),
     # The Markdown message's preview (issue #356): one request each time the sender chooses
     # Preview. Per user for the signed-in pages, per IP for the anonymous send page; over either
     # the preview answers 204 and the pane says it is busy.

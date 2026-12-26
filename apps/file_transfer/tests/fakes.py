@@ -12,6 +12,7 @@ import base64
 import hashlib
 import io
 from dataclasses import dataclass, field
+from itertools import count
 
 from botocore.exceptions import ClientError
 
@@ -24,6 +25,9 @@ def _b64_sha256(data: bytes) -> str:
     """Base64-encoded SHA-256 digest of `data` -- what a real per-part `ChecksumSHA256` would
     always equal, since S3 verifies it matches the bytes it received (see `list_parts` below)."""
     return base64.b64encode(hashlib.sha256(data).digest()).decode()
+
+
+_upload_numbers = count()
 
 
 @dataclass
@@ -61,7 +65,8 @@ class FakeS3Storage:
     def create_multipart_upload(
         self, key: str, *, checksum_algorithm: str | None = 'SHA256'
     ) -> str:
-        upload_id = f'upload-{len(self.active_uploads) + len(self.aborted_uploads)}'
+        # Never the same twice, also for two uploads starting at once on the e2e server's threads.
+        upload_id = f'upload-{next(_upload_numbers)}'
         self.active_uploads.add(upload_id)
         self.checksum_required[upload_id] = checksum_algorithm is not None
         return upload_id

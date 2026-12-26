@@ -60,9 +60,9 @@ class FileTransferSettings(models.Model):
         models.BooleanField(
             default=False,
             db_default=False,
-            help_text="Photo albums aren't finished: keep this off. Recipients still get the "
-            'ordinary download page, and "low res only" is not enforced. When on, signed-in '
-            'senders can send a transfer as a photo album.',
+            help_text="Photo albums aren't finished: keep this off. Recipients can look at "
+            'the photos but not download them from the page, and "low res only" is not enforced. '
+            'When on, signed-in senders can send a transfer as a photo album.',
         ),
     )
 

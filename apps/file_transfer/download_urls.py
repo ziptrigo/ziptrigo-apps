@@ -10,6 +10,7 @@ NoindexPathsMiddleware` (issue #430), so a new route here needs nothing; plain `
 
 from django.urls import path
 
+from .views import album_page as album_views
 from .views import (
     download_file,
     download_page,
@@ -33,6 +34,20 @@ urlpatterns = [
     path('t/<str:slug>/', download_page, name='download'),
     path('t/<str:slug>/unlock/', unlock, name='unlock'),
     path('t/<str:slug>/files/<uuid:file_id>/', download_file, name='download-file'),
+    # A photo album (issue #491): the page itself is `t:download`.
+    path('t/<str:slug>/album/', album_views.album_state, name='album'),
+    path(
+        't/<str:slug>/album/<uuid:file_id>/thumb/',
+        album_views.album_image,
+        {'size': 'thumb'},
+        name='album-thumb',
+    ),
+    path(
+        't/<str:slug>/album/<uuid:file_id>/low/',
+        album_views.album_image,
+        {'size': 'low'},
+        name='album-low',
+    ),
     path('t/<str:slug>/preview/<uuid:file_id>/', preview_file, name='preview'),
     path('t/<str:slug>/preview/<uuid:file_id>/status/', preview_status, name='preview-status'),
     path('t/<str:slug>/preview/<uuid:file_id>/full/', preview_full, name='preview-full'),

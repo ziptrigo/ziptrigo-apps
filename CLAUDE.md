@@ -3870,8 +3870,8 @@ download (the owner's decision), but it isn't one: no `DownloadEvent`, nothing a
   `apps/core/tests/test_sniff.py`, `tests_e2e/test_file_preview.py` (hint, keys, Markdown, downsized sample, "Preparing preview...", PDF pages,
   View full + one download in the database, the no-CORS fallback), AI cases FT-64, FT-65, FT-67 to FT-69 and ADM-64 (step 7).
 
-**Photo albums** (issue #491; **PR 2 of 5: the send page**, `FileTransferSettings.albums_enabled` is **off**, and recipients still see
-the ordinary download page). A send (signed in only; never anonymous, never a file request) can be a photo album: `services.album` (its docstring is the
+**Photo albums** (issue #491; **PR 3 of 5: the album page**, `FileTransferSettings.albums_enabled` is **off**: recipients can look at the
+photos but the page has no downloads yet, and "low res only" is not enforced). A send (signed in only; never anonymous, never a file request) can be a photo album: `services.album` (its docstring is the
 long version), `services/album_render.py`, `models/album_photo.py`, migration `0014`.
 - *Data.* `Transfer.is_album` (set on the **draft** with `album.set_album`, refused while the setting is off, once sent, anonymous or a
   request), `album_quality` (`both` | `low`), `album_sort` (`taken` | `name` | `manual`), `cover_file`, `derived_bytes`;
@@ -3925,11 +3925,21 @@ long version), `services/album_render.py`, `models/album_photo.py`, migration `0
   (`resumable_upload.js`'s hooks are `beforeSubmit`, `onChange`, `onWaiting` and `removeFiles`, unused by the anonymous and request pages.)
 - *Dashboard and sent page:* `{{ transfer|album_summary }}` (photos, other files, what recipients can download, both sizes), counted from
   the prefetched files. `allows_originals(transfer)` says whether a transfer's originals may be had; only max downloads asks it so far.
-- *Still to come:* the album page, full screen, photo info and links in PR 3; downloads, zips (`AlbumZip`, its purge job,
+- *Album page* (PR 3; `services/album_page.py`, `views/album_page.py`, `album.html`, `partials/album_viewer.html`, `album.css`, `album.js` and
+  `album_viewer.js`, which make one Alpine component, `photoAlbum`). `/t/<slug>/` renders `album.html` for an album: cover, title, message, a grid
+  that keeps each photo's proportions, the visitor's own order. `album/` (JSON, asked again while photos are prepared) and `album/<file>/thumb|low/`
+  (a redirect kept 10 minutes) have the download page's gates, count as nothing, answer 403 before the password and 404 for anything that isn't
+  a photo of the album, and share `FT_ALBUM_VIEW_IP`. **Before the password the page holds the title and the form only** (`album_page.title`, never
+  `display_name`, which is a file's name when there is no title). **Files that aren't photos are never named**, and the `preview*` routes are a 404 for
+  every file of an album, its sender included. Dates are the camera's own clock in the public wording; nothing says a photo has a place.
+- *Full screen.* `?photo=<file id>` opens a photo, goes through the password form, and follows the photo shown; opening from the grid adds a history
+  step, so Back closes it. An unknown id, or a photo with no preview, opens the grid. The thumbnail shows until the low-res copy has loaded, which the
+  slideshow (5 seconds) waits for. The viewer handles touch itself (swipe, pinch, double tap), so its stage has `touch-action: none`.
+- *Still to come:* downloads, zips (`AlbumZip`, its purge job,
   `DownloadEvent.photo_count`), counting and low-res only in PR 4; the email cover, API and CLI, data export, Costs wording, Privacy Policy and
   website, then switching it on, in PR 5.
-- Tests: `tests/test_album.py`, `test_album_render.py` (images made by `album_images.py`), `test_album_send.py`, the Playwright
-  `tests_e2e/test_photo_album_send.py`; AI cases ADM-86 and FT-77.
+- Tests: `tests/test_album.py`, `test_album_render.py` (images made by `album_images.py`), `test_album_send.py`, `test_album_page.py`, the Playwright
+  `tests_e2e/test_photo_album_send.py` and `test_photo_album_view.py`; AI cases ADM-86, FT-77 and FT-79.
 
 **Recipients are optional** (issue #310) for the logged-in send flow: the web form (`Recipients (optional)`, not `required`), `SendOptions.recipients`
 (default empty; `validate_send_options` no longer refuses an empty list), `POST /api/ft/transfers/{id}/send` (`recipients` defaults to `[]`,
